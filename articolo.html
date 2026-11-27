@@ -6,13 +6,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="Dal 1945 alla fine degli anni Novanta, sul palazzo di fronte al Duomo di Milano, ci sono state più di cento insegne pubblicitarie luminose: quali erano e come sono cambiate."
+      content="Dal 1945 alla fine degli anni Novanta, sul palazzo di fronte al Duomo di Milano, ci sono state più di cento insegne pubblicitarie luminose: quali erano, come sono cambiate e perché si sono spente."
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter+Tight:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&family=JetBrains+Mono:wght@400;500&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter+Tight:ital,wght@0,400;0,500;0,600;1,400&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&family=JetBrains+Mono:wght@400;500&display=swap"
     />
     <!-- the viz's own rules (facade layers, glow, logo wall, timeline)... -->
     <link rel="stylesheet" href="css/style.css" />
@@ -20,26 +20,66 @@
     <link rel="stylesheet" href="css/article.css" />
   </head>
 
-  <body>
+  <!-- data-backdrop: how the facade behind the page shows, set by
+       js/article.js from the section in the middle of the screen
+       (on = sharp, blur = blurred under text panels, off = hidden) -->
+  <body data-backdrop="on">
     <div class="read-progress" aria-hidden="true"></div>
 
     <header class="topbar">
       <a class="topbar__brand" href="#top">Le luci in Duomo</a>
       <nav class="topbar__nav" aria-label="Sezioni">
-        <a href="#viz">Facciata</a>
-        <a href="#insegne">Insegne</a>
+        <a href="#archivio">Le foto</a>
+        <a href="#viz">La facciata</a>
+        <a href="#storia">La storia</a>
         <a href="#cronologia">Cronologia</a>
-        <a href="#archivio">Archivio</a>
+        <a href="#insegne">Catalogo</a>
         <a href="#musica">Il video</a>
       </nav>
     </header>
 
+    <!-- ============ THE FACADE ============ -->
+    <!-- One facade for the whole page, fixed behind it: it shows at the top
+         (hero, intro, photos), goes away for the poem and the history, and
+         comes back for the year-by-year walk. Every id inside is required
+         by js/duomoLights.js, which draws the facade into #map. -->
+    <div class="backdrop" aria-hidden="true">
+      <div class="backdrop__frame">
+        <div id="map">
+          <img id="piazza-plate" class="piazza-layer" src="img/piazza_plate.jpg" alt="" />
+          <video id="piazza-bg" class="piazza-layer" muted loop playsinline>
+            <source src="video/piazza_timelapse.mp4" type="video/mp4" />
+          </video>
+          <div id="map-vignette"></div>
+          <div id="year-display"></div>
+          <div id="karaoke-line"></div>
+          <div id="seq-black"></div>
+          <!-- the video's MM card: kept for duomoLights.js, never shown here -->
+          <img id="seq-title" alt="" />
+          <img id="seq-title-card" src="svg/title_card.svg" alt="" />
+          <div id="seq-titles"></div>
+          <div id="seq-credits"></div>
+          <input id="seq-scrub" type="range" min="0" max="200" step="0.1" value="0" tabindex="-1" />
+          <div id="seq-timer">00:00.0</div>
+        </div>
+      </div>
+      <!-- required by duomoLights.js, never played on this page -->
+      <audio id="song" src="audio/milan-me-bel-bele.mp3" preload="none"></audio>
+    </div>
+
+    <!-- the year slider, shown only at the end of the facade walk -->
+    <div class="dock">
+      <div class="dock__year">
+        <span class="dock__label">Anno</span>
+        <p id="value">—</p>
+      </div>
+      <div id="slider"></div>
+    </div>
+
     <main id="top">
       <!-- ============ HERO ============ -->
-      <section class="hero">
-        <div class="hero__glow" aria-hidden="true"></div>
-        <div class="hero__inner">
-          <p class="kicker">Milano · Piazza del Duomo · 1945–1999</p>
+      <section class="hero" data-backdrop="on" data-autoplay>
+        <div class="hero__panel">
           <h1 class="hero__title">
             Le luci<br />
             <em>in Duomo</em>
@@ -61,65 +101,75 @@
         </a>
       </section>
 
-      <!-- ============ INTRO ============ -->
-      <section id="intro" class="prose">
-        <p class="lede reveal">
-          I giornali la chiamavano “la Times Square di Milano”, Umberto Saba dedicò loro una
-          poesia, e per chi ha vissuto o frequentato Milano prima del 2000 sono un piccolo
-          ricordo indelebile: le insegne luminose di piazza del Duomo, montate su Palazzo
-          Carminati, proprio di fronte alla cattedrale.
-        </p>
-        <p class="reveal">
-          È difficile dire quando fu montata la prima. Di sicuro [da completare: la prima
-          attestazione certa, con anno e fonte]. Palazzo Carminati fu costruito nel
-          [da completare] sul lato della piazza opposto alla cattedrale, e per decenni le sue
-          insegne sono state un contraltare profano a una delle facciate religiose più famose
-          d’Italia.
-        </p>
-        <p class="reveal">
-          Per oltre cinquant’anni le insegne hanno fatto da sfondo alla vita di migliaia di
-          persone che passavano dalla piazza ogni giorno. E i prodotti che pubblicizzavano
-          sono cambiati insieme alla città, e a quello che i milanesi compravano.
+      <!-- ============ INTRO, over the blurred facade ============ -->
+      <section id="intro" class="over" data-backdrop="blur" data-autoplay>
+        <div class="panel reveal">
+          <p class="lede">
+            I giornali la chiamavano “la Times Square di Milano”, Umberto Saba dedicò loro una
+            poesia, e per chi ha vissuto o frequentato Milano prima del 2000 sono un piccolo
+            ricordo indelebile: le insegne luminose di piazza del Duomo, montate su Palazzo
+            Carminati, proprio di fronte alla cattedrale.
+          </p>
+          <p>
+            Il palazzo fu costruito nel 1867 su progetto dell’architetto Rabbi, sul lato della
+            piazza opposto al Duomo. Nel disegno di Giuseppe Mengoni avrebbe dovuto essere
+            nascosto da un altro edificio, che non fu mai costruito, e così la sua facciata,
+            considerata non all’altezza della piazza, finì per diventare un grande schermo
+            per la pubblicità.
+          </p>
+          <p>
+            Per oltre cinquant’anni le insegne hanno fatto da sfondo alla vita di migliaia di
+            persone che passavano dalla piazza ogni giorno. E i prodotti che pubblicizzavano
+            sono cambiati insieme alla città, e a quello che i milanesi compravano.
+          </p>
+        </div>
+      </section>
+
+      <!-- ============ GALLERY ============ -->
+      <section id="archivio" class="over" data-backdrop="blur" data-autoplay>
+        <div class="panel panel--wide reveal">
+          <header class="panel__head">
+            <p class="kicker">L’archivio</p>
+            <h2 class="section-title">Le fotografie</h2>
+            <p class="panel__dek">
+              Per ricostruire le insegne sono state analizzate circa 240 fotografie della
+              piazza: foto d’archivio, cartoline, fotogrammi di film e di servizi televisivi.
+              Queste sono alcune delle più significative, ciascuna con l’anno in cui è stata
+              scattata.
+            </p>
+          </header>
+          <!-- filled by js/article.js from GALLERY -->
+          <div class="gallery" id="gallery"></div>
+        </div>
+      </section>
+
+      <!-- ============ THE POEM (no facade) ============ -->
+      <section class="poem" data-backdrop="off">
+        <blockquote class="poem__text reveal">
+          <p>Fra le tue pietre e le tue nebbie faccio<br />
+            villeggiatura. Mi riposo in piazza<br />
+            del Duomo. Invece<br />
+            di stelle<br />
+            ogni sera si accendono parole.</p>
+          <p>Niente riposa della vita come<br />
+            la vita.</p>
+        </blockquote>
+        <p class="poem__source reveal">
+          <cite>“Milano”</cite>
+          <span>Umberto Saba</span>
+          <span>1934</span>
         </p>
       </section>
 
-      <!-- ============ FACADE SCROLLYTELLING ============ -->
-      <!-- Every id inside .stage is required by js/duomoLights.js, which
-           draws the facade into #map and drives the overlays/song. -->
-      <section id="viz" class="scrolly">
-        <div class="stage">
-          <div class="stage__frame">
-            <div id="map">
-              <img id="piazza-plate" class="piazza-layer" src="img/piazza_plate.jpg" alt="" />
-              <video id="piazza-bg" class="piazza-layer" muted loop playsinline>
-                <source src="video/piazza_timelapse.mp4" type="video/mp4" />
-              </video>
-              <div id="map-vignette"></div>
-              <div id="year-display"></div>
-              <div id="karaoke-line"></div>
-              <div id="seq-black"></div>
-              <!-- the video's MM card: kept for duomoLights.js, never shown here -->
-              <img id="seq-title" alt="" />
-              <img id="seq-title-card" src="svg/title_card.svg" alt="" />
-              <div id="seq-titles"></div>
-              <div id="seq-credits"></div>
-              <input id="seq-scrub" type="range" min="0" max="200" step="0.1" value="0" aria-hidden="true" tabindex="-1" />
-              <div id="seq-timer">00:00.0</div>
-            </div>
-          </div>
-          <!-- required by duomoLights.js, never played on this page -->
-          <audio id="song" src="audio/milan-me-bel-bele.mp3" preload="none"></audio>
+      <!-- ============ FACADE, YEAR BY YEAR ============ -->
+      <section id="viz" class="walk">
+        <header class="walk__head" data-backdrop="off">
+          <h2 class="walk__title reveal">Tutte le insegne di Palazzo Carminati</h2>
+          <p class="walk__sub reveal">Dal dopoguerra al 1999</p>
+          <p class="walk__hint reveal">Viaggia nel tempo scorrendo verso il basso</p>
+        </header>
 
-          <div class="dock">
-            <div class="dock__year">
-              <span class="dock__label">Anno</span>
-              <p id="value">—</p>
-            </div>
-            <div id="slider"></div>
-          </div>
-        </div>
-
-        <div class="steps">
+        <div class="steps" data-backdrop="on">
           <article class="step" data-year="">
             <div class="card">
               <p class="card__year">Prima delle insegne</p>
@@ -137,7 +187,7 @@
                 cioccolato.</p>
             </div>
           </article>
-          <article class="step step--right" data-year="1958">
+          <article class="step" data-year="1958">
             <div class="card">
               <p class="card__kicker">Il boom economico</p>
               <p class="card__year">1958</p>
@@ -155,7 +205,7 @@
                 aperitivi, birre e abiti su misura.</p>
             </div>
           </article>
-          <article class="step step--right" data-year="1987">
+          <article class="step" data-year="1987">
             <div class="card">
               <p class="card__kicker">La Milano da bere</p>
               <p class="card__year">1987</p>
@@ -170,8 +220,8 @@
               <p class="card__kicker">Fine secolo</p>
               <p class="card__year">1999</p>
               <p class="card__stat"><b data-active-count></b> insegne accese</p>
-              <p>Alla fine del decennio ne restano poche, quasi tutte di elettronica.
-                [Da completare: cosa succede dopo il 2000.]</p>
+              <p>Alla fine del decennio ne restano poche, quasi tutte di elettronica. Nel
+                1999 si spengono anche loro.</p>
             </div>
           </article>
 
@@ -183,47 +233,92 @@
               <div class="scrub-bar" aria-hidden="true"><i></i></div>
             </div>
           </div>
+
+          <!-- the reader's turn: the dock shows while this step is on screen -->
+          <div class="step step--free" data-dock>
+            <div class="card card--prompt">
+              <p>Scegli un anno con la barra in basso</p>
+            </div>
+          </div>
         </div>
       </section>
 
-      <!-- ============ BODY TEXT ============ -->
-      <section class="prose">
-        <h2 class="section-title reveal">La piazza</h2>
-        <p class="reveal dropcap">
-          Piazza del Duomo è il luogo in cui si svolge buona parte della vita pubblica di
-          Milano, e anche lì il sacro e il profano convivono: funerali e manifestazioni,
-          concerti, gli addobbi di Natale. Nelle fotografie scattate in piazza in quegli anni
-          le insegne compaiono quasi sempre sullo sfondo.
-        </p>
-        <blockquote class="pullquote reveal">
-          <p>Un contraltare profano, perfettamente posizionato di fronte a una delle facciate
-            sacre più famose d’Italia.</p>
-        </blockquote>
-        <p class="reveal">
-          Raccontano anche una città che ha sempre cercato di essere moderna, a volte
-          riuscendoci e altre volte no, e che per molti è stata il posto in cui riporre le
-          speranze di un futuro migliore.
-        </p>
+      <!-- ============ PHOTOS ============ -->
+      <section class="collage" data-backdrop="off">
+        <figure class="collage__item collage__item--a reveal">
+          <img src="img/articolo/folla-natale.jpg" alt="Una folla in piazza del Duomo d’inverno, davanti alle insegne e all’albero di Natale" loading="lazy" decoding="async" />
+          <figcaption>[Didascalia da scrivere]</figcaption>
+        </figure>
+        <figure class="collage__item collage__item--b reveal">
+          <img src="img/articolo/miracolo-a-milano-1951.jpg" alt="Comparse vestite da spazzini in piazza del Duomo durante le riprese di Miracolo a Milano" loading="lazy" decoding="async" />
+          <figcaption>“Miracolo a Milano”, 1951, di Vittorio De Sica. Nella foto: comparse che
+            interpretano degli spazzini fotografate in piazza del Duomo durante la lavorazione
+            di una scena del film. © Archivi Farabola</figcaption>
+        </figure>
+        <figure class="collage__item collage__item--c reveal">
+          <img src="img/articolo/concerto-notte.jpg" alt="Un concerto notturno in piazza del Duomo, con le insegne Technics e JVC sullo sfondo" loading="lazy" decoding="async" />
+          <figcaption>[Didascalia da scrivere]</figcaption>
+        </figure>
       </section>
 
-      <!-- ============ LOGO WALL ============ -->
-      <section id="insegne" class="band">
-        <header class="band__head reveal">
-          <p class="kicker">Il catalogo</p>
-          <h2 class="section-title">Tutte le <span data-total-logos>—</span> insegne</h2>
-          <p class="band__dek">
-            Tutte le insegne apparse sulla facciata, ridisegnate a mano. Passando sopra a
-            ciascuna si vedono gli anni in cui è rimasta accesa.
-          </p>
+      <!-- ============ THE HISTORY: the author's voice + the Corriere's ============ -->
+      <!-- .voice is the article's own voice (centered); .quote is someone
+           else's words, verbatim from the Corriere della Sera archive (see
+           fonti/corriere-archivio.md), with who said it on the other side -->
+      <section id="storia" class="story" data-backdrop="off">
+        <header class="story__opener reveal">
+          <p class="kicker">Le luci in Duomo</p>
+          <h2 class="story__title">Una breve storia</h2>
         </header>
-        <!-- #logo-wall / #logo-wall-grid are filled by js/duomoLights.js -->
-        <div id="logo-wall">
-          <div id="logo-wall-grid"></div>
-        </div>
+
+        <header class="chapter reveal chapter--first">
+          <span class="chapter__rule" aria-hidden="true"><i></i></span>
+          <span class="chapter__num">I</span>
+          <h3 class="chapter__title">Le prime insegne</h3>
+        </header>
+
+        <p class="voice voice--lead reveal">
+          <span class="lead-in">È difficile stabilire</span> quale sia stata la prima azienda a pubblicizzarsi con
+          un’insegna luminosa sul palazzo, ma già dagli anni Dieci del Novecento sulla sua
+          facciata cominciano a comparire i primi marchi.
+        </p>
+        <p class="voice reveal">
+          La vera svolta arriva nel secondo dopoguerra: le insegne si moltiplicano, la grafica
+          si fa più ricercata e le luminarie animate più ambiziose. I milanesi accolgono questa
+          composizione di colori, lettere e luci come un segno di modernità e di progresso,
+          dopo anni tragici.
+        </p>
+
+        <figure class="quote reveal">
+          <blockquote>
+            <p>[…] persino piazza Duomo sarebbe in sostanza un mortorio senza la gran parata
+              di propaganda al «neon» che fronteggia la Cattedrale</p>
+          </blockquote>
+          <figcaption>
+            <span class="quote__who">Articolo non firmato</span>
+            <cite>«Che cosa si aspetta a sistemare piazza Fontana?»</cite>
+            <span class="quote__paper">Corriere della Sera</span>
+            <time datetime="1953-12-08">8 dicembre 1953</time>
+          </figcaption>
+        </figure>
+
+        <figure class="quote reveal">
+          <blockquote>
+            <p>Per dare più luce a Milano e conferirle quell’aspetto di «città al neon» che
+              hanno altre metropoli europee e americane, è stato deciso di liberalizzare le
+              insegne luminose.</p>
+          </blockquote>
+          <figcaption>
+            <span class="quote__who">Articolo non firmato</span>
+            <cite>«Le insegne luminose saranno liberalizzate»</cite>
+            <span class="quote__paper">Corriere della Sera</span>
+            <time datetime="1963-04-09">9 aprile 1963</time>
+          </figcaption>
+        </figure>
       </section>
 
       <!-- ============ CATEGORIES TREEMAP ============ -->
-      <section id="categorie" class="treemap-section">
+      <section id="categorie" class="treemap-section" data-backdrop="off">
         <header class="band__head reveal">
           <p class="kicker">Le categorie</p>
           <h2 class="section-title">Le insegne per categoria</h2>
@@ -238,8 +333,195 @@
         <div class="tile-tooltip treemap-tooltip" id="treemap-tooltip"></div>
       </section>
 
+      <section class="story" data-backdrop="off">
+        <header class="chapter reveal">
+          <span class="chapter__rule" aria-hidden="true"><i></i></span>
+          <span class="chapter__num">II</span>
+          <h3 class="chapter__title">Le prime regole</h3>
+        </header>
+
+        <p class="voice voice--lead reveal">
+          <span class="lead-in">Dopo un decennio</span> di grande diffusione, già negli anni Sessanta la città comincia a
+          interrogarsi sulle insegne e a cercare di limitarne la proliferazione.
+        </p>
+
+        <figure class="quote quote--right reveal">
+          <blockquote>
+            <p>[…] le insegne luminose saranno sottoposte a una nuova disciplina per evitare
+              che esse ricoprano completamente, come accade ora, l’intera architettura esterna
+              dello stabile. Anche i disegni e la luminosità delle future insegne saranno
+              vagliati dalla commissione comunale […]</p>
+          </blockquote>
+          <figcaption>
+            <span class="quote__who">Articolo non firmato</span>
+            <cite>«Piazza Duomo: meno neon?»</cite>
+            <span class="quote__paper">Corriere della Sera</span>
+            <time datetime="1966-10-08">8 ottobre 1966</time>
+          </figcaption>
+        </figure>
+
+        <header class="chapter reveal">
+          <span class="chapter__rule" aria-hidden="true"><i></i></span>
+          <span class="chapter__num">III</span>
+          <h3 class="chapter__title">Il buio del 1973</h3>
+        </header>
+
+        <p class="voice voice--lead reveal">
+          <span class="lead-in">Lo spegnimento definitivo</span> arriverà alla fine degli anni Novanta, per decisione del
+          Comune. Ma c’è almeno un precedente in cui le insegne si spensero tutte insieme, per
+          un’altra ragione: l’austerity del 1973, il risparmio di energia imposto dalla crisi
+          petrolifera.
+        </p>
+
+        <figure class="quote reveal">
+          <blockquote>
+            <p>Ad una ad una si spengono le luci della città. Già molto prima delle ventuno,
+              quasi tutti i negozi del centro di Milano hanno le vetrine buie. […] Le grandi
+              insegne di piazza del Duomo si smorzano: l’omino del lucido «Brill», che chissà
+              da quanti anni si specchia nella scarpa sinistra, svanisce nel nulla, smette di
+              funzionare anche l’orologio elettronico che dà i decimi di secondo.</p>
+          </blockquote>
+          <figcaption>
+            <span class="quote__who">Leonardo Vergani</span>
+            <cite>«Città semideserta e al buio quasi come nel dopoguerra»</cite>
+            <span class="quote__paper">Corriere della Sera</span>
+            <time datetime="1973-12-02">2 dicembre 1973</time>
+          </figcaption>
+        </figure>
+      </section>
+
+      <!-- the facade with every sign off -->
+      <figure class="dark-facade reveal" data-backdrop="off">
+        <img src="img/articolo/carminati-spento.jpg" alt="Palazzo Carminati di notte, con tutte le insegne spente" loading="lazy" decoding="async" />
+      </figure>
+
+      <section class="story" data-backdrop="off">
+        <header class="chapter reveal">
+          <span class="chapter__rule" aria-hidden="true"><i></i></span>
+          <span class="chapter__num">IV</span>
+          <h3 class="chapter__title">Una piazza da ripulire</h3>
+        </header>
+
+        <p class="voice voice--lead reveal">
+          <span class="lead-in">Dagli anni Settanta</span> la sensibilità verso lo spettacolo variopinto delle insegne
+          comincia a cambiare. Si discute di eliminarle, e c’è persino chi propone di demolire
+          Palazzo Carminati per collegare piazza del Duomo a piazza dei Mercanti.
+        </p>
+
+        <figure class="quote quote--right reveal">
+          <blockquote>
+            <p>[…] quella carnevalata di neon pubblicitario, che nel grigiore attuale si
+              tramuta in fonte non disprezzabile di luce e di vita</p>
+          </blockquote>
+          <figcaption>
+            <span class="quote__who">L’architetto Renato Bazzoni, riportato da Li. V.</span>
+            <cite>«“Italia Nostra”: con piazza del Duomo Milano fa la figura di città arretrata»</cite>
+            <span class="quote__paper">Corriere della Sera</span>
+            <time datetime="1978-11-16">16 novembre 1978</time>
+          </figcaption>
+        </figure>
+
+        <figure class="quote quote--right reveal">
+          <blockquote>
+            <p>Vogliamo lasciare che il confine della piazza sia palazzo Carminati, con le sue
+              orrende insegne pubblicitarie? Sì, oggi chi esce dalla cattedrale è costretto a
+              guardarsi la pubblicità.</p>
+          </blockquote>
+          <figcaption>
+            <span class="quote__who">L’architetto Ignazio Gardella, intervistato da Venanzio Postiglione</span>
+            <cite>«Milano, l’architetto Gardella difende la “sua” piazza del Duomo»</cite>
+            <span class="quote__paper">Corriere della Sera</span>
+            <time datetime="1992-02-06">6 febbraio 1992</time>
+          </figcaption>
+        </figure>
+
+        <figure class="quote quote--right reveal">
+          <blockquote>
+            <p>«Insomma, Piazza Duomo verrà ripulita nell’interesse generale. Toglieremo anche
+              quelle oscene insegne» aggiunge indicando i neon di Palazzo Carminati.</p>
+          </blockquote>
+          <figcaption>
+            <span class="quote__who">L’assessore De Carolis</span>
+            <cite>«Multa agli amici del piccione»</cite>
+            <span class="quote__paper">Corriere della Sera</span>
+            <time datetime="1992-09-12">12 settembre 1992</time>
+          </figcaption>
+        </figure>
+
+        <header class="chapter reveal">
+          <span class="chapter__rule" aria-hidden="true"><i></i></span>
+          <span class="chapter__num">V</span>
+          <h3 class="chapter__title">Lo spegnimento</h3>
+        </header>
+
+        <p class="voice voice--lead reveal">
+          <span class="lead-in">Dal 1994 il Comune</span> si muove direttamente per eliminare le insegne. Tra dibattiti e
+          ricorsi al TAR, nel 1999 l’ultima luce su Palazzo Carminati si spegne.
+        </p>
+
+        <figure class="quote quote--right reveal">
+          <blockquote>
+            <p>Milano non è come New York, no di certo: la nostra città non si distingue per le
+              pubblicità, che anzi spesso oscurano palazzi di grande valore artistico e
+              architettonico.</p>
+          </blockquote>
+          <figcaption>
+            <span class="quote__who">Guido Tronconi, presidente della commissione, a Elisabetta Soglio</span>
+            <cite>«Palazzo Marino abbassa la luce»</cite>
+            <span class="quote__paper">Corriere della Sera</span>
+            <time datetime="1994-06-23">23 giugno 1994</time>
+          </figcaption>
+        </figure>
+
+        <figure class="quote reveal">
+          <blockquote>
+            <p>Ci sono molti modi per deturpare una città o un’opera d’arte, e uno di questi
+              consiste nel rimuovere quelle che si possono scambiare, in buona fede, per
+              deturpazioni mentre fanno ormai parte integrante della loro immagine. Sarebbe
+              bello che i nostri amministratori, letta la poesia di Saba, ci ripensassero; ma
+              non lo faranno, e dal prossimo autunno quello spazio casuale, insulso e
+              disarmonico che è la Piazza del Duomo di Milano sarà anche, dopo il crepuscolo,
+              uno spazio malinconicamente buio.</p>
+          </blockquote>
+          <figcaption>
+            <span class="quote__who">Giovanni Raboni</span>
+            <cite>«Se Milano spegne le sue stelle»</cite>
+            <span class="quote__paper">Corriere della Sera</span>
+            <time datetime="1996-06-16">16 giugno 1996</time>
+          </figcaption>
+        </figure>
+
+        <figure class="quote quote--right reveal">
+          <blockquote>
+            <p class="quote__deck">La giunta spegnerà le insegne luminose. Presto un piano per
+              la pubblicità</p>
+            <p>Le luci al neon possono andar bene lungo la Broadway, ma piazza Duomo non è Times
+              Square: a brillare da lontano rimarrà soltanto la Madonnina.</p>
+          </blockquote>
+          <figcaption>
+            <span class="quote__who">G.G.V.</span>
+            <cite>«“Niente neon in piazza Duomo”»</cite>
+            <span class="quote__paper">Corriere della Sera</span>
+            <time datetime="1997-08-31">31 agosto 1997</time>
+          </figcaption>
+        </figure>
+
+        <figure class="quote reveal">
+          <blockquote>
+            <p>«Si è perduto un grande episodio della cultura moderna, qualcosa di terribilmente
+              milanese che nessun’altra città aveva»</p>
+          </blockquote>
+          <figcaption>
+            <span class="quote__who">Carlo Bertelli, storico dell’arte e soprintendente a Milano dal 1978 al 1984</span>
+            <cite>citato da Lorenzo Viganò in «Luci sulla città», 7 novembre 2020</cite>
+            <span class="quote__paper">Corriere della Sera</span>
+            <time datetime="2000">2000</time>
+          </figcaption>
+        </figure>
+      </section>
+
       <!-- ============ TIMELINE ============ -->
-      <section id="cronologia" class="split">
+      <section id="cronologia" class="split" data-backdrop="off">
         <div class="split__viz">
           <div id="timeline">
             <svg id="timelineSvg" viewBox="308 -17.5 456 544"></svg>
@@ -266,51 +548,116 @@
         </div>
       </section>
 
-      <!-- ============ GALLERY ============ -->
-      <section id="archivio" class="band">
-        <header class="band__head reveal">
-          <p class="kicker">L’archivio</p>
-          <h2 class="section-title">Le fotografie</h2>
-          <p class="band__dek">
-            Per ricostruire le insegne sono state analizzate circa 240 fotografie della piazza:
-            foto d’archivio, cartoline, fotogrammi di film e di servizi televisivi. Queste sono
-            alcune delle più significative, ciascuna con l’anno in cui è stata scattata.
-          </p>
+      <!-- ============ AFTER 1999 ============ -->
+      <section class="story" data-backdrop="off">
+        <header class="chapter reveal">
+          <span class="chapter__rule" aria-hidden="true"><i></i></span>
+          <span class="chapter__num">VI</span>
+          <h3 class="chapter__title">Il rimpianto</h3>
         </header>
-        <!-- filled by js/article.js from GALLERY -->
-        <div class="gallery" id="gallery"></div>
+
+        <figure class="quote reveal">
+          <blockquote>
+            <p>Il critico liquida piazza del Duomo, che «oggi pare una tomba e si distingue come
+              una delle piazze più brutte d’Italia». Ma ci potrebbe essere una soluzione: «Si
+              rimettano le insegne luminose. Quelle sì che facevano viva la piazza e la
+              rendevano unica»</p>
+          </blockquote>
+          <figcaption>
+            <span class="quote__who">Vittorio Sgarbi, raccontato da Elisabetta Soglio</span>
+            <cite>«“Piazza Duomo? Meglio con le vecchie insegne luminose”»</cite>
+            <span class="quote__paper">Corriere della Sera</span>
+            <time datetime="2007-02-08">8 febbraio 2007</time>
+          </figcaption>
+        </figure>
+
+        <figure class="quote reveal">
+          <blockquote>
+            <p>E non si capisce perché molte delle persone che «sbavavano» davanti alle insegne
+              luminose di New York o di Londra o di Parigi, non sopportassero questa grafica
+              colorata e lucente.</p>
+          </blockquote>
+          <figcaption>
+            <span class="quote__who">Giovanni Ravelli</span>
+            <cite>«Festival internazionale delle luci – Piazza Duomo fuori dal buio»</cite>
+            <span class="quote__paper">Corriere della Sera</span>
+            <time datetime="2007-02-11">11 febbraio 2007</time>
+          </figcaption>
+        </figure>
+
+        <figure class="quote reveal">
+          <blockquote>
+            <p>[…] ma non dimentichiamo che Milano ha una storia fondamentale per il nostro
+              paese, quella della progettazione della grafica, del design, delle vetrine, anche
+              delle insegne. Cancellare questa storia vuol dire non capire nulla del passato e
+              neppure capire che Milano è una città che deve vivere, come i suoi monumenti, nel
+              presente.</p>
+          </blockquote>
+          <figcaption>
+            <span class="quote__who">Arturo Carlo Quintavalle</span>
+            <cite>«Piazza Duomo, tornino i neon di Palazzo Carminati: sono storia e cultura»</cite>
+            <span class="quote__paper">Corriere della Sera</span>
+            <time datetime="2007-06-16">16 giugno 2007</time>
+          </figcaption>
+        </figure>
+
+        <figure class="quote reveal">
+          <blockquote>
+            <p>«[…] specialmente dopo la rimozione delle insegne pubblicitarie da Palazzo
+              Carminati ha un aspetto notturno quasi sinistro»</p>
+          </blockquote>
+          <figcaption>
+            <span class="quote__who">Vittorio Sgarbi a Paolo Foschini</span>
+            <cite>«Sgarbi: più luci in Duomo? Bene, ma tutta la piazza è spettrale»</cite>
+            <span class="quote__paper">Corriere della Sera</span>
+            <time datetime="2008-09-05">5 settembre 2008</time>
+          </figcaption>
+        </figure>
+
+        <figure class="quote reveal">
+          <blockquote>
+            <p>Fra l’altro resta da stabilire quanto nel tempo, a Carminati buio, piazza del
+              Duomo abbia guadagnato decoro.</p>
+          </blockquote>
+          <figcaption>
+            <span class="quote__who">Gian Luigi Paracchini</span>
+            <cite>«La dattilografa e gli spot luminosi di fronte al Duomo»</cite>
+            <span class="quote__paper">Corriere della Sera</span>
+            <time datetime="2014-11-17">17 novembre 2014</time>
+          </figcaption>
+        </figure>
+
+        <header class="chapter reveal">
+          <span class="chapter__rule" aria-hidden="true"><i></i></span>
+          <span class="chapter__num">—</span>
+          <h3 class="chapter__title">Epilogo</h3>
+        </header>
+
+        <p class="voice voice--lead reveal"><span class="lead-in">[Conclusione</span> da scrivere]</p>
+        <p class="voice voice--coda reveal">
+          Di sicuro dovevano essere bellissime con la nebbia, che è svanita più o meno insieme
+          a loro.
+        </p>
       </section>
 
-      <!-- ============ CLOSING ============ -->
-      <section class="prose">
-        <h2 class="section-title reveal">Dopo il 2000</h2>
-        <p class="reveal">
-          [Da completare: come e quando sono state tolte.] Di sicuro dovevano essere
-          bellissime con la nebbia, che è svanita più o meno insieme a loro.
-        </p>
-        <figure class="poem reveal">
-          <figcaption><b>Milano</b> · Umberto Saba</figcaption>
-          <blockquote>
-            <p>Fra le tue pietre e le tue nebbie faccio<br />
-              villeggiatura. Mi riposo in piazza<br />
-              del Duomo. Invece<br />
-              di stelle<br />
-              ogni sera si accendono parole.</p>
-            <p>Niente riposa della vita come<br />
-              la vita.</p>
-          </blockquote>
-        </figure>
-        <aside class="method reveal">
-          <h3>Metodo e fonti</h3>
-          <p>
-            [Da completare: come sono state datate le insegne, quali archivi sono stati
-            consultati, margini di incertezza.]
+      <!-- ============ LOGO WALL ============ -->
+      <section id="insegne" class="band" data-backdrop="off">
+        <header class="band__head reveal">
+          <p class="kicker">Il catalogo</p>
+          <h2 class="section-title">Tutte le <span data-total-logos>—</span> insegne</h2>
+          <p class="band__dek">
+            Tutte le insegne apparse sulla facciata, ridisegnate a mano. Passando sopra a
+            ciascuna si vedono gli anni in cui è rimasta accesa.
           </p>
-        </aside>
+        </header>
+        <!-- #logo-wall / #logo-wall-grid are filled by js/duomoLights.js -->
+        <div id="logo-wall">
+          <div id="logo-wall-grid"></div>
+        </div>
       </section>
 
       <!-- ============ THE MUSIC VIDEO ============ -->
-      <section id="musica" class="music">
+      <section id="musica" class="music" data-backdrop="off">
         <div class="music__inner">
           <div class="music__text">
             <p class="kicker reveal">Il video</p>
@@ -334,12 +681,18 @@
       </section>
     </main>
 
-    <footer class="colophon">
+    <footer class="colophon" data-backdrop="off">
+      <h2 class="colophon__title">Crediti</h2>
       <p>
         Testi, design e sviluppo —
         <a href="https://www.andreagiambelli.com" target="_blank" rel="noopener">Andrea Giambelli</a><br />
         Disegno dei logotipi —
         <a href="https://www.fraoprandi.com" target="_blank" rel="noopener">Francesca Oprandi</a>
+      </p>
+      <p class="colophon__small">
+        Le citazioni vengono dall’Archivio storico del Corriere della Sera.<br />
+        [Metodo e fonti da completare: come sono state datate le insegne, quali archivi sono
+        stati consultati, margini di incertezza.]
       </p>
       <p class="colophon__small colophon__disclaimer">
         <i>Le luci in Duomo</i> è un progetto artistico e di ricerca storica, indipendente. I

@@ -35,8 +35,73 @@ const lightsReady = new Promise((resolve) => {
   else document.addEventListener("duomolights:ready", () => resolve(window.duomoLights), { once: true });
 });
 
+// ...and the facade's signs exist only once its SVG has loaded too
+// ("duomolights:colors"); a year set before that would find no signs.
+const facadeReady = new Promise((resolve) =>
+  document.addEventListener("duomolights:colors", resolve, { once: true })
+);
+
+// only the latest year asked for is applied once everything is ready
+let wantedYear;
 function setYear(year) {
-  lightsReady.then((lights) => lights.setYear(year));
+  wantedYear = year;
+  Promise.all([lightsReady, facadeReady]).then(([lights]) => lights.setYear(wantedYear));
+}
+
+/// The facade behind the page ///
+
+// One facade, fixed behind the whole page. Each [data-backdrop] element says
+// how it should look while that element is in the middle of the screen:
+// "on" (sharp), "blur" (blurred, under text panels) or "off" (gone). Those
+// with data-autoplay also let the years run on their own, so the facade is
+// alive at the top of the page before the reader drives it.
+const AUTOPLAY_FROM = 1950;
+const AUTOPLAY_TO = 1999;
+const AUTOPLAY_STEP_MS = 1400;
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let autoplayTimer = null;
+let autoplayYear = 1978;
+
+function setAutoplay(on) {
+  if (on === !!autoplayTimer) return;
+  if (!on) {
+    clearInterval(autoplayTimer);
+    autoplayTimer = null;
+    return;
+  }
+  setYear(autoplayYear);
+  if (reduceMotion) {
+    autoplayTimer = true;
+    return;
+  }
+  autoplayTimer = setInterval(() => {
+    autoplayYear = autoplayYear >= AUTOPLAY_TO ? AUTOPLAY_FROM : autoplayYear + 1;
+    setYear(autoplayYear);
+  }, AUTOPLAY_STEP_MS);
+}
+
+const zoneObserver = new IntersectionObserver(
+  (entries) => {
+    entries.forEach((entry) => {
+      if (!entry.isIntersecting) return;
+      document.body.dataset.backdrop = entry.target.dataset.backdrop;
+      setAutoplay(entry.target.hasAttribute("data-autoplay"));
+    });
+  },
+  { rootMargin: "-50% 0px -50% 0px" }
+);
+document.querySelectorAll("[data-backdrop]").forEach((el) => {
+  if (el !== document.body) zoneObserver.observe(el);
+});
+setAutoplay(true);
+
+// The year slider shows only while the reader's own step is on screen.
+const dockStep = document.querySelector("[data-dock]");
+if (dockStep) {
+  new IntersectionObserver(
+    (entries) => document.body.classList.toggle("show-dock", entries[0].isIntersecting),
+    { rootMargin: "-30% 0px -30% 0px" }
+  ).observe(dockStep);
 }
 
 /// Facade steps ///
