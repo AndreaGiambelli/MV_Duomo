@@ -18,6 +18,8 @@
     <link rel="stylesheet" href="css/style.css" />
     <!-- ...and the article's layout on top, overriding where the two differ -->
     <link rel="stylesheet" href="css/article.css" />
+    <!-- the poll and the contributions (js/participation.js) -->
+    <link rel="stylesheet" href="css/participation.css" />
   </head>
 
   <!-- data-backdrop: how the facade behind the page shows, set by
@@ -34,8 +36,17 @@
         <a href="#storia">La storia</a>
         <a href="#cronologia">Cronologia</a>
         <a href="#insegne">Catalogo</a>
-        <a href="#musica">Il video</a>
         <a href="#archivio">Le foto</a>
+        <a href="#musica">Il video</a>
+        <div class="topbar__more">
+          <button class="topbar__partecipa" type="button" aria-expanded="false" aria-controls="partecipa-menu">
+            Partecipa
+          </button>
+          <ul class="topbar__menu" id="partecipa-menu" hidden>
+            <li><a href="#riaccendere">Esprimi la tua opinione</a></li>
+            <li><a href="#contribuisci">Contribuisci alla ricerca</a></li>
+          </ul>
+        </div>
       </nav>
     </header>
 
@@ -631,6 +642,66 @@
         </p>
       </section>
 
+      <!-- ============ THE POLL: would you light them again? ============ -->
+      <!-- over the facade with its signs switched off (data-backdrop="dark");
+           driven by js/participation.js, see docs/partecipazione.md -->
+      <section id="riaccendere" class="poll" data-backdrop="dark" data-year="1975" aria-labelledby="poll-title">
+        <div class="poll__inner">
+          <p class="kicker">Oggi</p>
+          <h2 class="poll__title" id="poll-title">E se tornassero ad accendersi?</h2>
+          <p class="poll__intro">
+            Per buona parte del Novecento, queste luci hanno contribuito a definire l’identità
+            visiva di Milano. Oggi appartengono alla sua memoria. Potrebbero tornare a far parte
+            del suo futuro?
+          </p>
+
+          <p class="part-badge" data-demo-only hidden>Prototipo · dati dimostrativi, nessuna risposta viene registrata</p>
+
+          <form class="poll__form" id="poll-form" novalidate>
+            <fieldset class="poll__fieldset">
+              <legend class="poll__question">
+                Ti piacerebbe rivedere le insegne storiche illuminate in piazza del Duomo?
+              </legend>
+              <div class="poll__options">
+                <label class="poll__option">
+                  <input type="radio" name="poll-choice" value="permanente" />
+                  <span class="poll__mark" aria-hidden="true"></span>
+                  <span>Sì, in modo permanente.</span>
+                </label>
+                <label class="poll__option">
+                  <input type="radio" name="poll-choice" value="occasioni" />
+                  <span class="poll__mark" aria-hidden="true"></span>
+                  <span>Sì, in occasioni speciali.</span>
+                </label>
+                <label class="poll__option">
+                  <input type="radio" name="poll-choice" value="no" />
+                  <span class="poll__mark" aria-hidden="true"></span>
+                  <span>No, preferisco la piazza com’è oggi.</span>
+                </label>
+                <label class="poll__option">
+                  <input type="radio" name="poll-choice" value="indeciso" />
+                  <span class="poll__mark" aria-hidden="true"></span>
+                  <span>Non ho un’opinione precisa.</span>
+                </label>
+              </div>
+            </fieldset>
+            <div class="poll__actions">
+              <button class="part-button" type="submit" disabled>Esprimi la tua opinione</button>
+              <p class="poll__hint" id="poll-hint" aria-live="polite">Scegli una risposta per continuare.</p>
+            </div>
+            <p class="part-message" id="poll-message" role="alert" hidden></p>
+          </form>
+
+          <!-- after voting: filled by js/participation.js -->
+          <div class="poll__results" id="poll-results" hidden tabindex="-1" aria-labelledby="poll-results-title"></div>
+
+          <p class="poll__note">
+            Questo sondaggio raccoglie spontaneamente le opinioni dei visitatori del progetto.
+            Non costituisce un’indagine statisticamente rappresentativa.
+          </p>
+        </div>
+      </section>
+
       <!-- ============ LOGO WALL ============ -->
       <section id="insegne" class="band" data-backdrop="off">
         <header class="band__head reveal">
@@ -647,30 +718,6 @@
         </div>
       </section>
 
-      <!-- ============ THE MUSIC VIDEO ============ -->
-      <section id="musica" class="music" data-backdrop="off">
-        <div class="music__inner">
-          <div class="music__text">
-            <p class="kicker reveal">Il video</p>
-            <h2 class="section-title reveal">Il video degli MM</h2>
-            <p class="lede reveal">
-              Questo progetto di Andrea Giambelli si è incrociato con il lavoro degli MM, un
-              duo che fa musica elettronica in dialetto milanese: le insegne ricostruite sono
-              diventate il video della loro canzone “Milan me bel belèe”.
-            </p>
-            <p class="reveal">
-              Il disco degli MM si chiama <i>Nisun</i> ed esce a [mese] 2027.
-            </p>
-          </div>
-          <figure class="music__video reveal">
-            <div class="music__frame">
-              <img src="svg/title_card.svg" alt="Milan me bel belèe" />
-            </div>
-            <figcaption>MM, “Milan me bel belèe” · il video è in arrivo</figcaption>
-          </figure>
-        </div>
-      </section>
-
       <!-- ============ GALLERY ============ -->
       <section id="archivio" class="over" data-backdrop="blur" data-autoplay>
         <div class="panel panel--wide reveal">
@@ -683,26 +730,230 @@
               Queste sono alcune delle più significative, ciascuna con l’anno in cui è stata
               scattata.
             </p>
+            <p class="panel__note">
+              I diritti sulle fotografie restano dei rispettivi autori e archivi: sono pubblicate
+              soltanto a scopo di documentazione e studio.
+            </p>
           </header>
           <!-- filled by js/article.js from GALLERY -->
           <div class="gallery" id="gallery"></div>
         </div>
       </section>
+      <!-- ============ CONTRIBUTIONS: photos, documents, memories ============ -->
+      <!-- driven by js/participation.js, see docs/partecipazione.md -->
+      <section id="contribuisci" class="contrib" data-backdrop="off" aria-labelledby="contrib-title">
+        <div class="contrib__inner">
+          <p class="kicker">Partecipa</p>
+          <h2 class="section-title" id="contrib-title">Questa storia non è ancora finita.</h2>
+          <p class="contrib__text">
+            Molte delle fotografie di quelle insegne sono probabilmente ancora negli album di
+            famiglia dei milanesi. E molti dei loro ricordi non sono mai stati scritti.
+          </p>
+          <p class="contrib__text">
+            Se hai una fotografia, un filmato, un ricordo o semplicemente qualcosa da aggiungere
+            a questa ricerca, mi piacerebbe sentirti.
+          </p>
+
+          <p class="part-badge" data-demo-only hidden>Prototipo · niente viene inviato né salvato</p>
+
+          <div class="contrib__choices" role="group" aria-label="Che cosa vuoi condividere?">
+            <button class="contrib__choice" type="button" aria-expanded="false" aria-controls="contrib-materiale" data-path="materiale">
+              <span class="contrib__choice-title">Condividi una fotografia o un documento</span>
+              <span class="contrib__choice-sub">Foto, cartoline, ritagli, filmati</span>
+            </button>
+            <button class="contrib__choice" type="button" aria-expanded="false" aria-controls="contrib-ricordo" data-path="ricordo">
+              <span class="contrib__choice-title">Racconta un ricordo o lascia un commento</span>
+              <span class="contrib__choice-sub">Bastano poche righe</span>
+            </button>
+          </div>
+          <p class="part-message" id="contrib-closed" hidden></p>
+
+          <!-- Path A: photos and documents -->
+          <form class="contrib__form" id="contrib-materiale" data-kind="materiale" hidden novalidate aria-labelledby="materiale-title">
+            <div class="contrib__form-head">
+              <h3 class="contrib__form-title" id="materiale-title" tabindex="-1">Una fotografia o un documento</h3>
+              <button class="contrib__close" type="button" data-close>Chiudi</button>
+            </div>
+
+            <div class="field">
+              <span class="field__label" id="files-label">Fotografie o documenti</span>
+              <label class="dropzone" for="contrib-files">
+                <input class="dropzone__input" type="file" id="contrib-files" multiple
+                  accept="image/*,application/pdf" aria-describedby="files-help" />
+                <span class="dropzone__title">Scegli dal telefono o dal computer</span>
+                <span class="dropzone__sub">oppure trascina qui i file</span>
+              </label>
+              <p class="field__help" id="files-help">Immagini o PDF, fino a 10 file da 25 MB ciascuno.</p>
+              <ul class="files" id="contrib-file-list" aria-label="File scelti"></ul>
+            </div>
+
+            <div class="field">
+              <label class="field__label" for="m-link">Link a un filmato o ad altri materiali <span class="field__opt">facoltativo</span></label>
+              <input class="field__input" type="url" id="m-link" name="link" inputmode="url" placeholder="https://" />
+            </div>
+
+            <div class="field">
+              <label class="field__label" for="m-text">Che cosa mostra? Qualsiasi contesto aiuta <span class="field__opt">facoltativo</span></label>
+              <textarea class="field__input field__input--area" id="m-text" name="text" rows="4"></textarea>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label class="field__label" for="m-period">Anno o periodo, se lo sai <span class="field__opt">facoltativo</span></label>
+                <input class="field__input" type="text" id="m-period" name="period" placeholder="per esempio: 1962, o fine anni Settanta" />
+              </div>
+              <div class="field">
+                <label class="field__label" for="m-author">Chi l’ha scattata, o da dove viene <span class="field__opt">facoltativo</span></label>
+                <input class="field__input" type="text" id="m-author" name="author" placeholder="per esempio: mio nonno, un album di famiglia" />
+              </div>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label class="field__label" for="m-name">Nome e cognome <span class="field__opt">facoltativo</span></label>
+                <input class="field__input" type="text" id="m-name" name="name" autocomplete="name" />
+              </div>
+              <div class="field">
+                <label class="field__label" for="m-email">Email, per poterti ricontattare</label>
+                <input class="field__input" type="email" id="m-email" name="email" autocomplete="email" inputmode="email" required aria-describedby="m-email-error" />
+                <p class="field__error" id="m-email-error" hidden></p>
+              </div>
+            </div>
+
+            <div class="contrib__fineprint">
+              <p>I contributi arrivano solo a me, in privato, e non vengono pubblicati automaticamente.</p>
+              <!-- slots for texts still to be written: rights on the material, privacy notice -->
+              <p class="slot">[Indicazioni sulla provenienza e sui diritti dei materiali, da scrivere]</p>
+              <p class="slot">[Informativa sulla privacy, da scrivere]</p>
+            </div>
+
+            <div class="contrib__submit">
+              <button class="part-button" type="submit">Invia</button>
+              <p class="part-message" data-form-message role="alert" hidden></p>
+            </div>
+          </form>
+
+          <!-- Path B: memories and comments -->
+          <form class="contrib__form" id="contrib-ricordo" data-kind="ricordo" hidden novalidate aria-labelledby="ricordo-title">
+            <div class="contrib__form-head">
+              <h3 class="contrib__form-title" id="ricordo-title" tabindex="-1">Un ricordo o un commento</h3>
+              <button class="contrib__close" type="button" data-close>Chiudi</button>
+            </div>
+
+            <fieldset class="field chips">
+              <legend class="field__label">Di che cosa si tratta? <span class="field__opt">facoltativo</span></legend>
+              <label class="chip"><input type="radio" name="type" value="ricordo" /><span>Ricordo personale</span></label>
+              <label class="chip"><input type="radio" name="type" value="testimonianza" /><span>Informazione o testimonianza</span></label>
+              <label class="chip"><input type="radio" name="type" value="correzione" /><span>Correzione o precisazione</span></label>
+              <label class="chip"><input type="radio" name="type" value="commento" /><span>Commento sul progetto</span></label>
+              <label class="chip"><input type="radio" name="type" value="altro" /><span>Altro</span></label>
+            </fieldset>
+
+            <div class="field">
+              <label class="field__label" for="r-text">Scrivi qui</label>
+              <textarea class="field__input field__input--area" id="r-text" name="text" rows="5" required aria-describedby="r-text-error"></textarea>
+              <p class="field__error" id="r-text-error" hidden></p>
+            </div>
+
+            <div class="field">
+              <label class="field__label" for="r-period">Anno o periodo <span class="field__opt">facoltativo</span></label>
+              <input class="field__input" type="text" id="r-period" name="period" placeholder="per esempio: estate 1975" />
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label class="field__label" for="r-name">Nome <span class="field__opt">facoltativo</span></label>
+                <input class="field__input" type="text" id="r-name" name="name" autocomplete="name" />
+              </div>
+              <div class="field">
+                <label class="field__label" for="r-email">Email <span class="field__opt">facoltativo</span></label>
+                <input class="field__input" type="email" id="r-email" name="email" autocomplete="email" inputmode="email" aria-describedby="r-email-error" />
+                <p class="field__error" id="r-email-error" hidden></p>
+              </div>
+            </div>
+
+            <div class="contrib__fineprint">
+              <p>I contributi arrivano solo a me, in privato, e non vengono pubblicati automaticamente.</p>
+              <p class="slot">[Informativa sulla privacy, da scrivere]</p>
+            </div>
+
+            <div class="contrib__submit">
+              <button class="part-button" type="submit">Invia</button>
+              <p class="part-message" data-form-message role="alert" hidden></p>
+            </div>
+          </form>
+
+          <!-- after sending -->
+          <div class="contrib__thanks" id="contrib-thanks" hidden tabindex="-1" aria-labelledby="thanks-title">
+            <h3 class="contrib__form-title" id="thanks-title">Grazie per aver contribuito.</h3>
+            <p>
+              <i>Le luci in Duomo</i> è una ricerca ancora in corso. Ogni fotografia, ricordo o
+              informazione può aiutare a ricostruirne un altro frammento.
+            </p>
+            <p>Se hai lasciato un recapito, potrei ricontattarti per approfondire il tuo contributo.</p>
+            <p class="part-badge part-badge--inline" data-demo-only hidden>
+              Questo è un prototipo: il tuo contributo non è stato trasmesso né salvato.
+            </p>
+            <button class="part-button part-button--quiet" type="button" id="contrib-again">Invia un altro contributo</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ THE MUSIC VIDEO ============ -->
+      <section id="musica" class="music" data-backdrop="off">
+        <div class="music__inner">
+          <div class="music__text">
+            <p class="kicker reveal">Il video</p>
+            <h2 class="section-title reveal">Il video degli MM</h2>
+            <p class="lede reveal">
+              Questo progetto di ricerca si è incrociato con il lavoro della band
+              <a href="https://www.instagram.com/labandmm/" target="_blank" rel="noopener">MM</a>, un duo
+              che crea musica elettronica in dialetto milanese: le insegne ricostruite sono
+              diventate il video della loro canzone “Milan me bel belèe”.
+            </p>
+            <p class="reveal">
+              Il disco degli MM si chiama “Nisun” ed uscirà a febbraio 2027.
+            </p>
+          </div>
+          <figure class="music__video reveal">
+            <div class="music__frame">
+              <img src="svg/title_card.svg" alt="Milan me bel belèe" />
+            </div>
+            <figcaption>MM, “Milan me bel belèe” · il video è in arrivo</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <!-- ============ HOW IT WAS MADE: credits and method, in the article's voice ============ -->
+      <section id="crediti" class="story story--credits" data-backdrop="off">
+        <header class="chapter reveal">
+          <span class="chapter__rule" aria-hidden="true"><i></i></span>
+          <span class="chapter__num">—</span>
+          <h3 class="chapter__title">Come è stato fatto</h3>
+        </header>
+
+        <p class="voice voice--lead reveal">
+          <span class="lead-in">Per ricostruire la facciata</span> sono state analizzate circa
+          240 fotografie di piazza del Duomo, dal dopoguerra alla fine degli anni Novanta: foto
+          d’archivio, cartoline, fotogrammi di film e di servizi televisivi.
+        </p>
+        <p class="voice reveal">
+          Ogni insegna è datata a partire dalle immagini in cui compare: il primo anno è quello
+          della fotografia più vecchia in cui si vede, l’ultimo quello della più recente. Le date
+          sono quindi un’approssimazione, e un’insegna può essersi accesa qualche anno prima o
+          spenta qualche anno dopo.
+        </p>
+        <p class="voice reveal">
+          Ricerca storica, testi, design e sviluppo web a cura di
+          <a href="https://www.linkedin.com/in/andreagiambelli/" target="_blank" rel="noopener">Andrea Giambelli</a>.
+          Ridisegno dei logotipi a cura di Andrea Giambelli e
+          <a href="https://www.fraoprandi.com" target="_blank" rel="noopener">Francesca Oprandi</a>.
+          Le citazioni vengono dall’Archivio storico del Corriere della Sera.
+        </p>
+      </section>
     </main>
 
     <footer class="colophon" data-backdrop="off">
-      <h2 class="colophon__title">Crediti</h2>
-      <p>
-        Testi, design e sviluppo —
-        <a href="https://www.linkedin.com/in/andreagiambelli/" target="_blank" rel="noopener">Andrea Giambelli</a><br />
-        Disegno dei logotipi —
-        <a href="https://www.fraoprandi.com" target="_blank" rel="noopener">Francesca Oprandi</a>
-      </p>
-      <p class="colophon__small">
-        Le citazioni vengono dall’Archivio storico del Corriere della Sera.<br />
-        [Metodo e fonti da completare: come sono state datate le insegne, quali archivi sono
-        stati consultati, margini di incertezza.]
-      </p>
       <p class="colophon__small colophon__disclaimer">
         <i>Le luci in Duomo</i> è un progetto artistico e di ricerca storica, indipendente. I
         marchi, i nomi e i logotipi che compaiono nella ricostruzione appartengono ai rispettivi
@@ -710,9 +961,7 @@
         Novecento. I disegni sono reinterpretazioni artistiche, non riproduzioni dei loghi
         ufficiali. Il progetto non è sponsorizzato, approvato o in alcun modo collegato alle
         aziende citate, e non ne promuove i prodotti. Le fotografie d'archivio sono pubblicate a
-        scopo di documentazione e studio; i diritti restano dei rispettivi autori. Chi detiene i
-        diritti su un marchio o su un'immagine e vuole una correzione, un credito o la rimozione
-        può scrivere a [indirizzo email].
+        scopo di documentazione e studio; i diritti restano dei rispettivi autori.
       </p>
     </footer>
 
@@ -744,5 +993,10 @@
     ></script>
     <script src="js/duomoLights.js"></script>
     <script src="js/article.js"></script>
+    <!-- the poll and the contributions: mode in participation-config.js,
+         backend behind participation-service.js (docs/partecipazione.md) -->
+    <script src="js/participation-config.js"></script>
+    <script src="js/participation-service.js"></script>
+    <script src="js/participation.js"></script>
   </body>
 </html>

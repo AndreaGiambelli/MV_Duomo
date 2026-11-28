@@ -1,0 +1,940 @@
+/* articolo.html's participation sections: the poll (#riaccendere) and the
+   contributions (#contribuisci), the "Partecipa" menu, the demo bar.
+   Built on css/article.css's variables and type, so they read as part of
+   the article. */
+
+/* ---------- shared pieces ---------- */
+
+.part-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 52px;
+  padding: 12px 30px;
+  border: 1.5px solid var(--neon);
+  border-radius: 999px;
+  background: rgb(255 92 138 / 0.08);
+  color: var(--ink);
+  font-family: var(--f-ui);
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  box-shadow: 0 0 4px rgb(255 92 138 / 0.5), 0 0 18px rgb(255 92 138 / 0.25);
+  transition: background 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.part-button:hover:not(:disabled) {
+  background: rgb(255 92 138 / 0.18);
+  box-shadow: 0 0 6px rgb(255 92 138 / 0.7), 0 0 26px rgb(255 92 138 / 0.35);
+}
+
+.part-button:disabled {
+  border-color: var(--line);
+  background: transparent;
+  color: var(--ink-mute);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.part-button.is-busy {
+  cursor: progress;
+}
+
+.part-button.is-busy::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  margin-right: 10px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: part-spin 0.8s linear infinite;
+}
+
+@keyframes part-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.part-button--quiet {
+  border-color: rgb(205 198 173 / 0.45);
+  background: transparent;
+  box-shadow: none;
+}
+
+.part-button--quiet:hover:not(:disabled) {
+  border-color: var(--ink-soft);
+  background: rgb(205 198 173 / 0.08);
+  box-shadow: none;
+}
+
+:is(.part-button, .contrib__choice, .contrib__close, .file button, .topbar__partecipa):focus-visible,
+:is(.poll__option, .chip):has(input:focus-visible),
+.dropzone:has(input:focus-visible),
+.field__input:focus-visible {
+  outline: 2px solid var(--neon-2);
+  outline-offset: 3px;
+}
+
+/* a message after an attempt: an error, or why something is closed */
+.part-message {
+  margin: 14px 0 0;
+  font-family: var(--f-ui);
+  font-size: 16px;
+  line-height: 1.5;
+  color: #ffb3c6;
+}
+
+/* the prototype's own label: never mistaken for the real thing */
+.part-badge {
+  display: inline-block;
+  margin: 0 0 28px;
+  padding: 6px 14px;
+  border: 1px dashed rgb(124 214 255 / 0.6);
+  border-radius: 999px;
+  font-family: var(--f-mono);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: var(--neon-2);
+}
+
+.part-badge--inline {
+  margin: 4px 0 22px;
+}
+
+/* ---------- the poll, over the switched-off facade ---------- */
+
+.poll {
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  padding: 18vh var(--gutter);
+}
+
+.poll__inner {
+  width: min(760px, 100%);
+  padding: clamp(28px, 4vw, 56px) clamp(22px, 4vw, 60px);
+  text-align: center;
+  background: rgb(2 8 28 / 0.84);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  box-shadow: 0 30px 90px rgb(0 0 0 / 0.55);
+}
+
+.poll__title {
+  margin: 0 0 1.4rem;
+  font-family: var(--f-display);
+  font-weight: 400;
+  font-size: clamp(2.8rem, 1.4rem + 5vw, 5.6rem);
+  line-height: 0.98;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.poll__intro {
+  max-width: 40ch;
+  margin: 0 auto 2.4rem;
+  color: var(--ink-soft);
+  text-wrap: pretty;
+}
+
+.poll__form {
+  text-align: left;
+}
+
+.poll__fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.poll__question {
+  display: block;
+  width: 100%;
+  margin: 0 0 1.4rem;
+  padding: 0;
+  font-family: var(--f-display);
+  font-style: italic;
+  font-size: clamp(1.6rem, 1.1rem + 1.4vw, 2.3rem);
+  line-height: 1.2;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.poll__options {
+  display: grid;
+  gap: 10px;
+}
+
+/* one answer: a wide row, the whole of it clickable */
+.poll__option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 60px;
+  padding: 12px 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  font-family: var(--f-ui);
+  font-size: 18px;
+  line-height: 1.35;
+  color: var(--ink);
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.poll__option:hover {
+  border-color: rgb(205 198 173 / 0.4);
+  background: rgb(205 198 173 / 0.04);
+}
+
+.poll__option input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* the mark: an unlit ring that lights up when chosen, the same for every
+   answer */
+.poll__mark {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 1.5px solid rgb(205 198 173 / 0.55);
+  border-radius: 50%;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.poll__option:has(input:checked) {
+  border-color: rgb(255 92 138 / 0.7);
+  background: rgb(255 92 138 / 0.06);
+}
+
+.poll__option:has(input:checked) .poll__mark {
+  border-color: var(--neon);
+  background: radial-gradient(circle, var(--neon) 0 38%, transparent 42%);
+  box-shadow: 0 0 6px rgb(255 92 138 / 0.7);
+}
+
+.poll__fieldset:disabled .poll__option {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.poll__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 20px;
+  margin-top: 26px;
+}
+
+.poll__hint {
+  margin: 0;
+  font-family: var(--f-ui);
+  font-size: 15px;
+  color: var(--ink-mute);
+}
+
+.poll__form .part-message {
+  text-align: center;
+}
+
+.poll__note {
+  max-width: 52ch;
+  margin: 2.4rem auto 0;
+  font-style: italic;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--ink-mute);
+}
+
+/* ---------- the results: the answers as bars ---------- */
+
+.poll__results {
+  text-align: left;
+  outline: none;
+}
+
+.poll__results-title {
+  margin: 0 0 0.6rem;
+  font-family: var(--f-display);
+  font-style: italic;
+  font-weight: 400;
+  font-size: clamp(1.8rem, 1.2rem + 1.6vw, 2.6rem);
+  line-height: 1.1;
+  text-align: center;
+}
+
+.poll__results .part-badge {
+  display: table;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.results {
+  display: grid;
+  gap: 22px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.result__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 8px;
+  font-family: var(--f-ui);
+  font-size: 17px;
+  line-height: 1.35;
+}
+
+.result__pct {
+  font-family: var(--f-mono);
+  font-size: 16px;
+  color: var(--ink);
+}
+
+.result__mine {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 9px;
+  border: 1px solid rgb(205 198 173 / 0.4);
+  border-radius: 999px;
+  font-family: var(--f-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  vertical-align: 2px;
+}
+
+/* a thin tube, like the timeline's arcs: all in the same muted light, the
+   visitor's own answer marked only by its label */
+.result__bar {
+  height: 6px;
+  border-radius: 6px;
+  background: rgb(205 198 173 / 0.12);
+  overflow: hidden;
+}
+
+.result__bar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 6px;
+  background: var(--ink-soft);
+  box-shadow: 0 0 8px rgb(205 198 173 / 0.45);
+  transition: width 0.9s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .result__bar i {
+    transition: none;
+  }
+}
+
+.results__total {
+  margin: 26px 0 0;
+  font-family: var(--f-mono);
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  text-align: center;
+  color: var(--ink-mute);
+}
+
+.share {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  margin-top: 26px;
+}
+
+.share__status {
+  margin: 0;
+  min-height: 1.4em;
+  font-family: var(--f-ui);
+  font-size: 15px;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- contributions: quieter, closer ---------- */
+
+.contrib {
+  border-top: 1px solid var(--line);
+  padding: 16vh var(--gutter) 14vh;
+  background:
+    radial-gradient(50% 40% at 50% 0%, rgb(40 22 10 / 0.55), transparent 75%),
+    var(--bg);
+}
+
+.contrib__inner {
+  width: min(720px, 100%);
+  margin: 0 auto;
+}
+
+.contrib__inner > .kicker,
+.contrib__inner > .section-title {
+  text-align: center;
+}
+
+.contrib__text {
+  margin: 0 auto 1.1em;
+  max-width: 34em;
+  font-size: 1.08em;
+  color: var(--ink-soft);
+  text-wrap: pretty;
+}
+
+.contrib__inner > .part-badge {
+  display: table;
+  margin: 26px auto 0;
+}
+
+.contrib__choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin: 40px 0 0;
+}
+
+.contrib__choice {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-height: 120px;
+  padding: 22px 24px;
+  border: 1px solid rgb(205 198 173 / 0.28);
+  border-radius: 16px;
+  background: rgb(205 198 173 / 0.03);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.contrib__choice:hover:not(:disabled) {
+  border-color: rgb(205 198 173 / 0.55);
+  background: rgb(205 198 173 / 0.06);
+}
+
+.contrib__choice.is-open {
+  border-color: var(--neon);
+  box-shadow: 0 0 4px rgb(255 92 138 / 0.5), 0 0 18px rgb(255 92 138 / 0.18);
+}
+
+.contrib__choice:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.contrib__choice-title {
+  font-family: var(--f-display);
+  font-size: clamp(1.4rem, 1.1rem + 0.8vw, 1.75rem);
+  line-height: 1.12;
+}
+
+.contrib__choice-sub {
+  font-family: var(--f-ui);
+  font-size: 15px;
+  color: var(--ink-mute);
+}
+
+#contrib-closed {
+  text-align: center;
+  color: var(--ink-soft);
+}
+
+/* the chosen form, opened under the two choices */
+.contrib__form,
+.contrib__thanks {
+  scroll-margin-top: 16px;
+  margin-top: 28px;
+  padding: clamp(22px, 3.4vw, 40px);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: rgb(5 15 41 / 0.7);
+}
+
+.contrib__form-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 26px;
+}
+
+.contrib__form-title {
+  margin: 0;
+  font-family: var(--f-display);
+  font-style: italic;
+  font-weight: 400;
+  font-size: clamp(1.7rem, 1.2rem + 1.4vw, 2.3rem);
+  line-height: 1.1;
+  outline: none;
+}
+
+.contrib__close {
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  background: none;
+  font-family: var(--f-ui);
+  font-size: 16px;
+  color: var(--ink-mute);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.contrib__close:hover {
+  color: var(--ink);
+}
+
+/* ---------- fields: large, plain, readable ---------- */
+
+.field {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 22px;
+  min-width: 0;
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 18px;
+}
+
+.field__label {
+  font-family: var(--f-ui);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.field__opt {
+  margin-left: 4px;
+  font-weight: 400;
+  font-size: 14px;
+  color: var(--ink-mute);
+}
+
+.field__input {
+  width: 100%;
+  min-height: 52px;
+  padding: 12px 14px;
+  border: 1px solid rgb(205 198 173 / 0.35);
+  border-radius: 10px;
+  background: rgb(0 9 28 / 0.6);
+  color: var(--ink);
+  font-family: var(--f-ui);
+  font-size: 17px;
+  line-height: 1.4;
+}
+
+.field__input::placeholder {
+  color: rgb(138 138 150 / 0.8);
+}
+
+.field__input:hover {
+  border-color: rgb(205 198 173 / 0.55);
+}
+
+.field__input--area {
+  min-height: 140px;
+  resize: vertical;
+  font-family: var(--f-text);
+  font-size: 18px;
+}
+
+.field__input[aria-invalid="true"] {
+  border-color: #ff8fab;
+}
+
+.field__help {
+  margin: 0;
+  font-family: var(--f-ui);
+  font-size: 14px;
+  color: var(--ink-mute);
+}
+
+.field__error {
+  margin: 0;
+  font-family: var(--f-ui);
+  font-size: 15px;
+  color: #ffb3c6;
+}
+
+/* the type of contribution: large tappable chips */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+}
+
+.chips legend {
+  margin-bottom: 10px;
+  padding: 0;
+}
+
+.chip {
+  position: relative;
+  cursor: pointer;
+}
+
+.chip input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.chip span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 46px;
+  padding: 8px 18px;
+  border: 1px solid rgb(205 198 173 / 0.35);
+  border-radius: 999px;
+  font-family: var(--f-ui);
+  font-size: 16px;
+  color: var(--ink-soft);
+  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
+}
+
+.chip:hover span {
+  border-color: rgb(205 198 173 / 0.6);
+}
+
+.chip input:checked + span {
+  border-color: var(--neon);
+  background: rgb(255 92 138 / 0.1);
+  color: var(--ink);
+}
+
+/* ---------- files ---------- */
+
+.dropzone {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 30px 20px;
+  border: 1.5px dashed rgb(205 198 173 / 0.45);
+  border-radius: 14px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.dropzone:hover,
+.dropzone.is-over {
+  border-color: var(--neon);
+  background: rgb(255 92 138 / 0.05);
+}
+
+/* the real input covers the zone: tapping anywhere opens the picker */
+.dropzone__input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.dropzone__title {
+  font-family: var(--f-ui);
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.dropzone__sub {
+  font-family: var(--f-ui);
+  font-size: 15px;
+  color: var(--ink-mute);
+}
+
+.files {
+  display: grid;
+  gap: 10px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.files:empty {
+  display: none;
+}
+
+.file {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.file__thumb {
+  width: 64px;
+  height: 64px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-2);
+  font-family: var(--f-mono);
+  font-size: 12px;
+  color: var(--ink-mute);
+}
+
+.file__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.file__name {
+  margin: 0;
+  font-family: var(--f-ui);
+  font-size: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file__status {
+  margin: 2px 0 6px;
+  font-family: var(--f-ui);
+  font-size: 14px;
+  color: var(--ink-mute);
+}
+
+.file[data-status="error"] .file__status {
+  color: #ffb3c6;
+}
+
+.file[data-status="done"] .file__status {
+  color: var(--ink-soft);
+}
+
+.file__bar {
+  height: 3px;
+  border-radius: 3px;
+  background: rgb(205 198 173 / 0.12);
+  overflow: hidden;
+}
+
+.file__bar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--ink-soft);
+  transition: width 0.15s linear;
+}
+
+.file[data-status="error"] .file__bar i {
+  background: #ff8fab;
+}
+
+.file__actions {
+  display: flex;
+  gap: 6px;
+}
+
+.file button {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid rgb(205 198 173 / 0.3);
+  border-radius: 999px;
+  background: none;
+  font-family: var(--f-ui);
+  font-size: 15px;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.file button:hover {
+  border-color: var(--ink-soft);
+  color: var(--ink);
+}
+
+/* ---------- fine print, submit, thanks ---------- */
+
+.contrib__fineprint {
+  margin: 6px 0 24px;
+  font-style: italic;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--ink-mute);
+}
+
+.contrib__fineprint p {
+  margin: 0 0 6px;
+}
+
+/* a text still to be written, kept visible as such */
+.slot {
+  padding: 6px 10px;
+  border: 1px dashed rgb(205 198 173 / 0.25);
+  border-radius: 8px;
+  font-style: normal;
+  font-family: var(--f-mono);
+  font-size: 12px;
+}
+
+.contrib__submit .part-message {
+  margin-top: 12px;
+}
+
+.contrib__thanks {
+  text-align: center;
+  outline: none;
+}
+
+.contrib__thanks .contrib__form-title {
+  margin-bottom: 18px;
+}
+
+.contrib__thanks p {
+  max-width: 34em;
+  margin: 0 auto 1em;
+  color: var(--ink-soft);
+}
+
+.contrib__thanks .part-badge {
+  display: table;
+  margin: 10px auto 24px;
+}
+
+@media (max-width: 720px) {
+  .contrib__choices,
+  .field-row {
+    grid-template-columns: 1fr;
+  }
+  .contrib__choice {
+    min-height: 0;
+  }
+  .file {
+    grid-template-columns: 52px minmax(0, 1fr);
+  }
+  .file__thumb {
+    width: 52px;
+    height: 52px;
+  }
+  .file__actions {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
+  .poll__option {
+    font-size: 17px;
+  }
+}
+
+/* ---------- "Partecipa" in the top bar ---------- */
+
+.topbar__more {
+  position: relative;
+}
+
+.topbar__partecipa {
+  padding: 4px 12px;
+  border: 1px solid rgb(255 92 138 / 0.55);
+  border-radius: 999px;
+  background: none;
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.topbar__partecipa:hover,
+.topbar__partecipa.is-active,
+.topbar__partecipa[aria-expanded="true"] {
+  border-color: var(--neon);
+  box-shadow: 0 0 10px rgb(255 92 138 / 0.35);
+}
+
+.topbar__menu {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  min-width: 250px;
+  margin: 0;
+  padding: 8px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgb(5 12 34 / 0.96);
+  box-shadow: 0 20px 50px rgb(0 0 0 / 0.5);
+}
+
+.topbar__menu a {
+  display: block;
+  padding: 12px 14px;
+  border-radius: 8px;
+  font-size: 15px;
+  color: var(--ink-soft);
+}
+
+.topbar__menu a:hover,
+.topbar__menu a:focus-visible {
+  background: rgb(205 198 173 / 0.08);
+  color: var(--ink);
+}
+
+/* on phones the other sections stay out of the bar; "Partecipa" stays */
+@media (max-width: 720px) {
+  .topbar__nav {
+    display: flex;
+  }
+  .topbar__nav > a {
+    display: none;
+  }
+  .topbar__partecipa {
+    min-height: 40px;
+    padding: 6px 16px;
+    font-size: 15px;
+  }
+}
+
+/* ---------- the demo bar (demo mode only) ---------- */
+
+.demo-bar {
+  position: fixed;
+  left: 12px;
+  bottom: 12px;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px dashed rgb(124 214 255 / 0.6);
+  border-radius: 12px;
+  background: rgb(0 9 28 / 0.94);
+  font-family: var(--f-ui);
+  font-size: 13px;
+  color: var(--neon-2);
+}
+
+.demo-bar select {
+  min-height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-2);
+  color: var(--ink);
+  font: inherit;
+}

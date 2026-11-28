@@ -1,0 +1,25 @@
+"use strict";
+
+// How the participation sections (the poll #riaccendere and the
+// contributions #contribuisci) behave. One setting, read by
+// js/participation-service.js:
+//
+//   "auto"     -- "demo" when the page runs locally (localhost, 127.0.0.1,
+//                 a file:// URL) or the URL carries ?demo; "disabled"
+//                 anywhere else. The safe default: a prototype published by
+//                 mistake shows closed sections, never fake votes.
+//   "demo"     -- everything simulated in the browser (mock adapter): fake
+//                 latency, fake results labelled as such, nothing sent or
+//                 stored. With ?scenario=... (or the demo bar) to try every
+//                 state.
+//   "disabled" -- public page without a backend: the sections are there,
+//                 sending is off, no results are shown.
+//   "live"     -- the future public page with a real backend. Not built
+//                 yet: until createRemoteAdapter() exists in
+//                 js/participation-service.js it falls back to "disabled".
+window.PARTICIPATION_CONFIG = {
+  mode: "auto",
+  // for "live" later: where the backend answers (relative, so the page
+  // still works under a subpath such as /le-luci-in-duomo/)
+  endpoint: null,
+};

@@ -1652,23 +1652,33 @@ body.show-dock .dock {
   }
 }
 
+/* the closing "Come è stato fatto" is the article's own last chapter;
+   the footer only keeps the small print, in the article's type */
+.story--credits {
+  padding-bottom: 8vh;
+}
+
+.story--credits > .chapter:first-child {
+  margin-top: 8vh;
+}
+
 .colophon {
-  border-top: 1px solid var(--line);
-  padding: 10vh var(--gutter) 8vh;
+  padding: 0 var(--gutter) 12vh;
   text-align: center;
-  font-family: var(--f-ui);
-  font-size: 14px;
-  line-height: 1.8;
+  font-family: var(--f-text);
+  font-style: italic;
+  font-size: 15px;
+  line-height: 1.7;
   color: var(--ink-mute);
 }
 
 .colophon__small {
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .colophon__disclaimer {
   max-width: 62ch;
-  margin: 3em auto 0;
+  margin: 0 auto;
   line-height: 1.65;
   text-wrap: pretty;
 }
@@ -1716,4 +1726,14 @@ body.show-dock .dock {
 #timelineSvg .gridLabel {
   font-family: var(--f-mono);
   pointer-events: none;
+}
+
+/* a short rights note under the archive's introduction */
+.panel__note {
+  font-family: var(--f-text);
+  font-style: italic;
+  font-size: 14px;
+  color: var(--ink-mute);
+  max-width: 54ch;
+  margin: 0.9em auto 0 !important;
 }
