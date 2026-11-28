@@ -1631,6 +1631,7 @@ d3.csv("logos.csv" + CACHE_BUST, type).then(function (data) {
       if (bbox.width === 0 || bbox.height === 0) return;
 
       const clone = source.cloneNode(true);
+      uniquifyIds(clone);
       clone.querySelectorAll("*").forEach((el) => {
         el.style.removeProperty("opacity");
         el.style.removeProperty("display");
@@ -1648,10 +1649,20 @@ d3.csv("logos.csv" + CACHE_BUST, type).then(function (data) {
 
       const tile = document.createElement("div");
       tile.className = "logo-tile";
-      const aspect = bbox.width / bbox.height;
-      if (aspect >= 4) tile.classList.add("tile-w3");
-      else if (aspect >= 1.8) tile.classList.add("tile-w2");
-      else if (aspect <= 0.7) tile.classList.add("tile-tall");
+      if (container.dataset.size === "facade") {
+        // sized like on the facade: one scale for every sign (px of tile
+        // per facade unit), rounded to whole grid cells, so the big signs
+        // stay big; capped so the dense grid still packs tightly
+        const FACADE_SCALE = 1.3;
+        const cols = Math.min(4, Math.max(1, Math.round((bbox.width * FACADE_SCALE) / 100)));
+        const rows = Math.min(3, Math.max(1, Math.round((bbox.height * FACADE_SCALE) / 66)));
+        tile.classList.add(`tile-c${cols}`, `tile-r${rows}`);
+      } else {
+        const aspect = bbox.width / bbox.height;
+        if (aspect >= 4) tile.classList.add("tile-w3");
+        else if (aspect >= 1.8) tile.classList.add("tile-w2");
+        else if (aspect <= 0.7) tile.classList.add("tile-tall");
+      }
 
       // A tooltip nested inside the tile (like an earlier version of this)
       // gets silently clipped: .logo-tile has content-visibility:auto for
@@ -1669,6 +1680,59 @@ d3.csv("logos.csv" + CACHE_BUST, type).then(function (data) {
     });
   }
 
+  // A cloned sign's masks, gradients, patterns and clip paths still point
+  // (url(#...), href="#...") at the facade's, inside or outside the sign --
+  // and those vanish with the facade whenever it's hidden (the logo wall's
+  // Benetton, a masked, pattern-filled picture, went blank). So the clone
+  // gets copies of whatever it points at from outside, and every id in it
+  // a suffix of its own, references included.
+  let cloneCount = 0;
+  const REF = /url\(\s*['"]?#([^'")\s]+)['"]?\s*\)/g;
+  function refsOf(el) {
+    const found = [];
+    [el, ...el.querySelectorAll("*")].forEach((node) => {
+      Array.from(node.attributes).forEach((attr) => {
+        for (const m of attr.value.matchAll(REF)) found.push(m[1]);
+        if ((attr.name === "href" || attr.name === "xlink:href") && attr.value.startsWith("#")) found.push(attr.value.slice(1));
+      });
+    });
+    return found;
+  }
+  function uniquifyIds(clone) {
+    const suffix = `-c${++cloneCount}`;
+    // bring in what it points at from outside, and what that points at
+    const own = () => new Set(Array.from(clone.querySelectorAll("[id]"), (el) => el.id));
+    let defs = null;
+    const queue = refsOf(clone);
+    while (queue.length) {
+      const id = queue.shift();
+      if (own().has(id)) continue;
+      const source = document.getElementById(id);
+      if (!source) continue;
+      if (!defs) {
+        defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
+        // last, so the light sequences' element indices (counted on the
+        // facade's sign) still land on the same shapes
+        clone.appendChild(defs);
+      }
+      const copy = source.cloneNode(true);
+      defs.appendChild(copy);
+      queue.push(...refsOf(copy));
+    }
+    const ids = own();
+    if (!ids.size) return;
+    clone.querySelectorAll("[id]").forEach((el) => (el.id += suffix));
+    [clone, ...clone.querySelectorAll("*")].forEach((el) => {
+      Array.from(el.attributes).forEach((attr) => {
+        if (attr.value.includes("url(")) {
+          el.setAttribute(attr.name, attr.value.replace(REF, (m, id) => (ids.has(id) ? `url(#${id}${suffix})` : m)));
+        } else if ((attr.name === "href" || attr.name === "xlink:href") && attr.value.startsWith("#") && ids.has(attr.value.slice(1))) {
+          el.setAttribute(attr.name, attr.value + suffix);
+        }
+      });
+    });
+  }
+
   // A single sign set into the page on its own, lit and animated like on
   // the facade: <div data-logo-figure="kores1"></div> (articolo.html).
   function buildLogoFigures(logosGroup, facadeSvgRoot) {
@@ -1682,6 +1746,7 @@ d3.csv("logos.csv" + CACHE_BUST, type).then(function (data) {
       if (!source) return;
       const bbox = source.getBBox();
       const clone = source.cloneNode(true);
+      uniquifyIds(clone);
       [clone, ...clone.querySelectorAll("*")].forEach((el) => {
         el.style.removeProperty("opacity");
         el.style.removeProperty("display");

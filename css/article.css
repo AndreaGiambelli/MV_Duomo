@@ -1216,6 +1216,18 @@ body.show-dock .dock {
   overflow: hidden;
 }
 
+/* each sign in as many cells as it took on the facade (data-size="facade",
+   see buildLogoWall in duomoLights.js) */
+.logo-tile.tile-c2 { grid-column: span 2; }
+.logo-tile.tile-c3 { grid-column: span 3; }
+.logo-tile.tile-c4 { grid-column: span 4; }
+.logo-tile.tile-r2 { grid-row: span 2; }
+.logo-tile.tile-r3 { grid-row: span 3; }
+
+@media (max-width: 600px) {
+  .logo-tile.tile-c4 { grid-column: span 3; }
+}
+
 .logo-tile {
   background: #040a1d;
   transition: background 0.2s ease;
