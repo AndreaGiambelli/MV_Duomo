@@ -22,19 +22,20 @@
 
   <!-- data-backdrop: how the facade behind the page shows, set by
        js/article.js from the section in the middle of the screen
-       (on = sharp, blur = blurred under text panels, off = hidden) -->
+       (on = sharp, blur = blurred under text panels, dark = still, every
+       sign switched off, off = hidden) -->
   <body data-backdrop="on">
     <div class="read-progress" aria-hidden="true"></div>
 
     <header class="topbar">
       <a class="topbar__brand" href="#top">Le luci in Duomo</a>
       <nav class="topbar__nav" aria-label="Sezioni">
-        <a href="#archivio">Le foto</a>
         <a href="#viz">La facciata</a>
         <a href="#storia">La storia</a>
         <a href="#cronologia">Cronologia</a>
         <a href="#insegne">Catalogo</a>
         <a href="#musica">Il video</a>
+        <a href="#archivio">Le foto</a>
       </nav>
     </header>
 
@@ -85,13 +86,13 @@
             <em>in Duomo</em>
           </h1>
           <p class="hero__dek">
-            Dal 1945 alla fine degli anni Novanta, sul palazzo di fronte alla cattedrale, ci
-            sono state più di cento insegne pubblicitarie luminose. Sono state ridisegnate
-            tutte, anno per anno.
+            I giornali la chiamavano “la Times Square di Milano”, Umberto Saba dedicò loro una
+            poesia, e per chi ha vissuto o frequentato Milano prima del 2000 sono un piccolo
+            ricordo indelebile: le insegne luminose di piazza del Duomo, montate su Palazzo
+            Carminati, proprio di fronte alla cattedrale.
           </p>
           <p class="byline">
-            di <a href="https://www.andreagiambelli.com" target="_blank" rel="noopener">Andrea Giambelli</a>
-            · disegni di <a href="https://www.fraoprandi.com" target="_blank" rel="noopener">Francesca Oprandi</a>
+            di <a href="https://www.linkedin.com/in/andreagiambelli/" target="_blank" rel="noopener">Andrea Giambelli</a>
             · <time datetime="2026-11">Novembre 2026</time>
           </p>
         </div>
@@ -105,10 +106,9 @@
       <section id="intro" class="over" data-backdrop="blur" data-autoplay>
         <div class="panel reveal">
           <p class="lede">
-            I giornali la chiamavano “la Times Square di Milano”, Umberto Saba dedicò loro una
-            poesia, e per chi ha vissuto o frequentato Milano prima del 2000 sono un piccolo
-            ricordo indelebile: le insegne luminose di piazza del Duomo, montate su Palazzo
-            Carminati, proprio di fronte alla cattedrale.
+            Dal 1945 alla fine degli anni Novanta, sul palazzo di fronte alla cattedrale, ci
+            sono state più di cento insegne pubblicitarie luminose. Sono state ridisegnate
+            tutte, anno per anno.
           </p>
           <p>
             Il palazzo fu costruito nel 1867 su progetto dell’architetto Rabbi, sul lato della
@@ -125,26 +125,14 @@
         </div>
       </section>
 
-      <!-- ============ GALLERY ============ -->
-      <section id="archivio" class="over" data-backdrop="blur" data-autoplay>
-        <div class="panel panel--wide reveal">
-          <header class="panel__head">
-            <p class="kicker">L’archivio</p>
-            <h2 class="section-title">Le fotografie</h2>
-            <p class="panel__dek">
-              Per ricostruire le insegne sono state analizzate circa 240 fotografie della
-              piazza: foto d’archivio, cartoline, fotogrammi di film e di servizi televisivi.
-              Queste sono alcune delle più significative, ciascuna con l’anno in cui è stata
-              scattata.
-            </p>
-          </header>
-          <!-- filled by js/article.js from GALLERY -->
-          <div class="gallery" id="gallery"></div>
-        </div>
+      <!-- ============ A FEW PHOTOS, no text (the full archive is after the video) ============ -->
+      <section class="photo-strip" data-backdrop="blur">
+        <!-- filled by js/article.js from GALLERY_STRIP -->
+        <div class="gallery gallery--strip" id="gallery-strip"></div>
       </section>
 
       <!-- ============ THE POEM (no facade) ============ -->
-      <section class="poem" data-backdrop="off">
+      <section class="poem" data-backdrop="blur">
         <blockquote class="poem__text reveal">
           <p>Fra le tue pietre e le tue nebbie faccio<br />
             villeggiatura. Mi riposo in piazza<br />
@@ -225,18 +213,10 @@
             </div>
           </article>
 
-          <!-- scrolling through this tall step scrubs the year 1945 → 1999 -->
-          <div class="step step--scrub" data-scrub-from="1945" data-scrub-to="1999">
-            <div class="card card--scrub">
+          <!-- the reader's turn: the year slider shows while this step is on screen -->
+          <div class="step step--dock" data-dock>
+            <div class="card">
               <p class="card__year">Dal 1945 al 1999</p>
-              <p>Continuando a scorrere si vedono tutti gli anni, uno dopo l’altro.</p>
-              <div class="scrub-bar" aria-hidden="true"><i></i></div>
-            </div>
-          </div>
-
-          <!-- the reader's turn: the dock shows while this step is on screen -->
-          <div class="step step--free" data-dock>
-            <div class="card card--prompt">
               <p>Scegli un anno con la barra in basso</p>
             </div>
           </div>
@@ -246,8 +226,8 @@
       <!-- ============ PHOTOS ============ -->
       <section class="collage" data-backdrop="off">
         <figure class="collage__item collage__item--a reveal">
-          <img src="img/articolo/folla-natale.jpg" alt="Una folla in piazza del Duomo d’inverno, davanti alle insegne e all’albero di Natale" loading="lazy" decoding="async" />
-          <figcaption>[Didascalia da scrivere]</figcaption>
+          <img src="img/articolo/folla-natale.jpg" alt="La folla in piazza del Duomo ai funerali delle vittime della strage di piazza Fontana, davanti alle insegne" loading="lazy" decoding="async" />
+          <figcaption>Funerali delle vittime della strage di Piazza Fontana, 15 Dicembre 1969 – lombardiabeniculturali.it</figcaption>
         </figure>
         <figure class="collage__item collage__item--b reveal">
           <img src="img/articolo/miracolo-a-milano-1951.jpg" alt="Comparse vestite da spazzini in piazza del Duomo durante le riprese di Miracolo a Milano" loading="lazy" decoding="async" />
@@ -256,8 +236,12 @@
             di una scena del film. © Archivi Farabola</figcaption>
         </figure>
         <figure class="collage__item collage__item--c reveal">
-          <img src="img/articolo/concerto-notte.jpg" alt="Un concerto notturno in piazza del Duomo, con le insegne Technics e JVC sullo sfondo" loading="lazy" decoding="async" />
-          <figcaption>[Didascalia da scrivere]</figcaption>
+          <img src="img/articolo/concerto-notte.jpg" alt="Il concerto di Lucio Dalla in piazza del Duomo di notte, con le insegne Technics e JVC sullo sfondo" loading="lazy" decoding="async" />
+          <figcaption>Concerto di Lucio Dalla, 22 Ottobre 1981 – YouTube</figcaption>
+        </figure>
+        <figure class="collage__item collage__item--d reveal">
+          <img src="img/articolo/mondiali-1982.jpg" alt="Un tifoso in piedi su un’auto alza una coppa tra le bandiere tricolori, di notte in piazza del Duomo, sotto le insegne" loading="lazy" decoding="async" />
+          <figcaption>Festeggiamenti per la vittoria italiana ai mondiali di calcio in Spagna, 11 Luglio 1982 – Fototeca Gilardi</figcaption>
         </figure>
       </section>
 
@@ -273,7 +257,7 @@
 
         <header class="chapter reveal chapter--first">
           <span class="chapter__rule" aria-hidden="true"><i></i></span>
-          <span class="chapter__num">I</span>
+          <span class="chapter__num">1</span>
           <h3 class="chapter__title">Le prime insegne</h3>
         </header>
 
@@ -295,7 +279,6 @@
               di propaganda al «neon» che fronteggia la Cattedrale</p>
           </blockquote>
           <figcaption>
-            <span class="quote__who">Articolo non firmato</span>
             <cite>«Che cosa si aspetta a sistemare piazza Fontana?»</cite>
             <span class="quote__paper">Corriere della Sera</span>
             <time datetime="1953-12-08">8 dicembre 1953</time>
@@ -309,7 +292,6 @@
               insegne luminose.</p>
           </blockquote>
           <figcaption>
-            <span class="quote__who">Articolo non firmato</span>
             <cite>«Le insegne luminose saranno liberalizzate»</cite>
             <span class="quote__paper">Corriere della Sera</span>
             <time datetime="1963-04-09">9 aprile 1963</time>
@@ -336,7 +318,7 @@
       <section class="story" data-backdrop="off">
         <header class="chapter reveal">
           <span class="chapter__rule" aria-hidden="true"><i></i></span>
-          <span class="chapter__num">II</span>
+          <span class="chapter__num">2</span>
           <h3 class="chapter__title">Le prime regole</h3>
         </header>
 
@@ -353,16 +335,18 @@
               vagliati dalla commissione comunale […]</p>
           </blockquote>
           <figcaption>
-            <span class="quote__who">Articolo non firmato</span>
             <cite>«Piazza Duomo: meno neon?»</cite>
             <span class="quote__paper">Corriere della Sera</span>
             <time datetime="1966-10-08">8 ottobre 1966</time>
           </figcaption>
         </figure>
 
+        <!-- filled by js/duomoLights.js (buildLogoFigures) -->
+        <div class="logo-figure reveal" data-logo-figure="brill" role="img" aria-label="L’insegna Brill"></div>
+
         <header class="chapter reveal">
           <span class="chapter__rule" aria-hidden="true"><i></i></span>
-          <span class="chapter__num">III</span>
+          <span class="chapter__num">3</span>
           <h3 class="chapter__title">Il buio del 1973</h3>
         </header>
 
@@ -390,15 +374,19 @@
         </figure>
       </section>
 
-      <!-- the facade with every sign off -->
-      <figure class="dark-facade reveal" data-backdrop="off">
-        <img src="img/articolo/carminati-spento.jpg" alt="Palazzo Carminati di notte, con tutte le insegne spente" loading="lazy" decoding="async" />
-      </figure>
+      <!-- the facade behind the page in 1973: lit at first, then, a little
+           further down, every sign switched off (the austerity):
+           body.facade-off in css/article.css -->
+      <section class="dark-facade" role="img"
+        aria-label="Palazzo Carminati nel 1973: le insegne accese, poi tutte spente">
+        <div class="dark-facade__lit" data-backdrop="on" data-year="1973"></div>
+        <div class="dark-facade__off" data-backdrop="dark" data-year="1973"></div>
+      </section>
 
       <section class="story" data-backdrop="off">
         <header class="chapter reveal">
           <span class="chapter__rule" aria-hidden="true"><i></i></span>
-          <span class="chapter__num">IV</span>
+          <span class="chapter__num">4</span>
           <h3 class="chapter__title">Una piazza da ripulire</h3>
         </header>
 
@@ -448,9 +436,12 @@
           </figcaption>
         </figure>
 
+        <!-- filled by js/duomoLights.js (buildLogoFigures) -->
+        <div class="logo-figure reveal" data-logo-figure="kores1" role="img" aria-label="L’insegna Kores"></div>
+
         <header class="chapter reveal">
           <span class="chapter__rule" aria-hidden="true"><i></i></span>
-          <span class="chapter__num">V</span>
+          <span class="chapter__num">5</span>
           <h3 class="chapter__title">Lo spegnimento</h3>
         </header>
 
@@ -466,7 +457,7 @@
               architettonico.</p>
           </blockquote>
           <figcaption>
-            <span class="quote__who">Guido Tronconi, presidente della commissione, a Elisabetta Soglio</span>
+            <span class="quote__who">Guido Tronconi, presidente della Commissione Bilancio del Comune, a Elisabetta Soglio</span>
             <cite>«Palazzo Marino abbassa la luce»</cite>
             <span class="quote__paper">Corriere della Sera</span>
             <time datetime="1994-06-23">23 giugno 1994</time>
@@ -524,7 +515,7 @@
       <section id="cronologia" class="split" data-backdrop="off">
         <div class="split__viz">
           <div id="timeline">
-            <svg id="timelineSvg" viewBox="308 -17.5 456 544"></svg>
+            <svg id="timelineSvg" viewBox="204 -32 572 572"></svg>
             <div id="timeline-tooltip" class="tile-tooltip"></div>
           </div>
           <label class="year-scrubber">
@@ -535,15 +526,15 @@
         </div>
         <div class="split__text prose">
           <p class="kicker reveal">La cronologia</p>
-          <h2 class="section-title reveal">Quanto è durata ogni insegna</h2>
+          <h2 class="section-title reveal">Ma quanto è durata ogni insegna?</h2>
           <p class="reveal">
-            Ogni arco è un’insegna: comincia l’anno in cui si accende e finisce quello in cui
+            Nel grafico circolare, ogni arco è un’insegna: comincia l’anno in cui si accende e finisce quello in cui
             si spegne. Il cerchio parte dal 1945 e gira in senso orario fino al 1999.
           </p>
           <p class="reveal">
-            Alcune sono durate un anno o poco più, altre decenni: quella di Hermes è rimasta
-            accesa dal 1946 al 1976, quella del lucido da scarpe Brill dal 1951 al 1979. Con il
-            cursore si possono vedere le insegne accese in un certo anno.
+            Alcune sono durate un anno o poco più, altre decenni: il record appartiene a
+            quella del lucido da scarpe Brill, 28 anni dal 1951 al 1979. Passa il mouse sul
+            grafico per scoprire quali erano accese in un certo anno.
           </p>
         </div>
       </section>
@@ -552,7 +543,7 @@
       <section class="story" data-backdrop="off">
         <header class="chapter reveal">
           <span class="chapter__rule" aria-hidden="true"><i></i></span>
-          <span class="chapter__num">VI</span>
+          <span class="chapter__num">6</span>
           <h3 class="chapter__title">Il rimpianto</h3>
         </header>
 
@@ -679,13 +670,31 @@
           </figure>
         </div>
       </section>
+
+      <!-- ============ GALLERY ============ -->
+      <section id="archivio" class="over" data-backdrop="blur" data-autoplay>
+        <div class="panel panel--wide reveal">
+          <header class="panel__head">
+            <p class="kicker">L’archivio</p>
+            <h2 class="section-title">Le fotografie</h2>
+            <p class="panel__dek">
+              Per ricostruire le insegne sono state analizzate circa 240 fotografie della
+              piazza: foto d’archivio, cartoline, fotogrammi di film e di servizi televisivi.
+              Queste sono alcune delle più significative, ciascuna con l’anno in cui è stata
+              scattata.
+            </p>
+          </header>
+          <!-- filled by js/article.js from GALLERY -->
+          <div class="gallery" id="gallery"></div>
+        </div>
+      </section>
     </main>
 
     <footer class="colophon" data-backdrop="off">
       <h2 class="colophon__title">Crediti</h2>
       <p>
         Testi, design e sviluppo —
-        <a href="https://www.andreagiambelli.com" target="_blank" rel="noopener">Andrea Giambelli</a><br />
+        <a href="https://www.linkedin.com/in/andreagiambelli/" target="_blank" rel="noopener">Andrea Giambelli</a><br />
         Disegno dei logotipi —
         <a href="https://www.fraoprandi.com" target="_blank" rel="noopener">Francesca Oprandi</a>
       </p>

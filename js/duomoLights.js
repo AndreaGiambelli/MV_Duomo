@@ -31,6 +31,13 @@ function normalizeLogoKey(value) {
   return (value || "").trim().toLowerCase();
 }
 
+// Rows of logos.csv drawn on the facade that aren't signs (a screen, the
+// 1990 scaffolding): kept on the facade, left out of every count and chart.
+const NOT_SIGNS = new Set(["leftscreen", "copertura1990"]);
+function isSign(d) {
+  return !NOT_SIGNS.has(normalizeLogoKey(d.logoName));
+}
+
 // Timeline generator set-up
 const timeline = d3
   .timeline()
@@ -769,6 +776,7 @@ d3.csv("logos.csv" + CACHE_BUST, type).then(function (data) {
       setTimeout(() => {
         applyLightSequences(svgMap.querySelector("#Logos"));
         lazyBuildLogoWall(dataset, svgMap.querySelector("#Logos"), loghiSvg.node());
+        buildLogoFigures(svgMap.querySelector("#Logos"), loghiSvg.node());
         onFacadeReady();
       })
     );
@@ -1610,7 +1618,7 @@ d3.csv("logos.csv" + CACHE_BUST, type).then(function (data) {
       .sort((a, b) => a.logoStart - b.logoStart)
       .filter((d) => {
         const key = normalizeLogoKey(d.logoName);
-        if (seen.has(key) || !sourcesByKey.has(key)) return false;
+        if (seen.has(key) || !sourcesByKey.has(key) || !isSign(d)) return false;
         seen.add(key);
         return true;
       });
@@ -1658,6 +1666,36 @@ d3.csv("logos.csv" + CACHE_BUST, type).then(function (data) {
       tile.appendChild(tileSvg);
       container.appendChild(tile);
       playLightSequence(clone, normalizeLogoKey(d.logoName));
+    });
+  }
+
+  // A single sign set into the page on its own, lit and animated like on
+  // the facade: <div data-logo-figure="kores1"></div> (articolo.html).
+  function buildLogoFigures(logosGroup, facadeSvgRoot) {
+    if (!logosGroup) return;
+    const svgNS = "http://www.w3.org/2000/svg";
+    document.querySelectorAll("[data-logo-figure]").forEach((holder) => {
+      const key = normalizeLogoKey(holder.dataset.logoFigure);
+      const source = Array.from(logosGroup.children).find(
+        (g) => g.tagName === "g" && g.dataset.logo && normalizeLogoKey(g.dataset.logo) === key
+      );
+      if (!source) return;
+      const bbox = source.getBBox();
+      const clone = source.cloneNode(true);
+      [clone, ...clone.querySelectorAll("*")].forEach((el) => {
+        el.style.removeProperty("opacity");
+        el.style.removeProperty("display");
+      });
+      const svg = document.createElementNS(svgNS, "svg");
+      const PAD = 2; // room for the glow
+      svg.setAttribute("viewBox", `${bbox.x - PAD} ${bbox.y - PAD} ${bbox.width + PAD * 2} ${bbox.height + PAD * 2}`);
+      ["fill", "stroke", "color"].forEach((attr) => {
+        const value = facadeSvgRoot && facadeSvgRoot.getAttribute(attr);
+        if (value !== null && value !== undefined) svg.setAttribute(attr, value);
+      });
+      svg.appendChild(clone);
+      holder.appendChild(svg);
+      playLightSequence(clone, key);
     });
   }
 
@@ -1734,9 +1772,13 @@ d3.csv("logos.csv" + CACHE_BUST, type).then(function (data) {
 
     d3.selectAll(".timeBand").remove();
     d3.selectAll(".timeBand__overlay").remove();
+    // redrawn on every year change: without this the grid piled up a new
+    // copy of itself each time
+    d3.selectAll(".timeline-grid").remove();
 
-    const timelineBands = timeline(dataset);
-    const overlayBands = timeline(dataset);
+    const signs = dataset.filter(isSign);
+    const timelineBands = timeline(signs);
+    const overlayBands = timeline(signs);
 
     const angleScale = d3
       .scaleLinear()
@@ -1768,7 +1810,8 @@ d3.csv("logos.csv" + CACHE_BUST, type).then(function (data) {
         `translate(${timelineCenter.x},${timelineCenter.y})`
       );
 
-    const gridData = [4, 14, 24, 34, 44];
+    // every ten years from 1949, and the last year, 1999
+    const gridData = [4, 14, 24, 34, 44, YEAR_SPAN];
 
     timelineGrid
       .selectAll(".gridline")
@@ -1782,6 +1825,36 @@ d3.csv("logos.csv" + CACHE_BUST, type).then(function (data) {
       .attr("y2", -260)
       .attr("transform", (d) => `rotate(${angleScale(d) * (180 / Math.PI)})`)
       .style("stroke", "white");
+
+    // a thin white radius at the current year, under the arcs (the grid
+    // is drawn before them)
+    timelineGrid
+      .append("line")
+      .attr("class", "yearLine")
+      .attr("x1", 0)
+      .attr("y1", 0)
+      .attr("x2", 0)
+      .attr("y2", -260)
+      .attr("transform", `rotate(${angleScale(progressYear - YEAR_START) * (180 / Math.PI)})`)
+      .style("stroke", "white")
+      .style("stroke-width", 0.6)
+      .style("stroke-opacity", 0.7);
+
+    // the year at each tick, just outside it
+    const LABEL_RADIUS = 278;
+    timelineGrid
+      .selectAll(".gridLabel")
+      .data(gridData)
+      .enter()
+      .append("text")
+      .attr("class", "gridLabel")
+      .attr("x", (d) => LABEL_RADIUS * Math.sin(angleScale(d)))
+      .attr("y", (d) => -LABEL_RADIUS * Math.cos(angleScale(d)))
+      .attr("text-anchor", "middle")
+      .attr("dominant-baseline", "middle")
+      .attr("font-size", 9)
+      .style("fill", "white")
+      .text((d) => YEAR_START + d);
 
     d3.select("#timelineSvg")
       .selectAll(".timeBand")
@@ -1834,17 +1907,26 @@ d3.csv("logos.csv" + CACHE_BUST, type).then(function (data) {
   }
 
   const timelineTooltip = document.getElementById("timeline-tooltip");
+  // shared by the round timeline and the logo wall, so it lives at the top
+  // of the page: inside the timeline's sticky column it was painted under
+  // everything that comes after it (the logo wall's tiles)
+  if (timelineTooltip) document.body.appendChild(timelineTooltip);
 
   function showTimelineTooltip(event, d) {
     if (!timelineTooltip) return;
     timelineTooltip.innerHTML = "";
     const nameEl = document.createElement("strong");
-    nameEl.textContent = d.logoName;
+    // logos.csv's label column: the name as the reader sees it
+    nameEl.textContent = d.label || d.logoName;
     const yearsEl = document.createElement("div");
-    yearsEl.textContent = `${d.logoStart}–${d.logoEnd}`;
+    yearsEl.textContent = d.logoStart === d.logoEnd ? `${d.logoStart}` : `${d.logoStart}–${d.logoEnd}`;
     timelineTooltip.appendChild(nameEl);
     timelineTooltip.appendChild(yearsEl);
-    const provenance = [d.provenienza, d.categoria].filter(Boolean).join(" · ");
+    // "ita"/"est" read as words, and the category capitalized as in the
+    // article's treemap
+    const origin = { ita: "Italia", est: "Estero" }[d.provenienza] || d.provenienza;
+    const category = d.categoria ? d.categoria.charAt(0).toUpperCase() + d.categoria.slice(1) : "";
+    const provenance = [origin, category].filter(Boolean).join(" · ");
     if (provenance) {
       const provEl = document.createElement("div");
       provEl.textContent = provenance;

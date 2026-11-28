@@ -28,6 +28,9 @@ const GALLERY = [
   { src: "1996-18.jpg", year: 1996, caption: "" },
 ];
 
+// The few photos shown, without text, right after the intro (indices into GALLERY).
+const GALLERY_STRIP = [1, 4, 6, 10, 11, 13, 15, 17];
+
 // duomoLights.js sets its API up once logos.csv has loaded; anything that
 // needs it waits for this.
 const lightsReady = new Promise((resolve) => {
@@ -52,7 +55,8 @@ function setYear(year) {
 
 // One facade, fixed behind the whole page. Each [data-backdrop] element says
 // how it should look while that element is in the middle of the screen:
-// "on" (sharp), "blur" (blurred, under text panels) or "off" (gone). Those
+// "on" (sharp), "blur" (blurred, under text panels), "dark" (still, its
+// signs switched off) or "off" (gone). Those
 // with data-autoplay also let the years run on their own, so the facade is
 // alive at the top of the page before the reader drives it.
 const AUTOPLAY_FROM = 1950;
@@ -84,8 +88,16 @@ const zoneObserver = new IntersectionObserver(
   (entries) => {
     entries.forEach((entry) => {
       if (!entry.isIntersecting) return;
-      document.body.dataset.backdrop = entry.target.dataset.backdrop;
+      const mode = entry.target.dataset.backdrop;
+      document.body.dataset.backdrop = mode;
+      // the switched-off look stays on while the facade fades away ("off"),
+      // so it doesn't light up again for a moment on its way out; only a
+      // zone that shows it lit ("on", "blur") turns it back on
+      if (mode === "dark") document.body.classList.add("facade-off");
+      else if (mode !== "off") document.body.classList.remove("facade-off");
       setAutoplay(entry.target.hasAttribute("data-autoplay"));
+      // a zone pinned to one year (the signs switched off in 1973)
+      if (entry.target.dataset.year) setYear(+entry.target.dataset.year);
     });
   },
   { rootMargin: "-50% 0px -50% 0px" }
@@ -99,7 +111,10 @@ setAutoplay(true);
 const dockStep = document.querySelector("[data-dock]");
 if (dockStep) {
   new IntersectionObserver(
-    (entries) => document.body.classList.toggle("show-dock", entries[0].isIntersecting),
+    (entries) => {
+      document.body.classList.toggle("show-dock", entries[0].isIntersecting);
+      dockStep.classList.toggle("is-active", entries[0].isIntersecting);
+    },
     { rootMargin: "-30% 0px -30% 0px" }
   ).observe(dockStep);
 }
@@ -122,40 +137,10 @@ const stepObserver = new IntersectionObserver(
 );
 steps.forEach((step) => stepObserver.observe(step));
 
-// The tall scrub step maps its own scroll progress onto a year range.
-const scrubStep = document.querySelector("#viz .step--scrub");
-if (scrubStep) {
-  const from = +scrubStep.dataset.scrubFrom;
-  const to = +scrubStep.dataset.scrubTo;
-  const card = scrubStep.querySelector(".card");
-  let pending = false;
-  function updateScrub() {
-    pending = false;
-    const rect = scrubStep.getBoundingClientRect();
-    const travel = rect.height - innerHeight;
-    // started once its top reaches mid-screen, like the other steps
-    const progress = Math.min(1, Math.max(0, (innerHeight / 2 - rect.top) / travel));
-    const inside = rect.top < innerHeight / 2 && rect.bottom > innerHeight / 2;
-    scrubStep.classList.toggle("is-active", inside);
-    card.style.setProperty("--scrub", progress);
-    if (inside) {
-      steps.forEach((s) => s.classList.remove("is-active"));
-      setYear(Math.round(from + progress * (to - from)));
-    }
-  }
-  addEventListener(
-    "scroll",
-    () => {
-      if (!pending) requestAnimationFrame(updateScrub);
-      pending = true;
-    },
-    { passive: true }
-  );
-}
-
 // "N insegne accese" on each step card, counted from the same CSV.
 d3.csv("logos.csv").then((rows) => {
-  const logos = rows.filter((d) => d.logoStart && d.logoEnd);
+  // isSign (js/duomoLights.js) leaves out the rows that aren't signs
+  const logos = rows.filter((d) => d.logoStart && d.logoEnd && isSign(d));
   document.querySelectorAll("[data-total-logos]").forEach((el) => (el.textContent = logos.length));
   steps.forEach((step) => {
     const year = +step.dataset.year;
@@ -168,26 +153,10 @@ d3.csv("logos.csv").then((rows) => {
 
 /// Categories treemap ///
 
-// logos.csv's categoria values, as the article names them
-const CATEGORY_LABELS = {
-  alcool: "Alcolici",
-  drinks: "Bibite",
-  fashion: "Moda",
-  tech: "Tecnologia",
-  health: "Salute",
-  office: "Ufficio",
-  food: "Alimentari",
-  bank: "Banche",
-  beauty: "Bellezza",
-  appl: "Elettrodomestici",
-  clothes: "Abbigliamento",
-  media: "Media",
-  insu: "Assicurazioni",
-  school: "Scuole",
-  arredo: "Arredamento",
-  travel: "Viaggi",
-  "": "Da classificare",
-};
+// logos.csv's categoria values are already the article's own words
+function categoryLabel(cat) {
+  return cat ? cat.charAt(0).toUpperCase() + cat.slice(1) : "Da classificare";
+}
 // The treemap paints each cell in its sign's color on the facade, and each
 // category in the color of its longest-lived sign. Until the facade SVG has
 // loaded, and for the few signs with no artwork, the round timeline's muted
@@ -226,10 +195,14 @@ function signLook(name) {
   return top ? { color: top[0], unlit } : null;
 }
 
-// "aperol2white" -> "Aperol", "burghyBanner" -> "Burghy Banner"
-function prettyLogoName(key) {
-  const base = key.replace(/\d.*$/, "").replace(/([a-z])([A-Z])/g, "$1 $2");
-  return base.charAt(0).toUpperCase() + base.slice(1);
+// a sign's name as the reader sees it: logos.csv's label column
+function signLabel(logo) {
+  return logo.label || logo.logoName;
+}
+
+// "1951–1979", or just "1951" for a sign that lasted a single year
+function signYears(logo) {
+  return +logo.logoStart === +logo.logoEnd ? `${logo.logoStart}` : `${logo.logoStart}–${logo.logoEnd}`;
 }
 
 function drawTreemap(logos) {
@@ -331,10 +304,10 @@ function drawTreemap(logos) {
       .on("mousemove", (event, d) => {
         const logo = d.data.logo;
         tooltip.innerHTML =
-          `<strong>${prettyLogoName(logo.logoName)}</strong><br>` +
-          `${CATEGORY_LABELS[d.parent.data.cat] ?? d.parent.data.cat} · ${logo.logoStart}–${logo.logoEnd}`;
+          `<strong>${signLabel(logo)}</strong><br>` +
+          `${categoryLabel(d.parent.data.cat)} · ${signYears(logo)}`;
         // kept clear of the screen edges (it's centred on the pointer)
-        tooltip.style.left = Math.min(innerWidth - 90, Math.max(90, event.clientX)) + "px";
+        tooltip.style.left = Math.min(innerWidth - 170, Math.max(170, event.clientX)) + "px";
         tooltip.style.top = event.clientY + "px";
         tooltip.style.opacity = "1";
       })
@@ -346,7 +319,7 @@ function drawTreemap(logos) {
       .attr("class", "tm-name")
       .attr("x", (d) => d.x0 + 14)
       .attr("y", (d) => d.y0 + (small ? 27 : 32))
-      .text((d) => CATEGORY_LABELS[d.data.cat] ?? d.data.cat);
+      .text((d) => categoryLabel(d.data.cat));
     labelled
       .append("text")
       .attr("class", "tm-count")
@@ -359,7 +332,7 @@ function drawTreemap(logos) {
       .data(root.children.filter((d) => !hasLabel(d)), (d) => d.data.cat)
       .join("li")
       .style("--c", (d) => d.color)
-      .html((d) => `<i></i>${CATEGORY_LABELS[d.data.cat] ?? d.data.cat} <b>${d.value}</b>`);
+      .html((d) => `<i></i>${categoryLabel(d.data.cat)} <b>${d.value}</b>`);
   }
 
   render();
@@ -415,21 +388,26 @@ new IntersectionObserver(
 
 /// Gallery + lightbox ///
 
-const gallery = document.getElementById("gallery");
-GALLERY.forEach((photo, i) => {
-  const fig = document.createElement("figure");
-  fig.className = "gallery__item reveal";
-  fig.tabIndex = 0;
-  fig.innerHTML = `<img src="img/gallery/${photo.src}" alt="Piazza del Duomo, ${photo.year}" loading="lazy" decoding="async" /><figcaption>${photo.year}</figcaption>`;
-  fig.addEventListener("click", () => openLightbox(i));
-  fig.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      openLightbox(i);
-    }
+function fillGallery(container, indices) {
+  indices.forEach((i) => {
+    const photo = GALLERY[i];
+    const fig = document.createElement("figure");
+    fig.className = "gallery__item reveal";
+    fig.tabIndex = 0;
+    fig.innerHTML = `<img src="img/gallery/${photo.src}" alt="Piazza del Duomo, ${photo.year}" loading="lazy" decoding="async" /><figcaption>${photo.year}</figcaption>`;
+    fig.addEventListener("click", () => openLightbox(i));
+    fig.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openLightbox(i);
+      }
+    });
+    container.appendChild(fig);
   });
-  gallery.appendChild(fig);
-});
+}
+
+fillGallery(document.getElementById("gallery"), GALLERY.map((_, i) => i));
+fillGallery(document.getElementById("gallery-strip"), GALLERY_STRIP);
 
 const lightbox = document.getElementById("lightbox");
 const lightboxImg = lightbox.querySelector("img");
