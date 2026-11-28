@@ -852,7 +852,11 @@
 }
 
 .topbar__partecipa {
-  padding: 4px 12px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 14px;
+  line-height: 1;
   border: 1px solid rgb(255 92 138 / 0.55);
   border-radius: 999px;
   background: none;
@@ -937,4 +941,9 @@
   background: var(--bg-2);
   color: var(--ink);
   font: inherit;
+}
+
+/* out of the way of the year slider while it shows */
+body.show-dock .demo-bar {
+  bottom: 110px;
 }

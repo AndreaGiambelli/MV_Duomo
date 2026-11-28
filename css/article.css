@@ -115,7 +115,7 @@ a:hover {
   gap: 16px;
   padding: 0 var(--gutter);
   font-family: var(--f-ui);
-  font-size: 13px;
+  font-size: 15px;
   color: var(--ink-soft);
   background: linear-gradient(to bottom, rgb(0 9 28 / 0.85), rgb(0 9 28 / 0));
   backdrop-filter: blur(6px);
@@ -137,10 +137,18 @@ body.is-past-hero .topbar__brand {
   opacity: 1;
 }
 
+/* over the hero the facade stays sharp: on shorter windows its top signs
+   reach up under the bar, whose blur is only for the page below */
+body:not(.is-past-hero) .topbar {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
 .topbar__nav {
   margin-left: auto;
   display: flex;
-  gap: 20px;
+  align-items: center;
+  gap: 24px;
 }
 
 .topbar__nav a {
@@ -156,6 +164,73 @@ body.is-past-hero .topbar__brand {
 @media (max-width: 720px) {
   .topbar__nav {
     display: none;
+  }
+}
+
+/* the burger and its menu: phones only */
+.topbar__sections {
+  display: none;
+  position: relative;
+}
+
+.topbar__burger {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-right: -8px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+/* three lines, drawn by one span and its two shadows */
+.topbar__burger span {
+  width: 22px;
+  height: 1.5px;
+  border-radius: 2px;
+  background: currentColor;
+  box-shadow: 0 -7px 0 currentColor, 0 7px 0 currentColor;
+}
+
+.topbar__burger:focus-visible {
+  outline: 2px solid var(--neon-2);
+  outline-offset: 2px;
+}
+
+.topbar__sections .topbar__menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: -8px;
+  min-width: 220px;
+  margin: 0;
+  padding: 8px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgb(5 12 34 / 0.96);
+  box-shadow: 0 20px 50px rgb(0 0 0 / 0.5);
+}
+
+.topbar__sections .topbar__menu a {
+  display: block;
+  padding: 13px 14px;
+  border-radius: 8px;
+  font-size: 16px;
+  text-decoration: none;
+  color: var(--ink-soft);
+}
+
+.topbar__sections .topbar__menu a:hover,
+.topbar__sections .topbar__menu a.is-active {
+  background: rgb(205 198 173 / 0.08);
+  color: var(--ink);
+}
+
+@media (max-width: 720px) {
+  .topbar__sections {
+    display: block;
   }
 }
 
@@ -361,14 +436,85 @@ body.show-dock .dock {
   cursor: pointer;
 }
 
-/* on phones the slider is too small to grab: just the year */
+/* the phones' slider (below): a native range with a big handle */
+.dock__range {
+  display: none;
+  flex: 1;
+  min-width: 0;
+}
+
+.dock__range input {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 36px;
+  margin: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.dock__range input::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 4px;
+  background: rgb(205 198 173 / 0.35);
+}
+
+.dock__range input::-moz-range-track {
+  height: 4px;
+  border-radius: 4px;
+  background: rgb(205 198 173 / 0.35);
+}
+
+.dock__range input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 28px;
+  height: 28px;
+  margin-top: -12px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--neon);
+  box-shadow: 0 0 10px rgb(255 92 138 / 0.6);
+}
+
+.dock__range input::-moz-range-thumb {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--neon);
+  box-shadow: 0 0 10px rgb(255 92 138 / 0.6);
+}
+
+.dock__range input:focus-visible {
+  outline: 2px solid var(--neon-2);
+  outline-offset: 4px;
+  border-radius: 8px;
+}
+
+.dock__ends {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 2px;
+  font-family: var(--f-mono);
+  font-size: 11px;
+  color: var(--ink-mute);
+}
+
+/* on phones the d3 slider is too small to grab: the native one instead */
 @media (max-width: 720px) {
   .dock {
-    width: auto;
-    padding: 8px 18px;
+    gap: 18px;
+    padding: 10px 20px 8px;
   }
   #slider {
     display: none;
+  }
+  .dock__range {
+    display: block;
+  }
+  #value {
+    font-size: 22px;
   }
 }
 
@@ -782,16 +928,17 @@ body.show-dock .dock {
   font-weight: 500;
 }
 
-/* on small screens the facade is a short band at the top; cards scroll
-   through the space under it */
+/* on small screens the facade stays centred in the window like on wide
+   ones; the walk's cards come in under it, over the street */
 @media (max-width: 720px) {
-  .backdrop {
-    place-items: start center;
-    padding-top: calc(var(--topbar-h) + 4svh);
+  /* the cover: the facade in the middle of the window, the title under it
+     (the facade is 1129:600, as wide as the window) */
+  .hero {
+    padding-top: calc(50svh + 100vw * 600 / 1129 / 2 + 12px);
   }
   .step {
     align-items: flex-start;
-    padding-top: 48svh;
+    padding-top: 75svh;
   }
 }
 

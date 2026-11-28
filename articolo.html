@@ -48,6 +48,14 @@
           </ul>
         </div>
       </nav>
+      <!-- phones only: the sections above, in a menu of their own
+           (filled by js/article.js from .topbar__nav) -->
+      <div class="topbar__sections">
+        <button class="topbar__burger" type="button" aria-expanded="false" aria-controls="sections-menu" aria-label="Sezioni">
+          <span aria-hidden="true"></span>
+        </button>
+        <ul class="topbar__menu" id="sections-menu" hidden></ul>
+      </div>
     </header>
 
     <!-- ============ THE FACADE ============ -->
@@ -86,6 +94,12 @@
         <p id="value">—</p>
       </div>
       <div id="slider"></div>
+      <!-- phones: the d3 slider is too small to grab there, so a native
+           one with a big handle stands in for it (js/article.js) -->
+      <div class="dock__range">
+        <input type="range" id="dock-range" min="1945" max="1999" step="1" value="1999" aria-label="Anno" />
+        <div class="dock__ends" aria-hidden="true"><span>1945</span><span>1999</span></div>
+      </div>
     </div>
 
     <main id="top">

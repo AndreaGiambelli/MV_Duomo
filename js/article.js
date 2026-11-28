@@ -84,28 +84,48 @@ function setAutoplay(on) {
   }, AUTOPLAY_STEP_MS);
 }
 
-const zoneObserver = new IntersectionObserver(
-  (entries) => {
-    entries.forEach((entry) => {
-      if (!entry.isIntersecting) return;
-      const mode = entry.target.dataset.backdrop;
-      document.body.dataset.backdrop = mode;
-      // the switched-off look stays on while the facade fades away ("off"),
-      // so it doesn't light up again for a moment on its way out; only a
-      // zone that shows it lit ("on", "blur") turns it back on
-      if (mode === "dark") document.body.classList.add("facade-off");
-      else if (mode !== "off") document.body.classList.remove("facade-off");
-      setAutoplay(entry.target.hasAttribute("data-autoplay"));
-      // a zone pinned to one year (the signs switched off in 1973)
-      if (entry.target.dataset.year) setYear(+entry.target.dataset.year);
-    });
-  },
-  { rootMargin: "-50% 0px -50% 0px" }
-);
-document.querySelectorAll("[data-backdrop]").forEach((el) => {
-  if (el !== document.body) zoneObserver.observe(el);
-});
+// The zone is read from where the zones actually are, not from the order
+// of the observer's reports: a page that opens in a frame still sizing
+// itself (the artifact viewer) got every zone reported at once, and the last
+// one -- a blurred one -- stuck until the first scroll.
+const zones = Array.from(document.querySelectorAll("[data-backdrop]")).filter((el) => el !== document.body);
+let currentZone = null;
+
+function applyZone(zone) {
+  if (zone === currentZone) return;
+  currentZone = zone;
+  const mode = zone.dataset.backdrop;
+  document.body.dataset.backdrop = mode;
+  // the switched-off look stays on while the facade fades away ("off"),
+  // so it doesn't light up again for a moment on its way out; only a
+  // zone that shows it lit ("on", "blur") turns it back on
+  if (mode === "dark") document.body.classList.add("facade-off");
+  else if (mode !== "off") document.body.classList.remove("facade-off");
+  setAutoplay(zone.hasAttribute("data-autoplay"));
+  // a zone pinned to one year (the signs switched off in 1973)
+  if (zone.dataset.year) setYear(+zone.dataset.year);
+}
+
+// the zone under the middle of the screen; nested zones (the walk's steps
+// inside #viz) come later in the page, so the last match is the innermost
+function updateZone() {
+  if (!innerHeight) return;
+  const middle = innerHeight / 2;
+  let found = null;
+  zones.forEach((zone) => {
+    const rect = zone.getBoundingClientRect();
+    if (rect.top <= middle && rect.bottom > middle) found = zone;
+  });
+  if (found) applyZone(found);
+}
+
+// the observer only says when to look again, as do resizes
+const zoneObserver = new IntersectionObserver(updateZone, { rootMargin: "-50% 0px -50% 0px" });
+zones.forEach((zone) => zoneObserver.observe(zone));
+addEventListener("resize", updateZone);
+addEventListener("load", updateZone);
 setAutoplay(true);
+updateZone();
 
 // The year slider shows only while the reader's own step is on screen.
 const dockStep = document.querySelector("[data-dock]");
@@ -459,3 +479,53 @@ navLinks.forEach((a) => {
   const target = document.querySelector(a.hash);
   if (target) navObserver.observe(target);
 });
+
+/// Sections menu (phones) ///
+
+// On phones the section links leave the bar for a menu behind the burger,
+// next to "Partecipa": the same links, copied once.
+const burger = document.querySelector(".topbar__burger");
+const sectionsMenu = document.getElementById("sections-menu");
+const sectionLinks = document.querySelectorAll(".topbar__nav > a");
+sectionLinks.forEach((a) => {
+  const item = document.createElement("li");
+  item.append(a.cloneNode(true));
+  sectionsMenu.append(item);
+});
+
+function setSectionsMenu(open) {
+  sectionsMenu.hidden = !open;
+  burger.setAttribute("aria-expanded", open);
+  if (open) {
+    // lit like the bar's own links (js marks those as the page scrolls)
+    const copies = sectionsMenu.querySelectorAll("a");
+    sectionLinks.forEach((a, i) => copies[i].classList.toggle("is-active", a.classList.contains("is-active")));
+  }
+}
+burger.addEventListener("click", () => setSectionsMenu(sectionsMenu.hidden));
+sectionsMenu.addEventListener("click", (event) => {
+  if (event.target.closest("a")) setSectionsMenu(false);
+});
+document.addEventListener("click", (event) => {
+  if (!sectionsMenu.hidden && !event.target.closest(".topbar__sections")) setSectionsMenu(false);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !sectionsMenu.hidden) {
+    setSectionsMenu(false);
+    burger.focus();
+  }
+});
+
+/// The year slider on phones ///
+
+// A native range in the dock, for fingers: it drives the facade through
+// the same setYear as the rest of the page, and follows the year shown.
+const dockRange = document.getElementById("dock-range");
+const dockValue = document.getElementById("value");
+if (dockRange && dockValue) {
+  dockRange.addEventListener("input", () => setYear(+dockRange.value));
+  new MutationObserver(() => {
+    const year = parseInt(dockValue.textContent, 10);
+    if (year && document.activeElement !== dockRange) dockRange.value = year;
+  }).observe(dockValue, { childList: true, characterData: true, subtree: true });
+}
