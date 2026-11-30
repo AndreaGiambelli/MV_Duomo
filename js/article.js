@@ -177,44 +177,28 @@ d3.csv("logos.csv").then((rows) => {
 function categoryLabel(cat) {
   return cat ? cat.charAt(0).toUpperCase() + cat.slice(1) : "Da classificare";
 }
-// The treemap paints each cell in its sign's color on the facade, and each
-// category in the color of its longest-lived sign. Until the facade SVG has
-// loaded, and for the few signs with no artwork, the round timeline's muted
-// base color.
-const SIGN_FALLBACK_COLOR = "#b0909d";
+// Each category has a color of its own -- its tube, its cells, its name,
+// its legend entry -- taken from the neon of the signs themselves, at full
+// strength (the glow colors on the facade), one per category.
 const UNCLASSIFIED_COLOR = "#8a8a96";
-const signColorsReady = new Promise((resolve) =>
-  document.addEventListener("duomolights:colors", resolve, { once: true })
-);
-
-// A sign's color: its facade glow color where it has one (duomoLights.js
-// leaves neutral colors out of that, so white signs have none), else the
-// most used bright stroke/fill in its artwork, white included. unlit: a
-// painted sign, which doesn't glow on the facade either.
-function signLook(name) {
-  const key = name.trim().toLowerCase();
-  const sign = Array.from(document.querySelectorAll("#Logos [data-logo]")).find(
-    (el) => el.dataset.logo.trim().toLowerCase() === key
-  );
-  if (!sign) return null;
-  const unlit = sign.classList.contains("unlit") || !!sign.querySelector(".unlit");
-  const glow = window.duomoLights && window.duomoLights.accentColor(name);
-  if (glow) return { color: glow, unlit };
-  const counts = new Map();
-  sign.querySelectorAll("*").forEach((el) => {
-    ["stroke", "fill"].forEach((attr) => {
-      const value = el.getAttribute(attr);
-      if (!value || value === "none" || value.startsWith("url")) return;
-      const { r, g, b } = d3.rgb(value);
-      // dark backing panels aren't light
-      if (Math.max(r, g, b) < 70) return;
-      counts.set(value, (counts.get(value) || 0) + 1);
-    });
-  });
-  const top = d3.greatest(counts, ([, n]) => n);
-  return top ? { color: top[0], unlit } : null;
-}
-
+const CATEGORY_COLORS = {
+  liquori: "#FF0000",
+  "abbigliamento e moda": "#FFB300",
+  tecnologia: "#299BFF",
+  bibite: "#FFFF00",
+  salute: "#00DF91",
+  ufficio: "#FF17E0",
+  banche: "#0037E8",
+  alimentari: "#FF4800",
+  locali: "#FF0084",
+  bellezza: "#D8A6A6",
+  elettrodomestici: "#FFFFFF",
+  media: "#F8E3AA",
+  formazione: "#9BBDD9",
+  assicurazioni: "#446BC1",
+  arredamento: "#EABF11",
+  viaggi: "#59B1FE",
+};
 // a sign's name as the reader sees it: logos.csv's label column
 function signLabel(logo) {
   return logo.label || logo.logoName;
@@ -225,64 +209,179 @@ function signYears(logo) {
   return +logo.logoStart === +logo.logoEnd ? `${logo.logoStart}` : `${logo.logoStart}–${logo.logoEnd}`;
 }
 
+// half the gap between two cells of a category, the room between a
+// category's tube and its cells, and the gap between two categories
+const LEAF_GAP = 1.5;
+const TUBE_MARGIN = 4;
+const CATEGORY_GAP = 10;
+
+// The treemap with square cells: every sign is one square, the same size
+// everywhere, and each category a block of them (its last row may be
+// short). Like a treemap read from the top left, the blocks go in rows,
+// biggest first: each row is as tall as suits its first category, and once
+// a row's big blocks are in, the smaller categories that follow stack in
+// columns at its end, so the smallest end up at the bottom right. Sizes in
+// pixels; cell is a square's side.
+// Returns { blocks: [{ cat, x, y, w, rows }], height }.
+function packCategories(categories, width, cell) {
+  const blockW = (cols) => cols * cell + 2 * TUBE_MARGIN;
+  const blockH = (rows) => rows * cell + 2 * TUBE_MARGIN;
+
+  // one row of the given height (in cells), filled from the categories
+  // left; returns its stacks and how well it fills
+  function fillRow(left, rows) {
+    const rowH = blockH(rows);
+    const stacks = [];
+    let x = 0;
+    const taken = [];
+    for (const cat of left) {
+      const small = cat.n <= rows;
+      // a small one first looks for room under a stack already in the row,
+      // the latest first, as a block no wider than the stack
+      if (small) {
+        const into = stacks
+          .slice()
+          .reverse()
+          .find((st) => {
+            const cols = Math.min(st.cols, Math.ceil(Math.sqrt(cat.n)));
+            return st.used + CATEGORY_GAP + blockH(Math.ceil(cat.n / cols)) <= rowH + 0.5;
+          });
+        if (into) {
+          const cols = Math.min(into.cols, Math.ceil(Math.sqrt(cat.n)));
+          const r = Math.ceil(cat.n / cols);
+          into.blocks.push({ cat, cols, rows: r });
+          into.used += CATEGORY_GAP + blockH(r);
+          taken.push(cat);
+          continue;
+        }
+      }
+      // or a new stack: as narrow as the row's height allows, or, for a
+      // small one, two cells wide at most, so others fit below it
+      const cols = small ? Math.min(cat.n, 2) : Math.ceil(cat.n / rows);
+      const w = blockW(cols);
+      if (x + (stacks.length ? CATEGORY_GAP : 0) + w > width + 0.5) {
+        if (!small) break; // a big one that doesn't fit: next row
+        continue;
+      }
+      x += (stacks.length ? CATEGORY_GAP : 0) + w;
+      const r = Math.ceil(cat.n / cols);
+      stacks.push({ cols, blocks: [{ cat, cols, rows: r }], used: blockH(r) });
+      taken.push(cat);
+    }
+    const emptyCells = d3.sum(stacks, (st) => d3.sum(st.blocks, (b) => b.rows * b.cols - b.cat.n));
+    // how far the blocks are from square, weighted by their signs
+    const elongation = d3.sum(stacks, (st) => d3.sum(st.blocks, (b) => b.cat.n * Math.abs(Math.log(b.cols / b.rows))));
+    return { rows, stacks, taken, slack: (width - x) / width, emptyCells, elongation };
+  }
+
+
+  // every way of cutting the categories into rows, each row's height
+  // chosen for the most compact whole, not just for itself: a row that
+  // leaves the small ones no room would push them into a row of their own
+  const memo = new Map();
+  function solve(left) {
+    if (!left.length) return { rows: [], cost: -CATEGORY_GAP };
+    const key = left.map((c) => c.cat).join("|");
+    if (memo.has(key)) return memo.get(key);
+    let best = null;
+    const first = left[0];
+    for (let rows = 1; rows <= Math.min(10, first.n); rows++) {
+      if (blockW(Math.ceil(first.n / rows)) > width) continue;
+      const row = fillRow(left, rows);
+      if (!row.taken.length) continue;
+      const rest = solve(left.filter((c) => !row.taken.includes(c)));
+      if (!rest) continue;
+      // height, then few empty cells and blocks near square
+      const cost = blockH(rows) + CATEGORY_GAP + rest.cost + row.emptyCells * cell * 0.05 + row.elongation * cell * 0.06;
+      if (!best || cost < best.cost) best = { rows: [row, ...rest.rows], cost };
+    }
+    memo.set(key, best);
+    return best;
+  }
+  const solved = solve(categories);
+  if (!solved) return null;
+
+  const blocks = [];
+  let y = 0;
+  solved.rows.forEach((row) => {
+    let x = 0;
+    row.stacks.forEach((st) => {
+      let sy = y;
+      st.blocks.forEach((b) => {
+        blocks.push({ cat: b.cat, x, y: sy, w: b.cols, rows: b.rows });
+        sy += blockH(b.rows) + CATEGORY_GAP;
+      });
+      x += blockW(st.cols) + CATEGORY_GAP;
+    });
+    y += blockH(row.rows) + CATEGORY_GAP;
+  });
+  const height = d3.max(blocks, (b) => b.y + blockH(b.rows));
+  return { blocks, height };
+}
+
 function drawTreemap(logos) {
   const container = document.getElementById("treemap");
   const tooltip = document.getElementById("treemap-tooltip");
   if (!container) return;
 
-  const byCategory = d3.group(logos, (d) => d.categoria || "");
-  const root = d3
-    .hierarchy({
-      children: Array.from(byCategory, ([cat, items]) => ({ cat, children: items.map((logo) => ({ logo })) })),
-    })
-    .count()
-    // categories by size (unclassified last), signs inside by first year
-    .sort((a, b) =>
-      a.data.logo
-        ? a.data.logo.logoStart - b.data.logo.logoStart
-        : (a.data.cat === "") - (b.data.cat === "") || b.value - a.value
-    );
-  function colorSigns() {
-    root.leaves().forEach((leaf) => {
-      const look = signLook(leaf.data.logo.logoName);
-      leaf.color = look ? look.color : SIGN_FALLBACK_COLOR;
-      leaf.unlit = look ? look.unlit : false;
-      // its own offset in the facade signs' 9s flicker, so they don't
-      // all dip together
-      leaf.flickerDelay = -Math.random() * 9;
-    });
-    root.children.forEach((cat) => {
-      const coloured = cat.leaves().filter((leaf) => leaf.color !== SIGN_FALLBACK_COLOR);
-      const longest = d3.greatest(coloured, (leaf) => leaf.data.logo.logoEnd - leaf.data.logo.logoStart);
-      cat.color = cat.data.cat === "" ? UNCLASSIFIED_COLOR : longest ? longest.color : SIGN_FALLBACK_COLOR;
-    });
-  }
-  colorSigns();
+  // categories by number of signs, signs by first year; the unclassified
+  // block follows its equals but always comes before the two-sign ones
+  const rank = (c) => (c.cat === "" ? Math.max(c.n - 0.5, 2.5) : c.n);
+  const categories = Array.from(d3.group(logos, (d) => d.categoria || ""), ([cat, items]) => ({
+    cat,
+    n: items.length,
+    color: CATEGORY_COLORS[cat] || UNCLASSIFIED_COLOR,
+    items: items.slice().sort((a, b) => a.logoStart - b.logoStart || a.logoEnd - b.logoEnd),
+  })).sort((a, b) => rank(b) - rank(a));
 
-  // only categories big enough get their name drawn inside; the rest are
-  // listed in a legend under the treemap (thresholds set per width in render)
+  // only categories big enough get their name drawn inside; the legend
+  // under the treemap lists them all (thresholds set per width in render)
   let minLabelW = 130;
   let minLabelH = 110;
-  const hasLabel = (d) => d.x1 - d.x0 > minLabelW && d.y1 - d.y0 > minLabelH;
   const legend = d3.select(container).append("ul").attr("class", "tm-legend");
 
   function render() {
     const style = getComputedStyle(container);
     const width = container.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
     const small = width < 600;
-    const height = Math.round(small ? width * 1.7 : width * 0.56);
+    // the shape to aim for (width / height): wide on screens, tall on phones
+    const aim = small ? 1 / 1.7 : 1 / 0.56;
     minLabelW = small ? 96 : 130;
-    minLabelH = small ? 86 : 110;
-    const labelTop = small ? 50 : 60;
+    minLabelH = small ? 70 : 90;
 
-    d3
-      .treemap()
-      .size([width, height])
-      .tile(d3.treemapSquarify.ratio(1.2))
-      .paddingInner((d) => (d.depth === 0 ? 12 : 2))
-      .paddingOuter((d) => (d.depth === 0 ? 0 : 7))
-      .paddingTop((d) => (d.depth === 1 && hasLabel(d) ? labelTop : d.depth === 0 ? 0 : 7))
-      .round(true)(root);
+    // of the square sizes whose packing comes near the aimed shape, the one
+    // that fills its rectangle best
+    let packed = null;
+    let cell = 0;
+    const target = width / aim;
+    for (let c = width / 5; c > 6; c *= 0.97) {
+      const p = packCategories(categories, width, c);
+      if (!p || p.height > target * 1.08) continue;
+      if (p.height < target * 0.8) break;
+      const used = d3.sum(p.blocks, (b) => (b.w * c + 2 * TUBE_MARGIN) * (b.rows * c + 2 * TUBE_MARGIN));
+      p.fill = used / (width * p.height);
+      if (!packed || p.fill > packed.fill) {
+        packed = p;
+        cell = c;
+      }
+    }
+    const height = Math.ceil(packed.height);
+
+    // blocks and cells in pixels, in the categories' own order (for the
+    // stagger of the switch-on)
+    const blocks = packed.blocks.map((b) => ({
+      ...b.cat,
+      x0: b.x,
+      y0: b.y,
+      x1: b.x + b.w * cell + 2 * TUBE_MARGIN,
+      y1: b.y + b.rows * cell + 2 * TUBE_MARGIN,
+      cells: b.cat.items.map((logo, i) => ({
+        logo,
+        x: b.x + TUBE_MARGIN + (i % b.w) * cell,
+        y: b.y + TUBE_MARGIN + Math.floor(i / b.w) * cell,
+      })),
+    }));
+    const hasLabel = (d) => d.x1 - d.x0 > minLabelW && d.y1 - d.y0 > minLabelH;
 
     const svg = d3
       .select(container)
@@ -293,7 +392,7 @@ function drawTreemap(logos) {
 
     const cats = svg
       .selectAll("g.tm-cat")
-      .data(root.children, (d) => d.data.cat)
+      .data(blocks, (d) => d.cat)
       .join("g")
       .attr("class", "tm-cat")
       .style("--c", (d) => d.color)
@@ -311,21 +410,20 @@ function drawTreemap(logos) {
 
     cats
       .selectAll("rect.tm-leaf")
-      .data((d) => d.leaves())
+      .data((d) => d.cells.map((c) => ({ ...c, category: d })))
       .join("rect")
-      .attr("class", (d) => (d.unlit ? "tm-leaf tm-leaf--unlit" : "tm-leaf"))
-      .style("--lc", (d) => d.color)
-      .style("--fd", (d) => d.flickerDelay + "s")
-      .attr("x", (d) => d.x0)
-      .attr("y", (d) => d.y0)
-      .attr("width", (d) => Math.max(0, d.x1 - d.x0))
-      .attr("height", (d) => Math.max(0, d.y1 - d.y0))
+      .attr("class", "tm-leaf")
+      .style("--lc", (d) => d.category.color)
+      // the gap between cells drawn as the same inset on every side, so
+      // every square is the same
+      .attr("x", (d) => d.x + LEAF_GAP)
+      .attr("y", (d) => d.y + LEAF_GAP)
+      .attr("width", Math.max(0, cell - 2 * LEAF_GAP))
+      .attr("height", Math.max(0, cell - 2 * LEAF_GAP))
       .attr("rx", 3)
       .on("mousemove", (event, d) => {
-        const logo = d.data.logo;
         tooltip.innerHTML =
-          `<strong>${signLabel(logo)}</strong><br>` +
-          `${categoryLabel(d.parent.data.cat)} · ${signYears(logo)}`;
+          `<strong>${signLabel(d.logo)}</strong><br>` + `${categoryLabel(d.category.cat)} · ${signYears(d.logo)}`;
         // kept clear of the screen edges (it's centred on the pointer)
         tooltip.style.left = Math.min(innerWidth - 170, Math.max(170, event.clientX)) + "px";
         tooltip.style.top = event.clientY + "px";
@@ -333,33 +431,36 @@ function drawTreemap(logos) {
       })
       .on("mouseleave", () => (tooltip.style.opacity = "0"));
 
+    // names sit over the cells, never in a strip that would take area
     const labelled = cats.filter(hasLabel);
     labelled
       .append("text")
       .attr("class", "tm-name")
       .attr("x", (d) => d.x0 + 14)
       .attr("y", (d) => d.y0 + (small ? 27 : 32))
-      .text((d) => categoryLabel(d.data.cat));
+      .text((d) => categoryLabel(d.cat));
     labelled
       .append("text")
       .attr("class", "tm-count")
       .attr("x", (d) => d.x0 + 15)
       .attr("y", (d) => d.y0 + (small ? 42 : 50))
-      .text((d) => `${d.value} INSEGNE`);
+      .text((d) => `${d.n} INSEGNE`);
+    // a name longer than its block is left to the legend
+    labelled.each(function (d) {
+      if (this.querySelector(".tm-name").getComputedTextLength() > d.x1 - d.x0 - 28) {
+        d3.select(this).selectAll("text").remove();
+      }
+    });
 
     legend
       .selectAll("li")
-      .data(root.children.filter((d) => !hasLabel(d)), (d) => d.data.cat)
+      .data(categories, (d) => d.cat)
       .join("li")
       .style("--c", (d) => d.color)
-      .html((d) => `<i></i>${categoryLabel(d.data.cat)} <b>${d.value}</b>`);
+      .html((d) => `<i></i>${categoryLabel(d.cat)} <b>${d.n}</b>`);
   }
 
   render();
-  signColorsReady.then(() => {
-    colorSigns();
-    render();
-  });
   let lastWidth = container.clientWidth;
   new ResizeObserver(() => {
     if (container.clientWidth === lastWidth) return;

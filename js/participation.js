@@ -553,7 +553,7 @@
 
   /// Demo bar: try every state ///
 
-  if (demo) {
+  if (demo && window.PARTICIPATION_CONFIG && window.PARTICIPATION_CONFIG.demoBar) {
     const bar = document.createElement("div");
     bar.className = "demo-bar";
     bar.innerHTML = `

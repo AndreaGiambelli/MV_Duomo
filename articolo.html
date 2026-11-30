@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="Dal 1945 alla fine degli anni Novanta, sul palazzo di fronte al Duomo di Milano, ci sono state più di cento insegne pubblicitarie luminose: quali erano, come sono cambiate e perché si sono spente."
+      content="Dal 1945 al 1999, sul palazzo di fronte al Duomo di Milano, si sono accese 134 insegne pubblicitarie luminose: quali erano, come sono cambiate e perché si sono spente."
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -131,21 +131,29 @@
       <section id="intro" class="over" data-backdrop="blur" data-autoplay>
         <div class="panel reveal">
           <p class="lede">
-            Dal 1945 alla fine degli anni Novanta, sul palazzo di fronte alla cattedrale, ci
-            sono state più di cento insegne pubblicitarie luminose. Sono state ridisegnate
-            tutte, anno per anno.
+            Dal 1945 al 1999, sulla facciata di Palazzo Carminati, si sono accese 134 insegne
+            luminose. Per questo progetto sono state ricostruite una per una, a partire da
+            fotografie, filmati e articoli di giornale, e ridisegnate nella posizione in cui
+            erano montate, anno per anno.
           </p>
           <p>
-            Il palazzo fu costruito nel 1867 su progetto dell’architetto Rabbi, sul lato della
-            piazza opposto al Duomo. Nel disegno di Giuseppe Mengoni avrebbe dovuto essere
-            nascosto da un altro edificio, che non fu mai costruito, e così la sua facciata,
-            considerata non all’altezza della piazza, finì per diventare un grande schermo
-            per la pubblicità.
+            Il palazzo fu costruito nel 1867 su progetto dell’architetto Rabbi. Nel disegno
+            della piazza di Giuseppe Mengoni doveva restare nascosto dietro un altro edificio,
+            che non fu mai costruito. Così una facciata pensata per non essere vista, e
+            considerata non all’altezza della piazza, finì per diventare un grande schermo per
+            la pubblicità.
           </p>
           <p>
-            Per oltre cinquant’anni le insegne hanno fatto da sfondo alla vita di migliaia di
-            persone che passavano dalla piazza ogni giorno. E i prodotti che pubblicizzavano
-            sono cambiati insieme alla città, e a quello che i milanesi compravano.
+            Per più di mezzo secolo le insegne hanno fatto da sfondo alla vita della piazza:
+            alle feste, ai funerali, ai concerti, al passaggio quotidiano di milioni di persone.
+            E i prodotti che pubblicizzavano sono cambiati insieme alla città e a quello che i
+            milanesi compravano.
+          </p>
+          <p>
+            Poi, nel 1999, l’amministrazione cittadina le ha fatte spegnere. Per alcuni erano il
+            simbolo di una Milano moderna, per altri una deturpazione della piazza più
+            importante della città. La discussione è durata decenni e non si è mai davvero
+            chiusa.
           </p>
         </div>
       </section>
@@ -197,7 +205,7 @@
               <p class="card__stat"><b data-active-count></b> insegne accese</p>
               <p>Nei primi anni del dopoguerra le insegne pubblicizzano soprattutto prodotti
                 di uso quotidiano: dentifrici, scarpe, rasoi, impermeabili, sapone,
-                cioccolato.</p>
+                cioccolato. Il 1948 è l’anno con più insegne accese di tutto il periodo.</p>
             </div>
           </article>
           <article class="step" data-year="1958">
@@ -211,7 +219,7 @@
           </article>
           <article class="step" data-year="1975">
             <div class="card">
-              <p class="card__kicker">Negli anni di piombo</p>
+              <p class="card__kicker">Gli anni Settanta</p>
               <p class="card__year">1975</p>
               <p class="card__stat"><b data-active-count></b> insegne accese</p>
               <p>Negli anni Settanta le insegne pubblicizzano orologi, elettrodomestici,
@@ -225,7 +233,8 @@
               <p class="card__stat"><b data-active-count></b> insegne accese</p>
               <p>Negli anni Ottanta restano quasi solo tecnologia e finanza: impianti hi-fi,
                 televisori, videocassette e fotocopiatrici, spesso di marchi giapponesi, e
-                molte banche.</p>
+                molte banche. Dal 1981, per la prima volta, sulla facciata ci sono più
+                marchi stranieri che italiani.</p>
             </div>
           </article>
           <article class="step" data-year="1999">
@@ -330,9 +339,11 @@
           <p class="kicker">Le categorie</p>
           <h2 class="section-title">Le insegne per categoria</h2>
           <p class="band__dek">
-            Le insegne divise per tipo di prodotto pubblicizzato. Ogni rettangolo è una
-            categoria e contiene una cella per ciascuna insegna, nel colore che aveva sulla
-            facciata.
+            I liquori dominano dal dopoguerra agli anni Sessanta, la moda negli anni Settanta.
+            Negli anni Ottanta e Novanta li sostituiscono tecnologia, banche e macchine per
+            ufficio.
+            Ogni rettangolo è una categoria e contiene una cella per ciascuna insegna, nel
+            colore della sua categoria.
           </p>
         </header>
         <!-- drawn by js/article.js from logos.csv -->
@@ -536,6 +547,14 @@
         </figure>
       </section>
 
+      <!-- the facade in 1999, as in 1973: lit at first, then every sign
+           switched off, this time for good (body.facade-off) -->
+      <section class="dark-facade" role="img"
+        aria-label="Palazzo Carminati nel 1999: le ultime insegne accese, poi spente">
+        <div class="dark-facade__lit" data-backdrop="on" data-year="1999"></div>
+        <div class="dark-facade__off" data-backdrop="dark" data-year="1999"></div>
+      </section>
+
       <!-- ============ TIMELINE ============ -->
       <section id="cronologia" class="split" data-backdrop="off">
         <div class="split__viz">
@@ -557,8 +576,10 @@
             si spegne. Il cerchio parte dal 1945 e gira in senso orario fino al 1999.
           </p>
           <p class="reveal">
-            Alcune sono durate un anno o poco più, altre decenni: il record appartiene a
-            quella del lucido da scarpe Brill, 28 anni dal 1951 al 1979. Passa il mouse sul
+            Alcune sono durate un anno o poco più, altre decenni, come quella del lucido da
+            scarpe Brill, accesa dal 1951 al 1979. In media un’insegna restava accesa circa
+            sette anni; una su sei durava uno o due anni, solo cinque più di venti. Passa il
+            mouse sul
             grafico per scoprire quali erano accese in un certo anno.
           </p>
         </div>
@@ -943,13 +964,15 @@
         <header class="chapter reveal">
           <span class="chapter__rule" aria-hidden="true"><i></i></span>
           <span class="chapter__num">—</span>
-          <h3 class="chapter__title">Come è stato fatto</h3>
+          <h3 class="chapter__title">Come nasce questa ricostruzione</h3>
         </header>
 
         <p class="voice voice--lead reveal">
           <span class="lead-in">Per ricostruire la facciata</span> sono state analizzate circa
           240 fotografie di piazza del Duomo, dal dopoguerra alla fine degli anni Novanta: foto
-          d’archivio, cartoline, fotogrammi di film e di servizi televisivi.
+          d’archivio, cartoline, fotogrammi di film e di servizi televisivi. Insieme alle
+          immagini sono stati letti gli articoli di giornale che parlano delle insegne,
+          dall’Archivio storico del Corriere della Sera.
         </p>
         <p class="voice reveal">
           Ogni insegna è datata a partire dalle immagini in cui compare: il primo anno è quello
@@ -958,11 +981,16 @@
           spenta qualche anno dopo.
         </p>
         <p class="voice reveal">
+          La ricostruzione parte dal 1945 per due ragioni. Prima di allora le fotografie della
+          facciata sono troppo poche per seguirla anno per anno, e la fine della guerra è una
+          data simbolica, che apre un periodo abbastanza omogeneo da raccontare come un’unica
+          storia.
+        </p>
+        <p class="voice reveal">
           Ricerca storica, testi, design e sviluppo web a cura di
           <a href="https://www.linkedin.com/in/andreagiambelli/" target="_blank" rel="noopener">Andrea Giambelli</a>.
           Ridisegno dei logotipi a cura di Andrea Giambelli e
           <a href="https://www.fraoprandi.com" target="_blank" rel="noopener">Francesca Oprandi</a>.
-          Le citazioni vengono dall’Archivio storico del Corriere della Sera.
         </p>
       </section>
     </main>

@@ -32,7 +32,8 @@ sotto un sottopercorso (per esempio `milanovisibile.com/le-luci-in-duomo/`).
   mostra sezioni chiuse, mai voti finti.
 - `"demo"`: tutto simulato nel browser. Etichette «Prototipo» ben visibili, risultati
   marcati «Dati dimostrativi», conferma dei contributi con «non è stato trasmesso».
-  Una barra in basso a sinistra (o `?scenario=...`) cambia scenario.
+  `?scenario=...` cambia scenario; con `demoBar: true` compare anche una barra in
+  basso a sinistra per sceglierlo (spenta di default).
 - `"disabled"`: pagina pubblica senza backend. Si vedono domanda e testi; invii
   disattivati («aprirà a breve»); nessun risultato.
 - `"live"`: per il backend reale. Finché `createRemoteAdapter()` restituisce `null`,

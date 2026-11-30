@@ -10,8 +10,8 @@
 //                 mistake shows closed sections, never fake votes.
 //   "demo"     -- everything simulated in the browser (mock adapter): fake
 //                 latency, fake results labelled as such, nothing sent or
-//                 stored. With ?scenario=... (or the demo bar) to try every
-//                 state.
+//                 stored. With ?scenario=... to try every state (or the
+//                 demo bar, when demoBar is true).
 //   "disabled" -- public page without a backend: the sections are there,
 //                 sending is off, no results are shown.
 //   "live"     -- the future public page with a real backend. Not built
@@ -19,6 +19,8 @@
 //                 js/participation-service.js it falls back to "disabled".
 window.PARTICIPATION_CONFIG = {
   mode: "auto",
+  // the "Prototipo · scenario" switcher at the bottom left, in demo mode only
+  demoBar: false,
   // for "live" later: where the backend answers (relative, so the page
   // still works under a subpath such as /le-luci-in-duomo/)
   endpoint: null,

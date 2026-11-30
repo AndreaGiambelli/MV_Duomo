@@ -858,7 +858,7 @@ body.show-dock .dock {
 }
 
 .step {
-  min-height: 120svh;
+  min-height: 180svh;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1420,9 +1420,9 @@ body.show-dock .dock {
   overflow: visible;
 }
 
-/* each category is a neon tube bent into a rectangle, in the color of its
-   longest-lived sign (--c); each cell inside glows in its own sign's color
-   (--lc), with the facade signs' flicker -- both set by js/article.js */
+/* each category is a neon tube bent into a rectangle, in its category's
+   own color (--c); each cell inside, one per sign, glows steady in the same
+   color (--lc) -- both set by js/article.js */
 .tm-cat rect.tm-tube {
   fill: color-mix(in srgb, var(--c) 7%, transparent);
   stroke: var(--c);
@@ -1435,24 +1435,34 @@ body.show-dock .dock {
   stroke: var(--lc);
   stroke-width: 1.5;
   filter: drop-shadow(0 0 1px var(--lc)) drop-shadow(0 0 4px var(--lc));
-  animation: neon-flicker 9s infinite;
-  animation-delay: var(--fd, 0s);
   transition: fill 0.15s ease;
-}
-
-/* painted signs don't glow on the facade, and don't here */
-.tm-cat rect.tm-leaf--unlit {
-  filter: brightness(0.75);
-  animation: none;
 }
 
 .tm-cat rect.tm-leaf:hover {
   fill: color-mix(in srgb, var(--lc) 60%, transparent);
 }
 
+/* the names sit over the cells: a dark outline keeps them readable */
 .tm-cat text {
-  fill: var(--c);
+  fill: #fff;
   pointer-events: none;
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 5px;
+  stroke-linejoin: round;
+}
+
+.tm-cat .tm-count {
+  stroke-width: 3px;
+}
+
+@media (max-width: 600px) {
+  .tm-cat .tm-name {
+    stroke-width: 4px;
+  }
+  .tm-cat .tm-count {
+    stroke-width: 2.5px;
+  }
 }
 
 .tm-cat .tm-name {
@@ -1531,9 +1541,6 @@ body.show-dock .dock {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tm-cat rect.tm-leaf {
-    animation: none;
-  }
   .tm-cat,
   .treemap.is-lit .tm-cat {
     opacity: 1;
