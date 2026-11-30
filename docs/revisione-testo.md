@@ -19,11 +19,9 @@ sondaggio.
 
 ### Prima di pubblicare
 
-- Informativa sulla privacy e indicazioni su provenienza e diritti dei materiali (segnaposti
-  nei moduli di partecipazione).
+- Informative privacy e materiali: bozze in `informative/`, collegate dai moduli; da
+  rendere definitive con il backend (elenco in `docs/partecipazione.md`).
 - Il video degli MM («il video è in arrivo»).
-- Ringraziamenti ad archivi e persone che hanno fornito le foto (Farabola, Gilardi,
-  Lombardia Beni Culturali…), oggi citati solo nelle didascalie.
 
 ## Sistemato
 
@@ -55,3 +53,4 @@ sondaggio.
 - Capitolo 2: effetto delle regole del 1966 — non si sa.
 - «Times Square di Milano» nel catapultaggio: resta così.
 - Nome di battesimo dell'architetto Rabbi — non si sa.
+- Ringraziamenti ad archivi e persone che hanno fornito le foto — non previsti.

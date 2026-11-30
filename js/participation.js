@@ -47,6 +47,14 @@
 
   if (demo) document.querySelectorAll("[data-demo-only]").forEach((el) => (el.hidden = false));
 
+  // the full notices live apart from the page (informative/); their
+  // addresses come from the config, so they can move without touching HTML
+  const LEGAL = (window.PARTICIPATION_CONFIG && window.PARTICIPATION_CONFIG.legal) || {};
+  document.querySelectorAll("a[data-legal]").forEach((a) => {
+    if (LEGAL[a.dataset.legal]) a.href = LEGAL[a.dataset.legal];
+  });
+  const consentRecord = () => ({ privacy: true, version: LEGAL.version || null });
+
   /// The poll ///
 
   const pollForm = document.getElementById("poll-form");
@@ -267,6 +275,25 @@
   }
   const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+  // radio groups and the consent box: the error under the group
+  function groupError(id, text) {
+    show(document.getElementById(id), text);
+  }
+  const CONSENT_ERROR = "Per inviare serve il tuo consenso al trattamento dei dati.";
+
+  /// Path A: send the files, or only tell that the material exists ///
+
+  const modeOf = () => (forms.materiale.querySelector("input[name=mode]:checked") || {}).value || "carica";
+  function applyMode() {
+    const mode = modeOf();
+    forms.materiale.querySelectorAll("[data-mode]").forEach((el) => (el.hidden = el.dataset.mode !== mode));
+  }
+  forms.materiale.querySelectorAll("input[name=mode]").forEach((input) => input.addEventListener("change", () => {
+    applyMode();
+    fieldError(forms.materiale.elements.text, "");
+    show(forms.materiale.querySelector("[data-form-message]"), "");
+  }));
+
   /// Files (path A) ///
 
   const MAX_FILES = 10;
@@ -429,7 +456,10 @@
 
   function finish(form) {
     form.reset();
-    if (form === forms.materiale) clearFiles();
+    if (form === forms.materiale) {
+      clearFiles();
+      applyMode();
+    }
     Object.values(forms).forEach((f) => (f.hidden = true));
     choiceButtons.forEach((button) => {
       button.setAttribute("aria-expanded", "false");
@@ -445,12 +475,50 @@
     const form = forms.materiale;
     const message = form.querySelector("[data-form-message]");
     const email = form.elements.email;
+    const text = form.elements.text;
     const link = form.elements.link.value.trim();
+    const mode = modeOf();
+    const signal = mode === "segnala";
+    const rights = form.querySelector("input[name=rights]:checked");
+    const consent = form.elements.consent;
     const problems = [];
+
+    // only telling: the description is the contribution
+    const textOk = !signal || !!text.value.trim();
+    fieldError(text, textOk ? "" : "Descrivi il materiale e dove si trova: anche poche parole bastano.");
+    if (!textOk) problems.push(text);
+
+    groupError("m-rights-error", rights ? "" : "Scegli una risposta, anche «Non lo so».");
+    if (!rights) problems.push(form.querySelector("input[name=rights]"));
 
     const emailOk = EMAIL.test(email.value.trim());
     fieldError(email, emailOk ? "" : email.value.trim() ? "Questo indirizzo email non sembra completo." : "Serve un’email per poterti ricontattare.");
     if (!emailOk) problems.push(email);
+
+    groupError("m-consent-error", consent.checked ? "" : CONSENT_ERROR);
+    if (!consent.checked) problems.push(consent);
+
+    if (signal) {
+      if (problems.length) {
+        show(message, "");
+        problems[0].focus();
+        return;
+      }
+      send(form, {
+        kind: "materiale",
+        mode: "segnalazione",
+        name: form.elements.name.value.trim() || null,
+        email: email.value.trim(),
+        period: form.elements.period.value.trim() || null,
+        author: form.elements.author.value.trim() || null,
+        rights: rights.value,
+        text: text.value.trim(),
+        link: link || null,
+        attachments: [],
+        consent: consentRecord(),
+      });
+      return;
+    }
 
     if (files.some((f) => f.status === "uploading")) {
       show(message, "Attendi che finiscano i caricamenti, poi invia.");
@@ -461,7 +529,7 @@
       return;
     }
     if (!files.length && !link) {
-      show(message, "Aggiungi almeno una fotografia o un documento, oppure un link.");
+      show(message, "Aggiungi almeno una fotografia o un documento, oppure un link. Se preferisci non caricarlo, scegli «Lo segnalo soltanto».");
       (problems[0] || fileInput).focus();
       return;
     }
@@ -472,13 +540,16 @@
     }
     send(form, {
       kind: "materiale",
+      mode: "caricamento",
       name: form.elements.name.value.trim() || null,
       email: email.value.trim(),
       period: form.elements.period.value.trim() || null,
       author: form.elements.author.value.trim() || null,
-      text: form.elements.text.value.trim() || null,
+      rights: rights.value,
+      text: text.value.trim() || null,
       link: link || null,
       attachments: files.map((f) => f.remote),
+      consent: consentRecord(),
     });
   });
 
@@ -495,6 +566,9 @@
     const emailOk = !emailValue || EMAIL.test(emailValue);
     fieldError(email, emailOk ? "" : "Questo indirizzo email non sembra completo.");
     if (!emailOk) problems.push(email);
+    const consent = form.elements.consent;
+    groupError("r-consent-error", consent.checked ? "" : CONSENT_ERROR);
+    if (!consent.checked) problems.push(consent);
     if (problems.length) {
       problems[0].focus();
       return;
@@ -507,8 +581,19 @@
       period: form.elements.period.value.trim() || null,
       name: form.elements.name.value.trim() || null,
       email: emailValue || null,
+      consent: consentRecord(),
     });
   });
+
+  // a group answered, or the box ticked, loses its error too
+  forms.materiale.querySelectorAll("input[name=rights]").forEach((input) =>
+    input.addEventListener("change", () => groupError("m-rights-error", ""))
+  );
+  [["materiale", "m-consent-error"], ["ricordo", "r-consent-error"]].forEach(([path, id]) =>
+    forms[path].elements.consent.addEventListener("change", (event) => {
+      if (event.target.checked) groupError(id, "");
+    })
+  );
 
   // a corrected field loses its error as soon as it's edited
   document.querySelectorAll(".contrib__form .field__input[aria-describedby]").forEach((input) =>

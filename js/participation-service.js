@@ -12,7 +12,8 @@
 //                                   -> { id }      (onProgress(0..1); signal aborts)
 //   submitContribution(contribution)-> { id }
 //       contribution: { kind: "materiale" | "ricordo", name, email, period,
-//                       text, author, link, type, attachments: [id] }
+//                       text, author, link, type, attachments: [id],
+//                       mode, rights, consent: { privacy, version } }
 //
 // Every operation returns a Promise and rejects with a ParticipationError
 // whose code is "network" (worth retrying), "unavailable" (service down),
@@ -142,6 +143,8 @@
         if (scenario.unavailable) throw new ParticipationError("unavailable");
         if (scenario.failSubmit) throw new ParticipationError("network");
         if (!contribution || !contribution.kind) throw new ParticipationError("rejected");
+        // nothing is accepted without the consent to the privacy notice
+        if (!contribution.consent || !contribution.consent.privacy) throw new ParticipationError("rejected");
         contributions += 1;
         // nothing is kept: the contribution is dropped right here
         return { id: `demo-contribution-${contributions}` };

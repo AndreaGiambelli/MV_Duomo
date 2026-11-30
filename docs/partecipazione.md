@@ -19,6 +19,8 @@ della barra: le altre restano nascoste come prima.
 - `js/participation-service.js`: lo strato di servizio; gli adapter mock e disabilitato.
 - `js/participation.js`: solo interfaccia e interazione; parla solo con il servizio.
 - `css/participation.css`: gli stili, costruiti sulle variabili di `css/article.css`.
+- `informative/privacy.html`, `informative/materiali.html` (con `informative.css`): le
+  informative complete, in bozza (vedi sotto).
 
 Nessuna libreria nuova. I percorsi sono tutti relativi, quindi la pagina funziona anche
 sotto un sottopercorso (per esempio `milanovisibile.com/le-luci-in-duomo/`).
@@ -78,12 +80,19 @@ Il contributo:
 
 ```js
 // percorso A: fotografie e documenti
-{ kind: "materiale", name, email, period, author, text, link, attachments: [id] }
+{ kind: "materiale", mode, rights, name, email, period, author, text, link,
+  attachments: [id], consent }
+// mode: "caricamento" (file o link) | "segnalazione" (solo descrizione, nessun file)
+// rights: "autore" | "permesso" | "possesso" | "non-so"
 // percorso B: ricordi e commenti
-{ kind: "ricordo", type, text, period, name, email }
+{ kind: "ricordo", type, text, period, name, email, consent }
 // type: "ricordo" | "testimonianza" | "correzione" | "commento" | "altro" | null
+// consent: { privacy: true, version }   version = PARTICIPATION_CONFIG.legal.version
 // i campi facoltativi lasciati vuoti arrivano come null
 ```
+
+Il mock rifiuta (`rejected`) un contributo senza `consent.privacy`; il backend dovrà
+fare lo stesso e conservare `version`, per sapere quale testo aveva davanti chi ha inviato.
 
 Per collegare il backend basta scrivere `createRemoteAdapter(config)` in
 `js/participation-service.js` con queste cinque operazioni e mettere `mode: "live"` (più
@@ -92,13 +101,54 @@ come riconoscere chi ha già votato (`hasVoted`), i limiti reali dei file (oggi 
 25 MB, immagini o PDF, controllati nel browser) e se `demo` deve restare `false` nei
 risultati veri.
 
-## Ancora da scrivere (segnaposti visibili nei moduli)
+## Informative e consenso
 
-- Informativa sulla privacy.
-- Indicazioni sulla provenienza e sui diritti dei materiali inviati.
+Tre cose tenute distinte, nei testi e nei dati:
 
-Nei moduli c'è già la frase «I contributi arrivano solo a me, in privato, e non vengono
-pubblicati automaticamente.»
+1. **Privacy**: come vengono trattati i dati personali (`informative/privacy.html`).
+2. **Ricezione dei materiali per la ricerca**: inviare un materiale lo mette a
+   disposizione della ricerca, niente di più (`informative/materiali.html`).
+3. **Autorizzazione alla pubblicazione**: non si raccoglie nei moduli. Si chiede dopo, a
+   parte, caso per caso, contattando chi ha inviato (e se serve chi detiene i diritti).
+
+Nella pagina ci sono solo le **informative brevi** (sotto ciascun modulo e sotto il
+sondaggio) con i link a quelle complete, che si aprono in una nuova scheda.
+
+- **Sondaggio**: nessun consenso. La nota dice che non richiede registrazione, nome o
+  email e che i risultati sono mostrati in forma aggregata. Non lo definisce anonimo.
+- **Materiali**: casella di consenso obbligatoria; scelta obbligatoria su che cosa si sa
+  dei diritti (possedere una foto non è averne i diritti; «Non lo so» va bene); possibilità
+  di **segnalare** un materiale senza caricarlo («Lo segnalo soltanto»: basta descriverlo e
+  dire dove si trova). L'email resta obbligatoria: è l'unico modo per chiedere poi il
+  permesso di pubblicare.
+- **Ricordi**: casella di consenso obbligatoria; senza recapito un ricordo resta
+  materiale di ricerca e non viene citato.
+
+### Dove stanno le informative complete
+
+Documenti a sé in `informative/`, fuori dall'HTML dell'articolo, aggiornabili senza
+toccarlo. L'informativa privacy ha una parte generale (titolare, principi, diritti) e una
+sezione per progetto («Le luci in Duomo»), così può diventare quella di tutto
+milanovisibile.com: basterà spostarla (per esempio in `/informative/privacy.html` alla
+radice del sito), aggiungere le sezioni degli altri progetti e cambiare gli indirizzi in
+`PARTICIPATION_CONFIG.legal`. I link nella pagina prendono l'indirizzo da lì.
+
+Entrambe sono **bozze**, segnate come tali in testa, con `noindex`. I punti ancora aperti
+sono marcati `.todo` e restano visibili.
+
+### Da decidere con il backend, prima del lancio
+
+- Indirizzo email di contatto per le richieste sui dati e sui materiali.
+- Hosting, backend e archiviazione dei file, con paese ed eventuali trasferimenti fuori UE.
+- Come riconoscere chi ha già votato (identificativo nel browser? altro?) e il sistema
+  anti-spam: vanno descritti nella sezione del sondaggio.
+- Statistiche di visita ed eventuali cookie.
+- Base giuridica (oggi: consenso, da confermare).
+- Conservazione: tempi distinti per i **dati personali** (recapiti, da cancellare o
+  separare dopo la gestione del contributo) e per i **materiali storici** (che possono
+  restare nell'archivio della ricerca senza recapiti). Nessuna durata è fissata per ora.
+- Poi: togliere il riquadro «Versione provvisoria», aggiornare la data e
+  `PARTICIPATION_CONFIG.legal.version`.
 
 ## Interventi sul resto della pagina
 

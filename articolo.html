@@ -731,8 +731,10 @@
           <div class="poll__results" id="poll-results" hidden tabindex="-1" aria-labelledby="poll-results-title"></div>
 
           <p class="poll__note">
-            Questo sondaggio raccoglie spontaneamente le opinioni dei visitatori del progetto.
-            Non costituisce un’indagine statisticamente rappresentativa.
+            Il sondaggio non richiede registrazione, nome o email, e i risultati sono mostrati
+            solo in forma aggregata. Raccoglie spontaneamente le opinioni dei visitatori del
+            progetto e non costituisce un’indagine statisticamente rappresentativa.
+            <a href="informative/privacy.html" data-legal="privacy" target="_blank" rel="noopener">Informativa sulla privacy</a>
           </p>
         </div>
       </section>
@@ -810,7 +812,19 @@
               <button class="contrib__close" type="button" data-close>Chiudi</button>
             </div>
 
-            <div class="field">
+            <!-- sending the files, or only telling that the material exists
+                 (rights unsure, not one's own, rather not upload it) -->
+            <fieldset class="field chips">
+              <legend class="field__label">Come vuoi condividerlo?</legend>
+              <label class="chip"><input type="radio" name="mode" value="carica" checked /><span>Carico i file</span></label>
+              <label class="chip"><input type="radio" name="mode" value="segnala" /><span>Lo segnalo soltanto</span></label>
+              <p class="field__help chips__help">
+                Se non sei sicuro dei diritti, se il materiale non è tuo o preferisci non
+                caricarlo, puoi solo descriverlo e dire dove si trova.
+              </p>
+            </fieldset>
+
+            <div class="field" data-mode="carica">
               <span class="field__label" id="files-label">Fotografie o documenti</span>
               <label class="dropzone" for="contrib-files">
                 <input class="dropzone__input" type="file" id="contrib-files" multiple
@@ -828,8 +842,12 @@
             </div>
 
             <div class="field">
-              <label class="field__label" for="m-text">Che cosa mostra? Qualsiasi contesto aiuta <span class="field__opt">facoltativo</span></label>
-              <textarea class="field__input field__input--area" id="m-text" name="text" rows="4"></textarea>
+              <label class="field__label" for="m-text">
+                <span data-mode="carica">Che cosa mostra? Qualsiasi contesto aiuta <span class="field__opt">facoltativo</span></span>
+                <span data-mode="segnala" hidden>Che cos’è e dove si trova (un album di famiglia, un archivio, un libro, un sito…)</span>
+              </label>
+              <textarea class="field__input field__input--area" id="m-text" name="text" rows="4" aria-describedby="m-text-error"></textarea>
+              <p class="field__error" id="m-text-error" hidden></p>
             </div>
 
             <div class="field-row">
@@ -843,6 +861,20 @@
               </div>
             </div>
 
+            <!-- owning a photo is not owning its rights: only what the sender knows -->
+            <fieldset class="field chips" aria-describedby="m-rights-help m-rights-error">
+              <legend class="field__label">Sui diritti di questo materiale</legend>
+              <label class="chip"><input type="radio" name="rights" value="autore" /><span>L’ho scattata o realizzata io</span></label>
+              <label class="chip"><input type="radio" name="rights" value="permesso" /><span>Ho il permesso di chi ne detiene i diritti</span></label>
+              <label class="chip"><input type="radio" name="rights" value="possesso" /><span>La possiedo, ma non so chi ne detenga i diritti</span></label>
+              <label class="chip"><input type="radio" name="rights" value="non-so" /><span>Non lo so</span></label>
+              <p class="field__help chips__help" id="m-rights-help">
+                Avere una fotografia non vuol dire averne i diritti: indica solo quello che
+                sai. Qualunque risposta va bene.
+              </p>
+              <p class="field__error chips__help" id="m-rights-error" hidden></p>
+            </fieldset>
+
             <div class="field-row">
               <div class="field">
                 <label class="field__label" for="m-name">Nome e cognome <span class="field__opt">facoltativo</span></label>
@@ -855,11 +887,28 @@
               </div>
             </div>
 
+            <!-- short notices; the full ones are documents of their own
+                 (informative/, links set from js/participation-config.js) -->
             <div class="contrib__fineprint">
-              <p>I contributi arrivano solo a me, in privato, e non vengono pubblicati automaticamente.</p>
-              <!-- slots for texts still to be written: rights on the material, privacy notice -->
-              <p class="slot">[Indicazioni sulla provenienza e sui diritti dei materiali, da scrivere]</p>
-              <p class="slot">[Informativa sulla privacy, da scrivere]</p>
+              <p>
+                I contributi arrivano solo a me, in privato. Il materiale serve alla ricerca:
+                inviarlo non ne autorizza la pubblicazione. Se un giorno potesse entrare nel
+                progetto, ti chiederò prima un permesso a parte. <a href="informative/materiali.html" data-legal="materiali" target="_blank" rel="noopener">Materiali e diritti</a>
+              </p>
+              <p>
+                Uso i tuoi dati solo per ricevere il contributo e, se serve, ricontattarti. Non
+                li cedo a nessuno e puoi chiederne la cancellazione in qualunque momento.
+                <a href="informative/privacy.html" data-legal="privacy" target="_blank" rel="noopener">Informativa sulla privacy</a>
+              </p>
+            </div>
+
+            <div class="consent">
+              <label class="consent__label">
+                <input type="checkbox" name="consent" aria-describedby="m-consent-error" />
+                <span>Ho letto l’informativa sulla privacy e acconsento al trattamento dei dati
+                  che invio per questa ricerca.</span>
+              </label>
+              <p class="field__error" id="m-consent-error" hidden></p>
             </div>
 
             <div class="contrib__submit">
@@ -908,8 +957,25 @@
             </div>
 
             <div class="contrib__fineprint">
-              <p>I contributi arrivano solo a me, in privato, e non vengono pubblicati automaticamente.</p>
-              <p class="slot">[Informativa sulla privacy, da scrivere]</p>
+              <p>
+                I contributi arrivano solo a me, in privato. Non pubblico né cito nessun testo
+                senza il tuo permesso: senza un recapito, il tuo ricordo resta materiale di
+                ricerca. <a href="informative/materiali.html" data-legal="materiali" target="_blank" rel="noopener">Materiali e diritti</a>
+              </p>
+              <p>
+                Uso i tuoi dati solo per ricevere il contributo e, se lasci un recapito,
+                ricontattarti. Non li cedo a nessuno e puoi chiederne la cancellazione in
+                qualunque momento. <a href="informative/privacy.html" data-legal="privacy" target="_blank" rel="noopener">Informativa sulla privacy</a>
+              </p>
+            </div>
+
+            <div class="consent">
+              <label class="consent__label">
+                <input type="checkbox" name="consent" aria-describedby="r-consent-error" />
+                <span>Ho letto l’informativa sulla privacy e acconsento al trattamento dei dati
+                  che invio per questa ricerca.</span>
+              </label>
+              <p class="field__error" id="r-consent-error" hidden></p>
             </div>
 
             <div class="contrib__submit">

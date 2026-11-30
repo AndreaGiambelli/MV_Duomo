@@ -21,6 +21,16 @@ window.PARTICIPATION_CONFIG = {
   mode: "auto",
   // the "Prototipo · scenario" switcher at the bottom left, in demo mode only
   demoBar: false,
+  // the full notices the forms and the poll link to. Documents of their
+  // own (informative/), not part of the article, so they can be updated
+  // apart and, later, live at the site root for every Milano Visibile
+  // project: then only these two addresses change. `version` goes with
+  // every contribution, to know which text the sender had in front of them.
+  legal: {
+    privacy: "informative/privacy.html",
+    materiali: "informative/materiali.html",
+    version: "bozza-2026-11-30",
+  },
   // for "live" later: where the backend answers (relative, so the page
   // still works under a subpath such as /le-luci-in-duomo/)
   endpoint: null,

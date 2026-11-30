@@ -1,0 +1,131 @@
+/* The notices (privacy, materials): plain reading pages, standalone so they
+   can move to the site root (milanovisibile.com/informative/...) and serve
+   more than one project. Same palette and fonts as the article. */
+
+:root {
+  --bg: #00091c;
+  --ink: #ece6d3;
+  --ink-soft: #cdc6ad;
+  --ink-mute: #8a8a96;
+  --neon: #ff5c8a;
+  --neon-2: #7cd6ff;
+  --line: rgb(205 198 173 / 0.16);
+  --f-display: "Instrument Serif", "Times New Roman", serif;
+  --f-text: "Newsreader", Georgia, serif;
+  --f-ui: "Inter Tight", "Helvetica Neue", Arial, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, monospace;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--f-text);
+  font-size: 19px;
+  line-height: 1.6;
+}
+
+main {
+  max-width: 68ch;
+  margin: 0 auto;
+  padding: 56px 22px 96px;
+}
+
+.notice__site {
+  margin: 0 0 40px;
+  font-family: var(--f-ui);
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.notice__site a {
+  color: inherit;
+}
+
+h1 {
+  margin: 0 0 12px;
+  font-family: var(--f-display);
+  font-weight: 400;
+  font-size: clamp(2.2rem, 1.6rem + 2.5vw, 3.4rem);
+  line-height: 1.05;
+}
+
+h2 {
+  margin: 2.4em 0 0.4em;
+  font-family: var(--f-ui);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+p,
+li {
+  color: var(--ink-soft);
+}
+
+ul {
+  padding-left: 1.2em;
+}
+
+li {
+  margin-bottom: 0.4em;
+}
+
+a {
+  color: var(--neon-2);
+}
+
+strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+/* the draft warning: this text is not in force yet */
+.notice__status {
+  margin: 20px 0 32px;
+  padding: 14px 18px;
+  border: 1px solid rgb(255 92 138 / 0.5);
+  border-radius: 12px;
+  background: rgb(255 92 138 / 0.08);
+  font-family: var(--f-ui);
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.notice__version {
+  font-family: var(--f-ui);
+  font-size: 14px;
+  color: var(--ink-mute);
+}
+
+/* a point still to be decided, kept visible as such */
+.todo {
+  padding: 1px 6px;
+  border: 1px dashed rgb(205 198 173 / 0.35);
+  border-radius: 6px;
+  font-family: var(--f-mono);
+  font-size: 0.72em;
+  color: var(--ink-mute);
+  white-space: normal;
+}
+
+.notice__project {
+  margin-top: 2.8em;
+  padding-top: 0.4em;
+  border-top: 1px solid var(--line);
+}
+
+footer {
+  margin-top: 56px;
+  font-family: var(--f-ui);
+  font-size: 14px;
+  color: var(--ink-mute);
+}
