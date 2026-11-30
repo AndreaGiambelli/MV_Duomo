@@ -1670,6 +1670,8 @@ d3.csv("logos.csv" + CACHE_BUST, type).then(function (data) {
       // that crops anything extending past the tile's own box, hover or
       // not. The shared #timeline-tooltip (see showTimelineTooltip below)
       // lives outside any contained ancestor, so reuse that instead.
+      // which sign this is, for js/analytics-bindings.js
+      tile.dataset.sign = d.logoName;
       tile.addEventListener("mouseover", (event) => showTimelineTooltip(event, d));
       tile.addEventListener("mousemove", (event) => showTimelineTooltip(event, d));
       tile.addEventListener("mouseout", hideTimelineTooltip);

@@ -18,6 +18,8 @@ della barra: le altre restano nascoste come prima.
 - `js/participation-config.js`: la modalità (vedi sotto).
 - `js/participation-service.js`: lo strato di servizio; gli adapter mock e disabilitato.
 - `js/participation.js`: solo interfaccia e interazione; parla solo con il servizio.
+  Riporta anche le tappe di sondaggio e contributi all'analytics, mai risposte o contenuti
+  (`docs/analytics.md`).
 - `css/participation.css`: gli stili, costruiti sulle variabili di `css/article.css`.
 - `informative/privacy.html`, `informative/materiali.html` (con `informative.css`): le
   informative complete, in bozza (vedi sotto).

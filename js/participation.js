@@ -26,6 +26,14 @@
   };
   const messageFor = (error) => MESSAGES[error && error.code] || MESSAGES.network;
 
+  // the funnel steps, for js/analytics.js: never the answer chosen, nor
+  // anything written or sent
+  const analytics = window.LuciAnalytics;
+  const track = (name, props) => analytics && analytics.track(name, props);
+  const trackOnce = (key, name, props) => analytics && analytics.once(key, () => analytics.track(name, props));
+  const OUTCOMES = ["network", "unavailable", "disabled", "rejected"];
+  const outcomeOf = (error) => (error && OUTCOMES.includes(error.code) ? error.code : "network");
+
   function show(el, text) {
     el.textContent = text;
     el.hidden = !text;
@@ -69,6 +77,7 @@
   };
 
   pollForm.addEventListener("change", () => {
+    if (chosen()) trackOnce("poll:answer", "poll_answer_select");
     pollButton.disabled = !chosen();
     show(pollHint, chosen() ? "" : "Scegli una risposta per continuare.");
     show(pollMessage, "");
@@ -91,10 +100,13 @@
     pollFieldset.disabled = true;
     pollButton.disabled = true;
     setBusy(pollButton, true, "Invio in corso…");
+    track("poll_submit");
     try {
       const results = await service.submitVote(choice);
+      track("poll_result", { outcome: "ok" });
       showResults(results, "Grazie per aver risposto.");
     } catch (error) {
+      track("poll_result", { outcome: outcomeOf(error) });
       setBusy(pollButton, false);
       if (error.code === "disabled" || error.code === "unavailable") {
         closePoll(messageFor(error));
@@ -186,12 +198,15 @@
       try {
         if (navigator.share) {
           await navigator.share({ title: document.title, url });
+          track("share", { context: "poll", method: "native" });
           return;
         }
         await navigator.clipboard.writeText(url);
+        track("share", { context: "poll", method: "clipboard" });
         status.textContent = "Link copiato: puoi incollarlo dove vuoi.";
       } catch (error) {
         if (error && error.name === "AbortError") return;
+        track("share", { context: "poll", method: "manual" });
         status.textContent = `Copia questo link: ${url}`;
       }
     });
@@ -243,12 +258,15 @@
     });
     const form = forms[path];
     if (form) {
+      trackOnce(`contrib:open:${path}`, "contrib_open", { path });
       form.querySelector(".contrib__form-title").focus({ preventScroll: true });
       form.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
     }
   }
 
   function closePath(path) {
+    // closed without sending (a sent form is closed by finish())
+    track("contrib_close", { path });
     forms[path].hidden = true;
     const button = document.querySelector(`.contrib__choice[data-path="${path}"]`);
     button.setAttribute("aria-expanded", "false");
@@ -436,23 +454,36 @@
 
   /// Sending ///
 
+  const filesBucket = (n) => (n === 0 ? "0" : n === 1 ? "1" : n <= 5 ? "2-5" : "6-10");
+
   async function send(form, contribution) {
     const button = form.querySelector("button[type=submit]");
     const message = form.querySelector("[data-form-message]");
+    const path = contribution.kind;
     show(message, "");
     button.disabled = true;
     setBusy(button, true, "Invio in corso…");
+    track("contrib_submit", {
+      path,
+      mode: contribution.mode || "testo",
+      files: filesBucket((contribution.attachments || []).length),
+    });
     try {
       await service.submitContribution(contribution);
+      track("contrib_result", { path, outcome: "ok" });
       setBusy(button, false);
       button.disabled = false;
       finish(form);
     } catch (error) {
+      track("contrib_result", { path, outcome: outcomeOf(error) });
       setBusy(button, false);
       button.disabled = false;
       show(message, messageFor(error));
     }
   }
+
+  // which field stopped a send: its name only, once per field per visit
+  const invalid = (path, field) => trackOnce(`contrib:invalid:${path}:${field}`, "contrib_invalid", { path, field });
 
   function finish(form) {
     form.reset();
@@ -497,6 +528,10 @@
 
     groupError("m-consent-error", consent.checked ? "" : CONSENT_ERROR);
     if (!consent.checked) problems.push(consent);
+    if (!textOk) invalid("materiale", "text");
+    if (!rights) invalid("materiale", "rights");
+    if (!emailOk) invalid("materiale", "email");
+    if (!consent.checked) invalid("materiale", "consent");
 
     if (signal) {
       if (problems.length) {
@@ -529,6 +564,7 @@
       return;
     }
     if (!files.length && !link) {
+      invalid("materiale", "files");
       show(message, "Aggiungi almeno una fotografia o un documento, oppure un link. Se preferisci non caricarlo, scegli «Lo segnalo soltanto».");
       (problems[0] || fileInput).focus();
       return;
@@ -569,6 +605,9 @@
     const consent = form.elements.consent;
     groupError("r-consent-error", consent.checked ? "" : CONSENT_ERROR);
     if (!consent.checked) problems.push(consent);
+    if (!textOk) invalid("ricordo", "text");
+    if (!emailOk) invalid("ricordo", "email");
+    if (!consent.checked) invalid("ricordo", "consent");
     if (problems.length) {
       problems[0].focus();
       return;

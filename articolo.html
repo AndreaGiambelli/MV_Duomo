@@ -20,6 +20,10 @@
     <link rel="stylesheet" href="css/article.css" />
     <!-- the poll and the contributions (js/participation.js) -->
     <link rel="stylesheet" href="css/participation.css" />
+    <!-- analytics first, so it hears the errors of everything after it;
+         provider-independent, dev adapter only (docs/analytics.md) -->
+    <script src="js/analytics-config.js"></script>
+    <script src="js/analytics.js"></script>
   </head>
 
   <!-- data-backdrop: how the facade behind the page shows, set by
@@ -104,7 +108,7 @@
 
     <main id="top">
       <!-- ============ HERO ============ -->
-      <section class="hero" data-backdrop="on" data-autoplay>
+      <section class="hero" data-analytics-section="copertina" data-backdrop="on" data-autoplay>
         <div class="hero__panel">
           <h1 class="hero__title">
             Le luci<br />
@@ -128,7 +132,7 @@
       </section>
 
       <!-- ============ INTRO, over the blurred facade ============ -->
-      <section id="intro" class="over" data-backdrop="blur" data-autoplay>
+      <section id="intro" data-analytics-section="introduzione" class="over" data-backdrop="blur" data-autoplay>
         <div class="panel reveal">
           <p class="lede">
             Dal 1945 al 1999, sulla facciata di Palazzo Carminati, si sono accese 134 insegne
@@ -159,13 +163,13 @@
       </section>
 
       <!-- ============ A FEW PHOTOS, no text (the full archive is after the video) ============ -->
-      <section class="photo-strip" data-backdrop="blur">
+      <section class="photo-strip" data-analytics-section="foto-iniziali" data-backdrop="blur">
         <!-- filled by js/article.js from GALLERY_STRIP -->
         <div class="gallery gallery--strip" id="gallery-strip"></div>
       </section>
 
       <!-- ============ THE POEM (no facade) ============ -->
-      <section class="poem" data-backdrop="blur">
+      <section class="poem" data-analytics-section="poesia" data-backdrop="blur">
         <blockquote class="poem__text reveal">
           <p>Fra le tue pietre e le tue nebbie faccio<br />
             villeggiatura. Mi riposo in piazza<br />
@@ -183,7 +187,7 @@
       </section>
 
       <!-- ============ FACADE, YEAR BY YEAR ============ -->
-      <section id="viz" class="walk">
+      <section id="viz" class="walk" data-analytics-section="facciata">
         <header class="walk__head" data-backdrop="off">
           <h2 class="walk__title reveal">Tutte le insegne di Palazzo Carminati</h2>
           <p class="walk__sub reveal">Dal dopoguerra al 1999</p>
@@ -258,7 +262,7 @@
       </section>
 
       <!-- ============ PHOTOS ============ -->
-      <section class="collage" data-backdrop="off">
+      <section class="collage" data-analytics-section="collage" data-backdrop="off">
         <figure class="collage__item collage__item--a reveal">
           <img src="img/articolo/folla-natale.jpg" alt="La folla in piazza del Duomo ai funerali delle vittime della strage di piazza Fontana, davanti alle insegne" loading="lazy" decoding="async" />
           <figcaption>Funerali delle vittime della strage di Piazza Fontana, 15 Dicembre 1969 – lombardiabeniculturali.it</figcaption>
@@ -283,7 +287,7 @@
       <!-- .voice is the article's own voice (centered); .quote is someone
            else's words, verbatim from the Corriere della Sera archive (see
            fonti/corriere-archivio.md), with who said it on the other side -->
-      <section id="storia" class="story" data-backdrop="off">
+      <section id="storia" data-analytics-section="capitolo-1" class="story" data-backdrop="off">
         <header class="story__opener reveal">
           <p class="kicker">Le luci in Duomo</p>
           <h2 class="story__title">Una breve storia</h2>
@@ -334,7 +338,7 @@
       </section>
 
       <!-- ============ CATEGORIES TREEMAP ============ -->
-      <section id="categorie" class="treemap-section" data-backdrop="off">
+      <section id="categorie" data-analytics-section="categorie" class="treemap-section" data-backdrop="off">
         <header class="band__head reveal">
           <p class="kicker">Le categorie</p>
           <h2 class="section-title">Le insegne per categoria</h2>
@@ -351,7 +355,7 @@
         <div class="tile-tooltip treemap-tooltip" id="treemap-tooltip"></div>
       </section>
 
-      <section class="story" data-backdrop="off">
+      <section class="story" data-analytics-section="capitoli-2-3" data-backdrop="off">
         <header class="chapter reveal">
           <span class="chapter__rule" aria-hidden="true"><i></i></span>
           <span class="chapter__num">2</span>
@@ -413,13 +417,13 @@
       <!-- the facade behind the page in 1973: lit at first, then, a little
            further down, every sign switched off (the austerity):
            body.facade-off in css/article.css -->
-      <section class="dark-facade" role="img"
+      <section class="dark-facade" data-analytics-section="buio-1973" role="img"
         aria-label="Palazzo Carminati nel 1973: le insegne accese, poi tutte spente">
         <div class="dark-facade__lit" data-backdrop="on" data-year="1973"></div>
         <div class="dark-facade__off" data-backdrop="dark" data-year="1973"></div>
       </section>
 
-      <section class="story" data-backdrop="off">
+      <section class="story" data-analytics-section="capitoli-4-5" data-backdrop="off">
         <header class="chapter reveal">
           <span class="chapter__rule" aria-hidden="true"><i></i></span>
           <span class="chapter__num">4</span>
@@ -549,14 +553,14 @@
 
       <!-- the facade in 1999, as in 1973: lit at first, then every sign
            switched off, this time for good (body.facade-off) -->
-      <section class="dark-facade" role="img"
+      <section class="dark-facade" data-analytics-section="spegnimento-1999" role="img"
         aria-label="Palazzo Carminati nel 1999: le ultime insegne accese, poi spente">
         <div class="dark-facade__lit" data-backdrop="on" data-year="1999"></div>
         <div class="dark-facade__off" data-backdrop="dark" data-year="1999"></div>
       </section>
 
       <!-- ============ TIMELINE ============ -->
-      <section id="cronologia" class="split" data-backdrop="off">
+      <section id="cronologia" data-analytics-section="cronologia" class="split" data-backdrop="off">
         <div class="split__viz">
           <div id="timeline">
             <svg id="timelineSvg" viewBox="204 -32 572 572"></svg>
@@ -586,7 +590,7 @@
       </section>
 
       <!-- ============ AFTER 1999 ============ -->
-      <section class="story" data-backdrop="off">
+      <section class="story" data-analytics-section="capitolo-6" data-backdrop="off">
         <header class="chapter reveal">
           <span class="chapter__rule" aria-hidden="true"><i></i></span>
           <span class="chapter__num">6</span>
@@ -680,7 +684,7 @@
       <!-- ============ THE POLL: would you light them again? ============ -->
       <!-- over the facade with its signs switched off (data-backdrop="dark");
            driven by js/participation.js, see docs/partecipazione.md -->
-      <section id="riaccendere" class="poll" data-backdrop="dark" data-year="1975" aria-labelledby="poll-title">
+      <section id="riaccendere" data-analytics-section="sondaggio" class="poll" data-backdrop="dark" data-year="1975" aria-labelledby="poll-title">
         <div class="poll__inner">
           <p class="kicker">Oggi</p>
           <h2 class="poll__title" id="poll-title">E se tornassero ad accendersi?</h2>
@@ -740,7 +744,7 @@
       </section>
 
       <!-- ============ LOGO WALL ============ -->
-      <section id="insegne" class="band" data-backdrop="off">
+      <section id="insegne" data-analytics-section="catalogo" class="band" data-backdrop="off">
         <header class="band__head reveal">
           <p class="kicker">Il catalogo</p>
           <h2 class="section-title">Tutte le <span data-total-logos>—</span> insegne</h2>
@@ -756,7 +760,7 @@
       </section>
 
       <!-- ============ GALLERY ============ -->
-      <section id="archivio" class="over" data-backdrop="blur" data-autoplay>
+      <section id="archivio" data-analytics-section="archivio" class="over" data-backdrop="blur" data-autoplay>
         <div class="panel panel--wide reveal">
           <header class="panel__head">
             <p class="kicker">L’archivio</p>
@@ -778,7 +782,7 @@
       </section>
       <!-- ============ CONTRIBUTIONS: photos, documents, memories ============ -->
       <!-- driven by js/participation.js, see docs/partecipazione.md -->
-      <section id="contribuisci" class="contrib" data-backdrop="off" aria-labelledby="contrib-title">
+      <section id="contribuisci" data-analytics-section="contributi" class="contrib" data-backdrop="off" aria-labelledby="contrib-title">
         <div class="contrib__inner">
           <p class="kicker">Partecipa</p>
           <h2 class="section-title" id="contrib-title">Questa storia non è ancora finita.</h2>
@@ -1001,7 +1005,7 @@
       </section>
 
       <!-- ============ THE MUSIC VIDEO ============ -->
-      <section id="musica" class="music" data-backdrop="off">
+      <section id="musica" data-analytics-section="video" class="music" data-backdrop="off">
         <div class="music__inner">
           <div class="music__text">
             <p class="kicker reveal">Il video</p>
@@ -1026,7 +1030,7 @@
       </section>
 
       <!-- ============ HOW IT WAS MADE: credits and method, in the article's voice ============ -->
-      <section id="crediti" class="story story--credits" data-backdrop="off">
+      <section id="crediti" data-analytics-section="crediti" class="story story--credits" data-backdrop="off">
         <header class="chapter reveal">
           <span class="chapter__rule" aria-hidden="true"><i></i></span>
           <span class="chapter__num">—</span>
@@ -1106,5 +1110,7 @@
     <script src="js/participation-config.js"></script>
     <script src="js/participation-service.js"></script>
     <script src="js/participation.js"></script>
+    <!-- what the page measures, listened to from outside the visualizations -->
+    <script src="js/analytics-bindings.js"></script>
   </body>
 </html>
