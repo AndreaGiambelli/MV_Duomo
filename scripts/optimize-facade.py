@@ -3,6 +3,8 @@ files of their own, the vector paths left exactly as they are.
 
     python3 scripts/optimize-facade.py
 
+Also leaves out of the copy the shapes listed in DROP_RECTS (never shown).
+
 Reads  svg/CARMINATI_REAL_forSVG copy_210213.svg  (the original, kept as the
        source: edit that one, then run this again)
 Writes svg/facade/facade.svg  and  svg/facade/<image>.webp|jpg
@@ -30,6 +32,7 @@ Needs Pillow (with WebP).
 
 import base64
 import io
+import sys
 import math
 import os
 import re
@@ -48,7 +51,38 @@ JPEG_QUALITY = 92
 WEBP_QUALITY = 92
 LOSSLESS_UP_TO = 150 * 1024  # transparent images: lossless WebP below this
 
+# Shapes left out of the published copy, with the picture they fill: kept in
+# the original, but never seen. "Generated Image..." is the still of the
+# piazza used to align the signs before the crowd video existed; its rect is
+# hidden by js/duomoLights.js (HIDDEN_FACADE_IDS) on every page, yet the
+# browser would still download its photo.
+DROP_RECTS = ["Generated Image October 15, 2026 - 7_46AM 1"]
+
 svg = open(SRC, encoding="utf-8").read()
+
+
+def drop_rect(text, rect_id):
+    """Removes <rect id=rect_id fill="url(#pattern)">, its <pattern> and the
+    <image> the pattern uses, when nothing else uses them."""
+    rect = re.search(r'<rect\b[^>]*\sid="' + re.escape(rect_id) + r'"[^>]*/>', text)
+    if not rect:
+        sys.exit(f"rect not found: {rect_id}")
+    pattern_id = re.search(r'fill="url\(#([^)]+)\)"', rect.group(0)).group(1)
+    if text.count(f"url(#{pattern_id})") != 1:
+        sys.exit(f"{pattern_id} is used elsewhere: not removed")
+    pattern = re.search(r'<pattern id="' + re.escape(pattern_id) + r'"[^>]*>.*?</pattern>\s*', text, re.S)
+    image_id = re.search(r'href="#([^"]+)"', pattern.group(0)).group(1)
+    if text.count(f'href="#{image_id}"') != 1:
+        sys.exit(f"{image_id} is used elsewhere: not removed")
+    image = re.search(r'<image\b[^>]*\sid="' + re.escape(image_id) + r'"[^>]*/>\s*', text)
+    for m in sorted((rect, pattern, image), key=lambda m: -m.start()):
+        text = text[: m.start()] + text[m.end() :]
+    print(f"left out: rect {rect_id!r}, {pattern_id}, {image_id}")
+    return text
+
+
+for rect_id in DROP_RECTS:
+    svg = drop_rect(svg, rect_id)
 
 
 def displayed_size(image_id):
@@ -120,4 +154,4 @@ open(OUT_SVG, "w", encoding="utf-8").write(out)
 for image_id, filename, before, after, size, width in report:
     shown = f"{size[0]:g}x{size[1]:g} units" if size else "?"
     print(f"{image_id}: PNG {before // 1024} KB -> {filename} {after // 1024} KB ({width} px wide, shown {shown})")
-print(f"SVG {len(svg) // 1024} KB -> {len(out) // 1024} KB")
+print(f"SVG {os.path.getsize(SRC) // 1024} KB -> {len(out) // 1024} KB")

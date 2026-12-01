@@ -1326,7 +1326,7 @@
 <path id="Vector_1314" d="M761.66 454.59V174.68" stroke-width="0.42" stroke-miterlimit="10" stroke="#121A38"/>
 <path id="Vector_1315" d="M767.36 372H761.66" stroke-width="0.42" stroke-miterlimit="10" stroke="#121A38"/>
 </g>
-<rect id="Generated Image October 15, 2026 - 7_46AM 1" opacity="0.5" x="4" y="4.20898" width="1128" height="629.581" fill="url(#pattern0_2002_2)"/>
+
 <g id="Logos">
 <g id="maxell" data-logo="maxell">
 <g id="Sub-2" data-logo="maxell">
@@ -8701,9 +8701,6 @@
 </g>
 </g>
 <defs>
-<pattern id="pattern0_2002_2" patternContentUnits="objectBoundingBox" width="1" height="1">
-<use xlink:href="#image0_2002_2" transform="scale(0.000726744 0.00130208)"/>
-</pattern>
 <pattern id="pattern1_2002_2" patternContentUnits="objectBoundingBox" width="1" height="1">
 <use xlink:href="#image1_2002_2" transform="matrix(0.000834218 0 0 0.000949668 -0.244312 0)"/>
 </pattern>
@@ -9019,7 +9016,6 @@
 <clipPath id="clip8_2002_2">
 <rect width="47" height="20.2871" fill="white" transform="translate(762 356)"/>
 </clipPath>
-<image id="image0_2002_2" data-name="Generated Image October 15, 2026 - 7_46AM(edit).jpg" width="1376" height="768" preserveAspectRatio="none" xlink:href="svg/facade/generated-image-october-15-2026-7-46am-e.jpg"/>
 <image id="image1_2002_2" data-name="Volti e coperta verde, billboard Benetton.png" width="1493" height="1053" preserveAspectRatio="none" xlink:href="svg/facade/volti-e-coperta-verde-billboard-benetton.jpg"/>
 <image id="image2_2002_2" width="94" height="448" preserveAspectRatio="none" xlink:href="svg/facade/image2-2002-2.webp"/>
 <image id="image3_2002_2" data-name="Rasoio di sicurezza vintage isolato.png" width="1401" height="1123" preserveAspectRatio="none" xlink:href="svg/facade/rasoio-di-sicurezza-vintage-isolato.webp"/>
