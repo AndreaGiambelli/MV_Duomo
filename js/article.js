@@ -6,26 +6,29 @@
 // reader scrolls, and runs the parts that are the article's alone (gallery,
 // lightbox, top bar).
 
-// Archive photos in img/gallery, named <year>-<n>.jpg. Captions to be written.
+// Archive photos in img/gallery, named <year>-<n>.jpg, with their pixel size
+// (w, h): set on the <img>, it lets the page keep their space before they
+// load, so nothing below moves (an anchor jump landed short). Captions to be
+// written.
 const GALLERY = [
-  { src: "1946-01.jpg", year: 1946, caption: "" },
-  { src: "1948-02.jpg", year: 1948, caption: "" },
-  { src: "1949-03.jpg", year: 1949, caption: "" },
-  { src: "1950-04.jpg", year: 1950, caption: "" },
-  { src: "1951-05.jpg", year: 1951, caption: "Sul set di Miracolo a Milano" },
-  { src: "1951-06.jpg", year: 1951, caption: "" },
-  { src: "1954-07.jpg", year: 1954, caption: "" },
-  { src: "1956-08.jpg", year: 1956, caption: "" },
-  { src: "1960-09.jpg", year: 1960, caption: "" },
-  { src: "1961-10.jpg", year: 1961, caption: "" },
-  { src: "1969-11.jpg", year: 1969, caption: "" },
-  { src: "1975-12.jpg", year: 1975, caption: "" },
-  { src: "1979-13.jpg", year: 1979, caption: "" },
-  { src: "1980-14.jpg", year: 1980, caption: "" },
-  { src: "1985-15.jpg", year: 1985, caption: "" },
-  { src: "1990-16.jpg", year: 1990, caption: "" },
-  { src: "1994-17.jpg", year: 1994, caption: "" },
-  { src: "1996-18.jpg", year: 1996, caption: "" },
+  { src: "1946-01.jpg", w: 640, h: 617, year: 1946, caption: "" },
+  { src: "1948-02.jpg", w: 1134, h: 738, year: 1948, caption: "" },
+  { src: "1949-03.jpg", w: 734, h: 767, year: 1949, caption: "" },
+  { src: "1950-04.jpg", w: 1570, h: 1095, year: 1950, caption: "" },
+  { src: "1951-05.jpg", w: 1024, h: 718, year: 1951, caption: "Sul set di Miracolo a Milano" },
+  { src: "1951-06.jpg", w: 340, h: 254, year: 1951, caption: "" },
+  { src: "1954-07.jpg", w: 1024, h: 691, year: 1954, caption: "" },
+  { src: "1956-08.jpg", w: 800, h: 499, year: 1956, caption: "" },
+  { src: "1960-09.jpg", w: 1148, h: 600, year: 1960, caption: "" },
+  { src: "1961-10.jpg", w: 869, h: 660, year: 1961, caption: "" },
+  { src: "1969-11.jpg", w: 1280, h: 853, year: 1969, caption: "" },
+  { src: "1975-12.jpg", w: 1280, h: 803, year: 1975, caption: "" },
+  { src: "1979-13.jpg", w: 1546, h: 993, year: 1979, caption: "" },
+  { src: "1980-14.jpg", w: 1024, h: 693, year: 1980, caption: "" },
+  { src: "1985-15.jpg", w: 1600, h: 1062, year: 1985, caption: "" },
+  { src: "1990-16.jpg", w: 1024, h: 682, year: 1990, caption: "" },
+  { src: "1994-17.jpg", w: 552, h: 364, year: 1994, caption: "" },
+  { src: "1996-18.jpg", w: 1600, h: 1060, year: 1996, caption: "" },
 ];
 
 // The few photos shown, without text, right after the intro (indices into GALLERY).
@@ -515,7 +518,23 @@ function fillGallery(container, indices) {
     const fig = document.createElement("figure");
     fig.className = "gallery__item reveal";
     fig.tabIndex = 0;
-    fig.innerHTML = `<img src="img/gallery/${photo.src}" alt="Piazza del Duomo, ${photo.year}" loading="lazy" decoding="async" /><figcaption>${photo.year}</figcaption>`;
+    // in the page first, the address last: an image given its src before
+    // it is in the document loads at once, lazy or not (all 18 archive
+    // photos were downloaded when the page opened)
+    container.appendChild(fig);
+    const img = document.createElement("img");
+    img.alt = `Piazza del Duomo, ${photo.year}`;
+    img.loading = "lazy";
+    img.decoding = "async";
+    img.width = photo.w;
+    img.height = photo.h;
+    fig.appendChild(img);
+    const caption = document.createElement("figcaption");
+    caption.textContent = photo.year;
+    fig.appendChild(caption);
+    // the grid shows a thumbnail (scripts/make-thumbs.py); the lightbox
+    // opens the original
+    img.src = `img/gallery/thumbs/${photo.src}`;
     fig.addEventListener("click", () => openLightbox(i));
     fig.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") {
@@ -523,7 +542,6 @@ function fillGallery(container, indices) {
         openLightbox(i);
       }
     });
-    container.appendChild(fig);
   });
 }
 
