@@ -28,6 +28,8 @@ dist/
   le-luci-in-duomo/
     index.html        = articolo.html
     css/ js/ logos.csv
+    js/vendor/        d3 7.9.0 e d3-simple-slider 2.0.0, con le licenze
+    fonts/            fonts.css, i woff2 e le licenze OFL
     svg/facade/       facciata ottimizzata e sue foto
     svg/title_card.svg
     img/piazza_plate.jpg  img/articolo/  img/gallery/  img/gallery/thumbs/
@@ -63,6 +65,10 @@ ricompressione, salvo queste trasformazioni:
 
 - ogni indirizzo locale usato dalla pagina, dalle informative, dagli script (anche le foto
   dell'archivio e le miniature) e dall'SVG della facciata esiste in `dist/`;
+- ogni `url()` dei CSS esiste (i font);
+- nessuna pagina pubblicata carica da sola risorse da altri domini (`script`, `img`,
+  `source`, `audio`, `video`, `iframe`, `link` di stile o preconnessione, `url()` nei CSS);
+  i link da cliccare verso altri siti restano;
 - nessun file è oltre i 25 MiB, il limite di Cloudflare Pages;
 - nessun percorso è privato (punto iniziale, `docs/`, `fonti/`, `render/`, `scripts/`,
   `.md`, `.py`, versioni precedenti);
@@ -128,8 +134,10 @@ Le misure sono in [docs/misure-pubblicazione.md](misure-pubblicazione.md).
 6. **I file della sequenza video** (`credits.svg`, `title_neons.svg`, `karaoke.srt`, il
    test di Range sull'mp3) si caricano solo dove c'è la sequenza (`index.html`, render), e
    **scrollama** non si carica più nell'articolo, che non lo usa.
-7. **Facciata.** `svg/facade/facade.svg` (4,7 MB invece di 15,0) più 6 immagini esterne
-   (0,8 MB). Dettagli nella sezione seguente.
+7. **Facciata.** `svg/facade/facade.svg` (4,7 MB invece di 15,0) più 5 immagini esterne
+   (0,6 MB). Dettagli nella sezione seguente.
+8. **Font e librerie dal sito stesso.** Nessuna richiesta automatica a Google Fonts o a
+   jsDelivr. Dettagli nella sezione «Font e librerie».
 
 ### La facciata (`scripts/optimize-facade.py`)
 
@@ -153,8 +161,15 @@ fonte da modificare. Lo script ne ricava `svg/facade/facade.svg`.
   uno schermo 5K è di circa 4,5 px per unità. Interessa Benetton (1493 → 1275 px), la
   copertura del 1990 (1530 → 1275) e il rasoio Radimi (1401 → 274: è disegnato largo 55
   unità). Mai ingrandita.
-- **La foto della piazza nell'SVG** (1376×768) è nascosta da `duomoLights.js` (era un
-  riferimento di allineamento): ora è un JPEG da 201 KB invece di 1,8 MB di PNG.
+- **La foto della piazza nell'SVG** (1376×768, «Generated Image…») **non è nella copia
+  pubblicata.**
+  - **Perché:** era il riferimento usato per allineare le insegne prima del video.
+    `duomoLights.js` la nasconde su ogni pagina, ma il browser la scaricava comunque.
+  - **Come:** lo script toglie il suo `<rect>`, il `<pattern>` e l'`<image>`
+    (`DROP_RECTS`), solo dopo aver verificato che nient'altro li usi.
+  - **Effetti:** nessuno sulla resa. Il `viewBox` è fisso e le misure dei bounding box
+    riguardano le singole insegne.
+  - **Resta nell'originale.**
   - **Non è un duplicato di `img/piazza_plate.jpg`:** stessa scena e stesse dimensioni, ma
     ritoccata. La differenza media è di 2–5 livelli su 255, la massima di 46.
 - **Gli indirizzi delle immagini** sono relativi alla pagina, perché `duomoLights.js`
@@ -167,40 +182,46 @@ e prepara le immagini affiancate. Un terzo scatto dell'originale («controllo»)
 differiscono comunque due pagine identiche: le sequenze luminose guidate da JavaScript si
 muovono. Risultati in [docs/misure-pubblicazione.md](misure-pubblicazione.md).
 
-## Valutazioni, non ancora fatte
+## Font e librerie
 
-### Font in locale
+Il sito non fa più richieste automatiche ad altri domini: verificato con il log di rete di
+Chrome su una visita completa, informative comprese.
 
-I quattro font (Instrument Serif, Inter Tight, Newsreader, JetBrains Mono) sono pubblicati
-su Google Fonts con licenza **SIL Open Font License 1.1**. La licenza va verificata nel file
-`OFL.txt` scaricato con ciascun font. La OFL permette di ospitarli sul proprio sito, a
-patto di distribuire anche la licenza.
+### Librerie (`js/vendor/`)
 
-- **A favore:**
-  - nessuna richiesta a Google, quindi nessun indirizzo IP del lettore trasmesso a terzi
-    (tema privacy, vedi l'informativa);
-  - un dominio in meno da contattare;
-  - controllo delle versioni.
-- **Peso:** oggi 325 KB in 7 file woff2 (misurato). Con il solo sottoinsieme di caratteri
-  latini sarebbe probabilmente simile o un po' minore (stima).
-- **Come:** cartella `fonts/` con i woff2 e l'`OFL.txt`, `@font-face` in un CSS locale al
-  posto del link a Google Fonts, `font-display: swap` come oggi.
-- **Raccomandazione:** farlo prima del lancio pubblico. Serve scaricare i file dei font:
-  da autorizzare.
+| Libreria | Versione | Licenza | File |
+|---|---|---|---|
+| d3 | 7.9.0 | ISC | `js/vendor/d3@7.9.0/d3.min.js`, `LICENSE` |
+| d3-simple-slider | 2.0.0 | BSD-3-Clause | `js/vendor/d3-simple-slider@2.0.0/d3-simple-slider.min.js`, `LICENSE` |
 
-### Dipendenze JavaScript in locale
+- **Provenienza:** gli stessi file che la pagina caricava da jsDelivr, scaricati
+  dagli stessi indirizzi.
+- **Integrità:** gli hash SRI già scritti in `articolo.html` (attributo `integrity`)
+  coincidono, e restano: il browser rifiuta un file diverso da quella versione.
+- **Licenze:** entrambe permettono la ridistribuzione con il loro testo, che sta accanto
+  al file.
+- **Pagina del video:** la vecchia `index.html` non è pubblicata e usa ancora i CDN.
 
-Dipendenze attuali da jsDelivr:
+### Font (`fonts/`)
 
-- **d3 7.9.0** (licenza ISC, 280 KB, 78 KB compressi);
-- **d3-simple-slider 2.0.0** (BSD-3-Clause, 10 KB);
-- scrollama (MIT), ora tolto dall'articolo.
+Instrument Serif, Inter Tight, Newsreader, JetBrains Mono.
 
-Ospitarle in locale (`js/vendor/`) elimina una terza parte che vede gli IP dei lettori e da
-cui dipende il funzionamento della pagina. Non si perde nulla in velocità: i browser non
-condividono più la cache tra siti diversi. Le licenze permettono la ridistribuzione, con il
-loro testo. **Raccomandazione:** farlo, insieme ai font. Anche qui serve scaricare i file:
-da autorizzare.
+- **Licenza:** SIL Open Font License 1.1, nessuna con «Reserved Font Name». Testi in
+  `fonts/licenses/<famiglia>/OFL.txt`, dal repository `google/fonts`.
+- **Quali file:** `fonts/fonts.css` è il CSS che Google Fonts inviava a Chrome per
+  l'indirizzo usato dalla pagina, con gli indirizzi dei file resi locali. Sono 53
+  `@font-face` e 30 file woff2 (0,8 MB in tutto), con gli stessi `unicode-range`: il
+  browser scarica solo i sottoinsiemi che servono, come prima.
+- **Cosa non cambia:** stessi file, pesi, stili, asse ottico di Newsreader e
+  `font-display: swap`.
+- **Informative:** usano lo stesso CSS (`../fonts/fonts.css`). Le loro famiglie e i loro
+  pesi sono un sottoinsieme di quelli dell'articolo.
+- **Per aggiornare un font:** scaricare di nuovo il CSS da Google Fonts con lo stesso
+  indirizzo e i file a cui punta, e sostituire `fonts/`.
+
+## Favicon
+
+Non c'è ancora: il browser la chiede da solo e riceve un 404. Verrà fornita dall'autore.
 
 ## Strumenti di misura
 

@@ -46,6 +46,15 @@ PUBLIC = {
     "css/style.css": None,
     "css/article.css": None,
     "css/participation.css": None,
+    # third-party code and fonts, served from here, with their licences
+    "js/vendor/d3@7.9.0/": None,  # d3.min.js (ISC) + LICENSE
+    "js/vendor/d3-simple-slider@2.0.0/": None,  # (BSD-3-Clause) + LICENSE
+    "fonts/fonts.css": None,
+    "fonts/files/": None,  # woff2, SIL OFL 1.1
+    "fonts/licenses/instrumentserif/": None,
+    "fonts/licenses/intertight/": None,
+    "fonts/licenses/newsreader/": None,
+    "fonts/licenses/jetbrainsmono/": None,
     "js/analytics-config.js": None,
     "js/analytics.js": None,
     "js/analytics-bindings.js": None,
@@ -223,6 +232,8 @@ def write_root_files():
   Cache-Control: public, max-age=86400
 /{PROJECT}/img/*
   Cache-Control: public, max-age=86400
+/{PROJECT}/fonts/*
+  Cache-Control: public, max-age=86400
 /{PROJECT}/video/*
   Cache-Control: public, max-age=86400
 /{PROJECT}/audio/*
@@ -283,6 +294,33 @@ def check(version):
         for folder in ("img/gallery/", "img/gallery/thumbs/"):
             if not exists(PROJECT, folder + name):
                 problems.append(f"js/article.js: missing {folder}{name}")
+    # url(...) in the stylesheets (the fonts)
+    for folder, _, names in os.walk(OUT):
+        for name in names:
+            if name.endswith(".css"):
+                path = os.path.join(folder, name)
+                base = os.path.relpath(folder, DIST).replace(os.sep, "/")
+                for url in re.findall(r"url\(([^)\s\"']+)\)", open(path, encoding="utf-8").read()):
+                    if url.startswith(("data:", "#")):
+                        continue
+                    if url.startswith(("http:", "https:", "//")):
+                        problems.append(f"{name}: loads from another site: {url}")
+                    elif not exists(base, url):
+                        problems.append(f"{name}: missing {url}")
+    # nothing loaded on its own from other sites (links to them are fine)
+    loaders = re.compile(
+        r'<(?:script|img|source|audio|video|iframe)\b[^>]*\ssrc="(?:https?:)?//|<link\b[^>]*\shref="(?:https?:)?//[^"]*"[^>]*>',
+        re.I,
+    )
+    for folder, _, names in os.walk(DIST):
+        for name in names:
+            if name.endswith(".html"):
+                rel = os.path.relpath(os.path.join(folder, name), DIST)
+                for m in loaders.finditer(open(os.path.join(folder, name), encoding="utf-8").read()):
+                    tag = m.group(0)
+                    if "<link" in tag.lower() and not re.search(r'rel="(stylesheet|preconnect|preload|modulepreload|icon|dns-prefetch)"', tag):
+                        continue  # e.g. rel="canonical"
+                    problems.append(f"{rel}: loads from another site: {tag[:90]}")
     # the facade's photos
     svg = open(os.path.join(OUT, "svg/facade/facade.svg"), encoding="utf-8").read()
     for url in re.findall(r'href="(svg/facade/[^"]+)"', svg):
@@ -295,7 +333,7 @@ def check(version):
         for p in problems:
             print("  " + p)
         sys.exit(1)
-    print("checks: every local address exists, nothing private, no file over 25 MiB")
+    print("checks: every local address exists, nothing loaded from other sites, nothing private, no file over 25 MiB")
 
 
 if __name__ == "__main__":

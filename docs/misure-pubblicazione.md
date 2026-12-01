@@ -98,6 +98,91 @@ Pagina aperta da un indirizzo non locale, con Chrome headless:
   - gli indirizzi sconosciuti o privati (`/docs/…`) danno 404 con `404.html`.
 - **Unico errore:** la favicon assente (404), che il browser chiede da solo.
 
+## Aggiornamento: font e librerie in locale, foto nascosta tolta (1 dicembre 2026)
+
+Build `52f4f5658b`: 110 file, 21,18 MB (20,20 MiB). Sono 38 file in più rispetto a prima:
+i woff2, le librerie e le licenze. Misure con lo stesso metodo.
+
+| | Prima (`8dc09af`) | Build precedente | **Build finale** |
+|---|---|---|---|
+| Primo accesso, totale | 14,06 MB | 5,05 MB | **4,22 MB** |
+| di cui da altri domini | 0,41 MB | 0,41 MB | **0** |
+| Richieste al primo accesso | 52 | 47 | **45** |
+| Visita completa | 16,92 MB | 11,60 MB | **10,77 MB** |
+| Visita di ritorno | 10,31 MB | 0,67 MB | **0,68 MB** |
+| Slow 4G: primo accesso | 10,57 MB | 3,65 MB | **3,46 MB** |
+| Slow 4G: facciata scaricata | 55,4 s | 16,2 s | **16,3 s** |
+| Fast 4G: facciata scaricata | 10,0 s | 3,0 s | **3,0 s** |
+
+**Nota sul primo accesso.** Il video della folla, che scorre da solo, in questa corsa ha
+scaricato 0,02 MB invece di 0,64 MB: dipende da quanto il browser headless lo riproduce
+prima della fine della misura. Il primo accesso reale va quindi letto tra **4,2 e 4,9 MB**.
+La riduzione certa rispetto alla build precedente è di 0,21 MB (foto nascosta della piazza)
+più 0,41 MB (non più scaricati da altri domini, ma dal nostro).
+
+**Nessuna richiesta ad altri domini, misurato:**
+- **Come:** log di rete di Chrome su una visita completa (apertura, scroll fino in fondo,
+  18 foto nella lightbox, le due informative).
+- **Risultato:** 145 richieste, tutte a `localhost`. Nessuna a Google Fonts, `gstatic`,
+  jsDelivr o altri.
+- **Font caricati:** quelli locali, nelle stesse famiglie, stili e pesi.
+- **Unico errore:** la favicon assente (404).
+
+**Confronto visivo sulla build finale.** Originale (facciata non ottimizzata, font da
+Google, librerie da jsDelivr) contro `dist/`, a parità di stato, più il controllo
+originale contro originale:
+
+| Caso | Dopo | Controllo | Lettura |
+|---|---|---|---|
+| Testo di un capitolo (desktop e telefono), crediti | 0 pixel diversi | 0 | font identici |
+| 1950, 1958, 1999 | 0 | 0 (1999: 0,64%) | identici |
+| Facciata spenta 1973 e 1999 | 0 sopra 2 livelli | 0 | identiche |
+| 1948 (rasoio Radimi) | 0,07%, max 24 | 0,04%, max 19 | come il rumore del controllo |
+| 1989 e 1989 telefono (Benetton) | 0,78% / 0,43% | 0,05% / 0,01% | sulla foto media sotto 1 livello (misurato prima); il resto è la sottolineatura animata di Technics |
+| 1987 | 0,64% | 0 | stessa zona (Technics) che nel controllo del 1999 dà 0,64%: animazione, non facciata |
+| 1990 (copertura) | 0,12% | 0 | sulla copertura 99% dei pixel entro 2 livelli, max 8 |
+| Catalogo | 0,66% | 0,61% | come il controllo (sequenze animate) |
+
+**Conclusione:** nessuna differenza percepibile. Testo e geometrie sono identici; le uniche
+differenze cadono sulle insegne animate e coincidono con quelle tra due scatti
+dell'originale.
+
+## Sicurezza: segreti e materiale privato
+
+**Scansione dei segreti** (1 dicembre 2026). I valori trovati non vengono mai riportati.
+
+- **Cosa ho controllato:**
+  - tutte le 402 versioni di file presenti nei 117 commit della storia git, rami compresi;
+  - i messaggi di commit;
+  - i 342 file su disco, compresi quelli non tracciati (`node_modules` e `dist/` esclusi).
+- **Cosa ho cercato:**
+  - chiavi private;
+  - chiavi AWS;
+  - token GitHub e Slack;
+  - chiavi Google API;
+  - chiavi Stripe live;
+  - chiavi in stile OpenAI e Anthropic;
+  - JWT;
+  - credenziali dentro gli URL;
+  - assegnazioni del tipo `api_key` / `secret` / `token` / `password` = valore;
+  - file dai nomi a rischio (`.env`, `.pem`, `.key`, `id_rsa`, `credentials*.json`,
+    `.npmrc`, `.netrc`).
+- **Risultato:** nessuna corrispondenza, né nella storia né su disco.
+- **Unico file di configurazione di Claude tracciato:** `.claude/launch.json`. Contiene
+  solo la configurazione del server di sviluppo, non segreti, ed è escluso dalla build.
+
+**Materiale privato nella build:**
+- **Contenuto di `dist/`:** solo i file dell'allowlist.
+  - `le-luci-in-duomo/`: pagina, CSS, JS, `js/vendor`, `fonts`, `svg/facade`,
+    `svg/title_card.svg`, immagini, video, audio, informative, `logos.csv`;
+  - alla radice: `index.html`, `404.html`, `_redirects`, `_headers`.
+- **Controlli della build superati:** nessun percorso privato, nessuna credenziale,
+  nessun indirizzo email, nessuna risorsa caricata da altri domini.
+- **Nomi interni nei commenti:** alcuni commenti nel codice e nell'HTML pubblicati citano
+  nomi di file interni (`docs/analytics.md`, `docs/partecipazione.md`,
+  `fonti/corriere-archivio.md`, `render/out/…`), senza alcun contenuto. Si possono
+  togliere in futuro minimizzando HTML e JS nella build, se lo si ritiene utile.
+
 ## Correzione all'audit
 
 L'incoerenza segnalata tra `.gitignore` e `img/piazza_plate.jpg` **non esiste**: avevo letto
@@ -106,11 +191,9 @@ normalmente.
 
 ## Restano aperti
 
-- **Font e librerie JavaScript in locale:** valutati in
-  [docs/pubblicazione.md](pubblicazione.md). Serve il permesso di scaricare i file.
-- **Foto nascosta della piazza nell'SVG** (0,21 MB): `duomoLights.js` la nasconde, ma il
-  browser la scarica comunque. Toglierla dalla copia ottimizzata farebbe risparmiare quel
-  peso. Va deciso se serve ancora come riferimento.
-- **Favicon:** manca.
+- ~~Font e librerie JavaScript in locale~~: fatto (sopra).
+- ~~Foto nascosta della piazza nell'SVG~~: tolta dalla copia pubblicabile, resta
+  nell'originale.
+- **Favicon:** manca. Verrà fornita dall'autore.
 - **Comportamenti di Cloudflare da verificare al primo deployment di test:** barra
   finale, indirizzi senza `.html`, `_headers`, compressione brotli.

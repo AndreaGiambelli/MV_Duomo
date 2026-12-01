@@ -34,6 +34,10 @@ const CASES = [
   { name: "spenta-1973", device: DESKTOP, zone: ".dark-facade__off", index: 0 },
   { name: "spenta-1999", device: DESKTOP, zone: ".dark-facade__off", index: 1 },
   { name: "catalogo", device: DESKTOP, catalogue: true },
+  // text only, for the fonts: a chapter and the credits
+  { name: "testo-storia", device: DESKTOP, selector: "#storia .chapter--first" },
+  { name: "testo-crediti", device: DESKTOP, selector: "#crediti" },
+  { name: "testo-storia-telefono", device: PHONE, selector: "#storia .chapter--first" },
 ];
 
 async function shoot(browser, url, c, file) {
@@ -60,6 +64,11 @@ async function shoot(browser, url, c, file) {
       const r = el.getBoundingClientRect();
       window.scrollTo({ top: r.top + scrollY + r.height / 2 - innerHeight / 2, behavior: "instant" });
     }, c);
+  } else if (c.selector) {
+    await page.evaluate((sel) => {
+      const el = document.querySelector(sel);
+      window.scrollTo({ top: el.getBoundingClientRect().top + scrollY - 80, behavior: "instant" });
+    }, c.selector);
   } else if (c.catalogue) {
     await page.evaluate(() => {
       const el = document.getElementById("logo-wall");
