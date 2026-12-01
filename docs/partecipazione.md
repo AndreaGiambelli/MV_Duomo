@@ -31,17 +31,28 @@ sotto un sottopercorso (per esempio `milanovisibile.com/le-luci-in-duomo/`).
 
 `window.PARTICIPATION_CONFIG.mode` in `js/participation-config.js`:
 
-- `"auto"` (predefinita): `demo` in locale (`localhost`, `127.0.0.1`, `file://`) o con
-  `?demo` nell'URL; `disabled` ovunque altrove. Così un prototipo pubblicato per sbaglio
-  mostra sezioni chiuse, mai voti finti.
-- `"demo"`: tutto simulato nel browser. Etichette «Prototipo» ben visibili, risultati
-  marcati «Dati dimostrativi», conferma dei contributi con «non è stato trasmesso».
-  `?scenario=...` cambia scenario; con `demoBar: true` compare anche una barra in
-  basso a sinistra per sceglierlo (spenta di default).
+- `"auto"` (predefinita): `demo` in locale, `disabled` su ogni pagina pubblicata
+  (anteprime di Cloudflare comprese). Così un prototipo pubblicato per sbaglio mostra
+  sezioni chiuse, mai voti finti.
+- `"demo"`: **solo in locale**. Tutto simulato nel browser: etichette «Prototipo» ben
+  visibili, risultati marcati «Dati dimostrativi», conferma dei contributi con «non è
+  stato trasmesso». `?scenario=...` cambia scenario; con `demoBar: true` compare anche
+  una barra in basso a sinistra per sceglierlo (spenta di default). Su una pagina
+  pubblicata `demo` è ignorato e diventa `disabled`.
 - `"disabled"`: pagina pubblica senza backend. Si vedono domanda e testi; invii
   disattivati («aprirà a breve»); nessun risultato.
 - `"live"`: per il backend reale. Finché `createRemoteAdapter()` restituisce `null`,
   ricade su `disabled`.
+
+**Locale o pubblicato** (`js/environment.js`). Sono locali una pagina `file://`,
+`localhost` e `*.localhost`, `127.0.0.1`, `[::1]` e gli indirizzi di rete privata
+(`10.x`, `172.16–31.x`, `192.168.x`: lo stesso Mac visto da un telefono di casa). Tutto il
+resto è pubblicato, comprese le anteprime di Cloudflare Pages (`*.pages.dev`) e
+`milanovisibile.com`. 
+
+**Online i parametri non contano.** `?demo` e `?scenario` funzionano solo in locale: una
+pagina pubblicata li ignora, e nessun indirizzo può accendere la simulazione. Verificato
+da `render/check-modes.mjs`.
 
 ### Scenari demo (`?scenario=`)
 

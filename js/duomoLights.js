@@ -7,7 +7,9 @@
 // ?from=<seconds> starts the storyboard part-way through; ?fit=width shows
 // the viz at the window's full width instead of its full height (see
 // body.render-fit in style.css).
-const RENDER_PARAMS = new URLSearchParams(location.search);
+// ?render and its options exist only on a local machine (js/environment.js):
+// a published page ignores them
+const RENDER_PARAMS = window.LuciEnv ? window.LuciEnv.params : new URLSearchParams();
 const RENDER = RENDER_PARAMS.has("render");
 const RENDER_FROM = +RENDER_PARAMS.get("from") || 0;
 if (RENDER) document.body.classList.add("render-mode");

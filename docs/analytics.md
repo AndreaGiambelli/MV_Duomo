@@ -22,16 +22,28 @@ sono due attributi di dati: `data-analytics-section` sulle sezioni di `articolo.
 
 `window.ANALYTICS_CONFIG.mode` in `js/analytics-config.js`:
 
-- `"auto"` (predefinita): `dev` in locale (`localhost`, `127.0.0.1`, `file://`), `off`
-  altrove. Una pagina pubblicata per sbaglio non misura niente.
-- `"dev"`: eventi validati, scritti in console (`console.debug("[analytics]", …)`) e
-  tenuti in memoria in `window.LuciAnalytics.log` (ultimi 500).
+- `"auto"` (predefinita): `dev` in locale, `off` su ogni pagina pubblicata. Una pagina
+  pubblicata, anche per sbaglio, non misura niente.
+- `"dev"`: **solo in locale**. Eventi validati, scritti in console
+  (`console.debug("[analytics]", …)`) e tenuti in memoria in `window.LuciAnalytics.log`
+  (ultimi 500). Su una pagina pubblicata viene ignorato e diventa `off`.
 - `"off"`: nessun ascolto, nessuna registrazione.
 
-Dall'indirizzo: `?analytics=dev` o `?analytics=off` forzano la modalità;
-`?analytics-debug` apre il **pannello di debug** in basso a destra (anche con
-`debugPanel: true`). Il pannello elenca gli ultimi eventi. Il pulsante **flush** invia
-subito i tempi per sezione, come quando si lascia la pagina.
+**Locale o pubblicato** (`js/environment.js`). Sono locali una pagina `file://`,
+`localhost` e `*.localhost`, `127.0.0.1`, `[::1]` e gli indirizzi di rete privata
+(`10.x`, `172.16–31.x`, `192.168.x`: lo stesso Mac visto da un telefono di casa). Tutto il
+resto è pubblicato, comprese le anteprime di Cloudflare Pages (`*.pages.dev`) e
+`milanovisibile.com`. 
+
+**Interruttori nell'indirizzo, solo in locale:**
+- `?analytics=dev` e `?analytics=off` forzano la modalità;
+- `?analytics-debug` apre il **pannello di debug** in basso a destra (anche con
+  `debugPanel: true`). Il pannello elenca gli ultimi eventi; il pulsante **flush** invia
+  subito i tempi per sezione, come quando si lascia la pagina.
+
+Una pagina pubblicata ignora questi parametri: nessun indirizzo può accendere la modalità
+di sviluppo online. Verificato da `render/check-modes.mjs`. Le etichette di campagna
+`utm_*` invece sono dati e vengono lette ovunque.
 
 ## L'interfaccia
 

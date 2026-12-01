@@ -4,14 +4,17 @@
 // contributions #contribuisci) behave. One setting, read by
 // js/participation-service.js:
 //
-//   "auto"     -- "demo" when the page runs locally (localhost, 127.0.0.1,
-//                 a file:// URL) or the URL carries ?demo; "disabled"
-//                 anywhere else. The safe default: a prototype published by
+//   "auto"     -- "demo" on a local machine (js/environment.js: localhost,
+//                 127.0.0.1, a file:// URL, a private network address);
+//                 "disabled" anywhere published, Cloudflare previews
+//                 included. The safe default: a prototype published by
 //                 mistake shows closed sections, never fake votes.
-//   "demo"     -- everything simulated in the browser (mock adapter): fake
-//                 latency, fake results labelled as such, nothing sent or
-//                 stored. With ?scenario=... to try every state (or the
-//                 demo bar, when demoBar is true).
+//   "demo"     -- local machine only: everything simulated in the browser
+//                 (mock adapter), fake latency, fake results labelled as
+//                 such, nothing sent or stored. With ?scenario=... to try
+//                 every state (or the demo bar, when demoBar is true).
+//                 Published, it is ignored ("disabled"), and so are ?demo
+//                 and ?scenario: no URL can turn the simulation on there.
 //   "disabled" -- public page without a backend: the sections are there,
 //                 sending is off, no results are shown.
 //   "live"     -- the future public page with a real backend. Not built

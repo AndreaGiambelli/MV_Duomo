@@ -110,9 +110,23 @@ Serve `dist/` imitando Cloudflare Pages:
 - la compressione gzip dei file di testo (Cloudflare usa brotli o gzip);
 - le richieste parziali per audio e video.
 
-Per provare la **modalità pubblica** (analytics spenti, sondaggio e contributi «aprirà a
-breve») la pagina va aperta da un indirizzo che non sia `localhost`, per esempio l'IP del
-Mac in rete locale: `http://<ip>:8790/le-luci-in-duomo/`.
+**Modalità pubblica e interruttori di sviluppo.** Gli interruttori di sviluppo funzionano
+solo in locale (`js/environment.js`): `?demo`, `?scenario`, `?analytics=dev`,
+`?analytics-debug`, `?render`. Le pagine pubblicate, anteprime di Cloudflare comprese, li
+ignorano.
+
+Per locale si intende `localhost`, `127.0.0.1`, `file://` e anche gli indirizzi di rete
+privata come l'IP del Mac. Per vedere `dist/` come online, con analytics spenti e
+sondaggio e contributi «aprirà a breve», serve quindi un nome di dominio vero.
+`render/check-modes.mjs` lo fa da solo: fa risolvere `milanovisibile.com` e un nome di
+anteprima a questa macchina, prova ogni combinazione di parametri e controlla che online
+non si accenda nulla e che in locale tutto funzioni ancora.
+
+```bash
+python3 scripts/build.py
+python3 scripts/preview.py dist 8790
+node render/check-modes.mjs 8790
+```
 
 ## Ottimizzazioni fatte
 

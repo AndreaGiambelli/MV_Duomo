@@ -55,6 +55,7 @@ PUBLIC = {
     "fonts/licenses/intertight/": None,
     "fonts/licenses/newsreader/": None,
     "fonts/licenses/jetbrainsmono/": None,
+    "js/environment.js": None,  # local or published: gates every dev switch
     "js/analytics-config.js": None,
     "js/analytics.js": None,
     "js/analytics-bindings.js": None,

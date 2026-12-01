@@ -30,6 +30,11 @@
   const TAXONOMY_VERSION = "1.0";
 
   const config = window.ANALYTICS_CONFIG || {};
+  // development switches (?analytics=, ?analytics-debug) count only on a
+  // local machine (js/environment.js): a published page ignores them; the
+  // campaign tags (utm_*) are data and are read everywhere (readUtm)
+  const env = window.LuciEnv || { local: false, params: new URLSearchParams() };
+  const devParams = env.params;
   const params = new URLSearchParams(location.search);
 
   /// The taxonomy ///
@@ -109,12 +114,15 @@
   /// Mode and adapter ///
 
   function resolveMode() {
-    const forced = params.get("analytics");
-    if (forced === "dev" || forced === "off") return forced;
     const mode = config.mode || "auto";
-    if (mode !== "auto") return mode;
-    const local = ["localhost", "127.0.0.1", "[::1]", ""].includes(location.hostname) || location.protocol === "file:";
-    return local ? "dev" : "off";
+    if (!env.local) {
+      // published: never the development adapter, whatever the config or
+      // the URL say; "off", or a provider once one is written
+      return mode === "auto" || mode === "dev" ? "off" : mode;
+    }
+    const forced = devParams.get("analytics");
+    if (forced === "dev" || forced === "off") return forced;
+    return mode === "auto" ? "dev" : mode;
   }
 
   const startedAt = performance.now();
@@ -123,7 +131,7 @@
   // Development: the console and, if asked, an on-page panel. Nothing
   // leaves the browser, nothing is stored beyond this page's memory.
   function createDevAdapter() {
-    const panelOn = config.debugPanel || params.has("analytics-debug");
+    const panelOn = config.debugPanel || devParams.has("analytics-debug");
     let panel = null;
     if (panelOn) {
       const build = () => {

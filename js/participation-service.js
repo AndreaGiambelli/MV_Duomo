@@ -177,18 +177,25 @@
 
   /// Picking the adapter ///
 
+  // The prototype (demo, and its ?scenario=) exists only on a local machine
+  // (js/environment.js). A published page -- Cloudflare previews included --
+  // is "disabled" unless the config says "live": no URL parameter, and not
+  // even mode: "demo" in the config, can turn the simulation on there.
+  const env = window.LuciEnv || { local: false, params: new URLSearchParams() };
+
   function resolveMode(config) {
-    const params = new URLSearchParams(location.search);
     const mode = (config && config.mode) || "auto";
-    if (mode !== "auto") return mode;
-    const local = ["localhost", "127.0.0.1", "[::1]", ""].includes(location.hostname) || location.protocol === "file:";
-    return local || params.has("demo") ? "demo" : "disabled";
+    if (!env.local) {
+      if (mode === "demo") console.warn("[partecipazione] la modalità demo esiste solo in locale: invii disattivati");
+      return mode === "live" ? "live" : "disabled";
+    }
+    return mode === "auto" ? "demo" : mode;
   }
 
   function createService(config) {
     const mode = resolveMode(config);
     if (mode === "demo") {
-      const scenario = new URLSearchParams(location.search).get("scenario") || "normale";
+      const scenario = env.params.get("scenario") || "normale";
       return createMockAdapter(scenario);
     }
     if (mode === "live") {
