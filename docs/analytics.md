@@ -249,7 +249,8 @@ indirizzi, nomi o altro.
 - **`origin`:**
   - `app` per i file del progetto (`js/`, `css/`, `svg/`, `img/`, `video/`, `audio/`, i
     dati);
-  - `vendor` per jsDelivr e Google Fonts;
+  - `vendor` per le librerie e i font di terze parti ospitati sul sito (`js/vendor/`,
+    `fonts/`);
   - `other` per tutto il resto, come le estensioni del browser o gli script iniettati.
 
   Le promesse sono `app` solo se lo stack mostra un nostro file.

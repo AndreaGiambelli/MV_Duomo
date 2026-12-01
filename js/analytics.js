@@ -267,8 +267,10 @@
     if (!url) return "other";
     try {
       const u = new URL(url, location.href);
-      if (u.origin === location.origin) return OWN.test(u.pathname) ? "app" : "other";
-      if (u.hostname === "cdn.jsdelivr.net" || u.hostname.endsWith("gstatic.com") || u.hostname.endsWith("googleapis.com")) return "vendor";
+      if (u.origin !== location.origin) return "other";
+      // third-party code and fonts, served from this site (js/vendor, fonts)
+      if (/\/js\/vendor\/|\/fonts\//.test(u.pathname)) return "vendor";
+      return OWN.test(u.pathname) ? "app" : "other";
     } catch (error) {
       /* not a URL */
     }
