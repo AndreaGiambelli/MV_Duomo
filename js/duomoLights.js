@@ -698,7 +698,11 @@ LOGOS_CSV.then(function (data) {
 
   //////// SVG PROSPETTO ////////
 
-  d3.xml("svg/CARMINATI_REAL_forSVG copy_210213.svg" + CACHE_BUST).then(function (xml) {
+  // svg/facade/facade.svg is made from the original drawing ("svg/CARMINATI_
+  // REAL_forSVG copy_210213.svg") by scripts/optimize-facade.py: the same
+  // vectors, its photos moved out to svg/facade/ (15 MB -> 4.7 MB). Edit the
+  // original, then run the script again.
+  d3.xml("svg/facade/facade.svg" + CACHE_BUST).then(function (xml) {
     const mapHeight = 600;
 
     // The facade in the source artwork's own coordinates starts at x=164 and

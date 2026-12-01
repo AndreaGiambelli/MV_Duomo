@@ -69,19 +69,10 @@ async function shoot(browser, url, c, file) {
   // switch-on sequences and fades: long enough to reach their steady state
   await page.waitForTimeout(7000);
   await page.waitForLoadState("networkidle");
-  // the crowd video behind the facade: on its first frame on both sides
-  await page.evaluate(async () => {
-    for (const v of document.querySelectorAll("video")) {
-      v.pause();
-      if (v.currentTime !== 0) {
-        await new Promise((resolve) => {
-          v.addEventListener("seeked", resolve, { once: true });
-          v.currentTime = 0;
-          setTimeout(resolve, 2000);
-        });
-      }
-    }
-  });
+  // the crowd video behind the facade is a layer of its own, not part of
+  // the SVG under test, and its frame can't be pinned reliably: hidden on
+  // both sides (the still piazza plate under it stays)
+  await page.addStyleTag({ content: "#piazza-bg { visibility: hidden !important; }" });
   await page.waitForTimeout(300);
   await page.screenshot({ path: file, animations: "disabled" });
   await context.close();
