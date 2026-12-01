@@ -15,7 +15,9 @@ if (RENDER && RENDER_PARAMS.get("fit") === "width") document.body.classList.add(
 // ?vertical: the 9:16 cut for social (see body.render-vertical in style.css)
 if (RENDER && RENDER_PARAMS.has("vertical")) document.body.classList.add("render-vertical");
 
-const scroller = scrollama();
+// scrollama drives the old page's #scrolly steps; articolo.html drives the
+// year itself and doesn't load the library
+const scroller = typeof scrollama === "function" ? scrollama() : null;
 
 /// SVG ///
 const margin = { left: 50, right: 50 };
@@ -2044,7 +2046,7 @@ LOGOS_CSV.then(function (data) {
   // Set up scrollama (not while rendering: its step previews would set
   // a year of their own), nor on pages without these steps (articolo.html
   // drives the year itself, see window.duomoLights above)
-  if (!RENDER && document.querySelector("#scrolly .scroll-p")) scroller
+  if (scroller && !RENDER && document.querySelector("#scrolly .scroll-p")) scroller
     .setup({
       step: "#scrolly .scroll-p",
       offset: 0.75,
