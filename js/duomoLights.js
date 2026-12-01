@@ -56,12 +56,19 @@ const timeline = d3
 
 let groups;
 
-// Both logos.csv and the facade SVG get edited directly on disk as new
-// logos are drawn, so every load must fetch them fresh rather than risk the
-// browser silently serving a stale cached copy of either one.
-const CACHE_BUST = "?t=" + Date.now();
+// Versioned addresses for the data and SVGs this file loads. Locally both
+// logos.csv and the facade SVG get edited directly on disk as new logos are
+// drawn, so every load fetches them fresh (?t=now). A published build
+// stamps <html data-asset-version="..."> (scripts/build.py): the address
+// then changes only when the files do, and browsers can keep them cached
+// between visits instead of downloading ~15 MB again every time.
+const ASSET_VERSION = document.documentElement.dataset.assetVersion;
+const CACHE_BUST = ASSET_VERSION ? "?v=" + ASSET_VERSION : "?t=" + Date.now();
 
-d3.csv("logos.csv" + CACHE_BUST, type).then(function (data) {
+// logos.csv, fetched once for the whole page (js/article.js reads it too)
+const LOGOS_CSV = d3.csv("logos.csv" + CACHE_BUST, type);
+
+LOGOS_CSV.then(function (data) {
   const dataset = data;
 
   /// Date slider set-up
@@ -94,12 +101,16 @@ d3.csv("logos.csv" + CACHE_BUST, type).then(function (data) {
 
   let moving = false;
   const playButton = d3.select("#play-button");
+  // The storyboard (song, titles, credits, karaoke) runs only on the video
+  // page (index.html, its Play button) and when rendering it; articolo.html
+  // shows the facade alone, so it skips those files (~0.3 MB) and the probe.
+  const HAS_SEQUENCE = RENDER || !playButton.empty();
   const song = document.getElementById("song");
   // The scrub bar can only seek the song if the server answers byte-range
   // requests -- python3 -m http.server doesn't, and the bar then snaps back
   // on release. Ask for two bytes once and say so loudly if they come back
   // as the whole file (aborted as soon as the headers are in).
-  if (!RENDER) {
+  if (HAS_SEQUENCE && !RENDER) {
     const probe = new AbortController();
     fetch(song.currentSrc || song.src, { headers: { Range: "bytes=0-1" }, signal: probe.signal })
       .then((response) => {
@@ -114,7 +125,7 @@ d3.csv("logos.csv" + CACHE_BUST, type).then(function (data) {
       })
       .catch(() => {});
   }
-  const karaoke = setUpKaraoke(song);
+  const karaoke = setUpKaraoke(song, HAS_SEQUENCE);
   const piazzaPlate = document.getElementById("piazza-plate");
   // render mode's stand-in for the crowd video (see renderPiazzaCanvas)
   const PIAZZA_VIDEO_FPS = 30;
@@ -335,7 +346,7 @@ d3.csv("logos.csv" + CACHE_BUST, type).then(function (data) {
     seqCreditsSvg.style.transform = `translateY(${viewH - (viewH + rollH) * p}px)`;
   }
 
-  const creditsLoaded = d3.xml("svg/credits.svg" + CACHE_BUST).then((xml) => {
+  const creditsLoaded = !HAS_SEQUENCE ? Promise.resolve() : d3.xml("svg/credits.svg" + CACHE_BUST).then((xml) => {
     const svg = document.importNode(xml.documentElement, true);
     // drawn at the 1920-frame scale: its own width (e.g. 905) out of 1920
     svg.style.width = `${(+svg.getAttribute("width") / 1920) * 100}%`;
@@ -437,7 +448,7 @@ d3.csv("logos.csv" + CACHE_BUST, type).then(function (data) {
     return pairs;
   }
 
-  const titlesLoaded = d3.xml("svg/title_neons.svg" + CACHE_BUST).then((xml) => {
+  const titlesLoaded = !HAS_SEQUENCE ? Promise.resolve() : d3.xml("svg/title_neons.svg" + CACHE_BUST).then((xml) => {
     const svg = document.importNode(xml.documentElement, true);
     svg.removeAttribute("width");
     svg.removeAttribute("height");
@@ -2135,7 +2146,7 @@ function parseSrt(text) {
 // cue to the frame. The song's own timeupdate is only a fallback for when
 // it isn't -- that event fires just ~4 times a second, so on its own every
 // line could show up to a quarter of a second late.
-function setUpKaraoke(song) {
+function setUpKaraoke(song, load = true) {
   const karaokeLine = document.getElementById("karaoke-line");
   let cues = [];
   let lastDrivenAt = -Infinity;
@@ -2147,6 +2158,7 @@ function setUpKaraoke(song) {
     const cue = cues.find((c) => t >= c.start && t <= c.end);
     fadeTextTo(karaokeLine, cue ? cue.text : "");
   }
+  if (!load) return { showAt, ready: Promise.resolve() };
   const ready = fetch("karaoke.srt" + CACHE_BUST)
     .then((response) => response.text())
     .then((text) => {

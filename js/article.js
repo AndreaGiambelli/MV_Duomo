@@ -160,8 +160,9 @@ const stepObserver = new IntersectionObserver(
 );
 steps.forEach((step) => stepObserver.observe(step));
 
-// "N insegne accese" on each step card, counted from the same CSV.
-d3.csv("logos.csv").then((rows) => {
+// "N insegne accese" on each step card, counted from the same CSV, the
+// one request js/duomoLights.js already made (LOGOS_CSV)
+LOGOS_CSV.then((rows) => {
   // isSign (js/duomoLights.js) leaves out the rows that aren't signs
   const logos = rows.filter((d) => d.logoStart && d.logoEnd && isSign(d));
   document.querySelectorAll("[data-total-logos]").forEach((el) => (el.textContent = logos.length));
