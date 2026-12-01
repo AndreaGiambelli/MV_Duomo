@@ -23,6 +23,12 @@
 // Plausible without touching the page's code.
 
 (function () {
+  // The taxonomy's version: raise it whenever an event or a property is
+  // added, removed or changes meaning (docs/analytics.md, "Versioni").
+  // Every event carries it as `v`, outside its props; an adapter decides
+  // how to send it (docs/analytics.md, "Collegare un provider").
+  const TAXONOMY_VERSION = "1.0";
+
   const config = window.ANALYTICS_CONFIG || {};
   const params = new URLSearchParams(location.search);
 
@@ -38,27 +44,41 @@
     bool: (v) => typeof v === "boolean",
     host: (v) => typeof v === "string" && /^[a-z0-9.-]{1,80}$/.test(v),
     path: (v) => typeof v === "string" && /^\/[\w\-./]{0,120}$/.test(v),
-    text: (v) => typeof v === "string" && v.length <= 120, // sanitized error messages only
+    // a campaign tag: lower case, short, no spaces, no addresses
+    utm: (v) => typeof v === "string" && /^[a-z0-9][a-z0-9_.+-]{0,39}$/.test(v),
   };
   const oneOf = (...values) => (v) => values.includes(v);
   const DEVICE = oneOf("phone", "tablet", "desktop");
   const OUTCOME = oneOf("ok", "network", "unavailable", "disabled", "rejected");
   const PATH = oneOf("materiale", "ricordo");
   const BUCKET = oneOf("0-10s", "10-30s", "30-60s", "1-3m", "3-10m", "10m+");
+  const TRIGGER = oneOf("user", "autoplay");
+  // technical errors: categories decided here, never the browser's message
+  const ERROR_CODE = oneOf(
+    "type_error", "reference_error", "syntax_error", "range_error",
+    "network_error", "abort_error", "security_error", "other_error",
+    "image", "video", "audio", "script", "stylesheet", "other_resource"
+  );
 
   const EVENTS = {
     // traffic
-    page_view: { path: T.path, referrer_host: T.host, device: DEVICE, reduced_motion: T.bool },
+    page_view: {
+      path: T.path, referrer_host: T.host, device: DEVICE, reduced_motion: T.bool,
+      // only these five URL parameters are ever read (readUtm below)
+      utm_source: T.utm, utm_medium: T.utm, utm_campaign: T.utm, utm_content: T.utm, utm_term: T.utm,
+    },
     // reading
     section_view: { section: T.id },
-    section_time: { section: T.id, seconds: T.seconds, bucket: BUCKET },
+    // active_s: with someone there (see IDLE in analytics-bindings.js);
+    // visible_s: on screen, whether or not anyone moved; bucket: active_s
+    section_time: { section: T.id, active_s: T.seconds, visible_s: T.seconds, bucket: BUCKET },
     // intentional exploration
     year_select: { year: T.year, control: oneOf("dock", "dock_range", "timeline") },
     sign_inspect: { sign: T.id, view: oneOf("timeline", "catalog", "treemap") },
     photo_open: { photo: T.id, from: oneOf("strip", "archive", "browse") },
-    video_play: { video: T.id },
-    video_progress: { video: T.id, percent: T.percent },
-    video_complete: { video: T.id },
+    video_play: { video: T.id, trigger: TRIGGER },
+    video_progress: { video: T.id, percent: T.percent, trigger: TRIGGER },
+    video_complete: { video: T.id, trigger: TRIGGER },
     // navigation
     nav_click: { target: T.id, menu: oneOf("topbar", "sections_menu", "partecipa_menu", "scroll_cue", "brand") },
     outbound_click: { host: T.host },
@@ -76,11 +96,15 @@
     // sharing
     share: { context: oneOf("poll"), method: oneOf("native", "clipboard", "manual") },
     // technical errors
-    error: { kind: oneOf("js", "promise", "resource"), source: T.id, message: T.text },
+    error: { kind: oneOf("js", "promise", "resource"), code: ERROR_CODE, origin: oneOf("app", "vendor", "other") },
   };
 
   // the only properties an event may go without
-  const OPTIONAL = new Set(["page_view.referrer_host"]);
+  const OPTIONAL = new Set([
+    "page_view.referrer_host",
+    "page_view.utm_source", "page_view.utm_medium", "page_view.utm_campaign",
+    "page_view.utm_content", "page_view.utm_term",
+  ]);
 
   /// Mode and adapter ///
 
@@ -156,11 +180,12 @@
       .an-panel b { color: #ece6d3; font-weight: 500; }
       .an-panel__t { color: #8a8a96; }
       .an-panel__props { color: #9bbdd9; word-break: break-word; }
-      .an-panel.is-min ol { display: none; }`;
+      .an-panel.is-min ol { display: none; }
+      body.show-dock .an-panel { bottom: 110px; } /* clear of the year slider */`;
     const root = document.createElement("section");
     root.className = "an-panel";
     root.setAttribute("aria-label", "Analytics, eventi di sviluppo");
-    root.innerHTML = `<header><span>analytics · dev · <i class="an-panel__count">0</i> eventi</span>
+    root.innerHTML = `<header><span>analytics v${TAXONOMY_VERSION} · dev · <i class="an-panel__count">0</i> eventi</span>
       <button type="button" data-flush title="Invia ora i tempi per sezione, come all'uscita">flush</button>
       <button type="button" data-clear>svuota</button>
       <button type="button" data-min>–</button></header><ol></ol>`;
@@ -201,7 +226,7 @@
       if (!check(value)) return adapter.warn(`valore non valido per ${name}.${key}: evento scartato`, value);
       clean[key] = value;
     }
-    const event = { name, props: clean, t: (performance.now() - startedAt) / 1000 };
+    const event = { name, props: clean, v: TAXONOMY_VERSION, t: (performance.now() - startedAt) / 1000 };
     log.push(event);
     if (log.length > 500) log.shift();
     adapter.send(event);
@@ -231,41 +256,79 @@
     }
   }
 
-  /// Technical errors: few, short, without addresses ///
+  /// Technical errors: predefined codes only ///
 
+  // The browser's message is looked at here, to pick a category, and never
+  // sent: it can hold addresses, names or anything a page put in it.
   const MAX_ERRORS = 5;
   let errors = 0;
-  const fileOf = (url) => {
-    const base = String(url || "").split(/[?#]/)[0].split("/").pop().toLowerCase();
-    return base.replace(/\.[a-z0-9]+$/, "").replace(/[^a-z0-9_-]/g, "-").slice(0, 48) || "page";
-  };
-  // no URLs, query strings or long numbers in what gets recorded
-  const sanitize = (message) =>
-    String(message || "")
-      .replace(/https?:\/\/\S+/g, "<url>")
-      .replace(/\d{5,}/g, "<n>")
-      .slice(0, 120);
-  function reportError(kind, source, message) {
+  const OWN = /\/(js|css|svg|img|video|audio)\/|\/articolo\.html|\/logos\.csv|\/karaoke\.srt/;
+  function originOf(url) {
+    if (!url) return "other";
+    try {
+      const u = new URL(url, location.href);
+      if (u.origin === location.origin) return OWN.test(u.pathname) ? "app" : "other";
+      if (u.hostname === "cdn.jsdelivr.net" || u.hostname.endsWith("gstatic.com") || u.hostname.endsWith("googleapis.com")) return "vendor";
+    } catch (error) {
+      /* not a URL */
+    }
+    return "other";
+  }
+  function codeOf(error, message) {
+    const name = (error && error.name) || "";
+    const text = String((error && error.message) || message || "");
+    if (name === "AbortError") return "abort_error";
+    if (name === "SecurityError") return "security_error";
+    if (/Failed to fetch|NetworkError|Load failed|network/i.test(text)) return "network_error";
+    return (
+      { TypeError: "type_error", ReferenceError: "reference_error", SyntaxError: "syntax_error", RangeError: "range_error" }[name] ||
+      (/^(Uncaught )?(Type|Reference|Syntax|Range)Error/.exec(text) ? text.match(/(Type|Reference|Syntax|Range)Error/)[1].toLowerCase() + "_error" : "other_error")
+    );
+  }
+  const RESOURCE = { img: "image", image: "image", video: "video", source: "video", audio: "audio", script: "script", link: "stylesheet" };
+  function reportError(kind, code, origin) {
     if (errors >= MAX_ERRORS) return;
-    once(`error:${kind}:${source}:${message}`, () => {
+    once(`error:${kind}:${code}:${origin}`, () => {
       errors += 1;
-      track("error", { kind, source: fileOf(source), message: sanitize(message) });
+      track("error", { kind, code, origin });
     });
+  }
+
+  // the five campaign parameters, cleaned; every other URL parameter is
+  // ignored (an id in a link, an email in a newsletter's query string...)
+  const UTM_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"];
+  function readUtm() {
+    const out = {};
+    UTM_KEYS.forEach((key) => {
+      const raw = params.get(key);
+      if (!raw) return;
+      const value = raw.trim().toLowerCase().replace(/\s+/g, "-").slice(0, 40);
+      // a value that looks like an address or carries an @ is not a tag
+      if (/@|^https?:|\/\//.test(value)) return;
+      if (/^[a-z0-9][a-z0-9_.+-]{0,39}$/.test(value)) out[key] = value;
+    });
+    return out;
   }
 
   if (adapter) {
     addEventListener("error", (event) => {
       const target = event.target;
-      // a failed image, video or script: reported by its file name only
-      if (target && target !== window && (target.src || target.currentSrc || target.href)) {
-        reportError("resource", target.currentSrc || target.src || target.href, target.tagName.toLowerCase());
+      // a failed image, video or script: its type and whose it is
+      if (target && target !== window && target.tagName) {
+        const url = target.currentSrc || target.src || target.href;
+        reportError("resource", RESOURCE[target.tagName.toLowerCase()] || "other_resource", originOf(url));
       } else {
-        reportError("js", event.filename, event.message);
+        reportError("js", codeOf(event.error, event.message), originOf(event.filename));
       }
     }, true);
     addEventListener("unhandledrejection", (event) => {
       const reason = event.reason;
-      reportError("promise", "page", reason && reason.message ? reason.message : reason);
+      // a rejected promise has no file: "app" when it comes from our code is
+      // not knowable without its stack, so it stays "other" unless the stack
+      // shows one of our files
+      const stack = reason && reason.stack ? String(reason.stack) : "";
+      const origin = OWN.test(stack) && stack.includes(location.origin) ? "app" : "other";
+      reportError("promise", codeOf(reason), origin);
     });
 
     const pageView = () =>
@@ -274,12 +337,14 @@
         referrer_host: referrerHost(),
         device: device(),
         reduced_motion: matchMedia("(prefers-reduced-motion: reduce)").matches,
+        ...readUtm(),
       });
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", pageView, { once: true });
     else pageView();
   }
 
   window.LuciAnalytics = {
+    version: TAXONOMY_VERSION,
     enabled: !!adapter,
     mode,
     track,

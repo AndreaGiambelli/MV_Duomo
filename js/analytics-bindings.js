@@ -26,21 +26,28 @@
       .replace(/^-+|-+$/g, "")
       .slice(0, 48);
 
-  /// Sections: reached, and how long actively read ///
+  /// Sections: reached, and how long on screen and actively read ///
 
   // A section is the one under the middle of the window (as for the
   // facade's zones in js/article.js). It counts as reached after a second
-  // there, so jumping through the page with the menu doesn't reach
-  // everything in between.
+  // there, so jumping through the page with the menu (or its smooth
+  // scroll) doesn't reach everything in between.
   const REACH_MS = 1000;
-  // Active time stops when the page is hidden, and after this long with no
-  // scrolling, pointer or key -- the reader has probably left the screen.
-  // What came before going idle is still counted, up to this limit.
+  // Two clocks per section, both stopped while the page is hidden:
+  //   visible -- the section is on screen, whatever the reader does;
+  //   active  -- also stops after IDLE_MS with no scrolling, pointer, key
+  //              or touch (the reader has probably left the screen); what
+  //              came before is counted up to that limit. While a photo is
+  //              open in the lightbox or a video started by the reader is
+  //              playing, looking without moving is normal: the limit is
+  //              then IDLE_ATTENTIVE_MS.
   const IDLE_MS = 60000;
+  const IDLE_ATTENTIVE_MS = 180000;
   const FLUSH_MIN_S = 2;
 
   const sections = Array.from(document.querySelectorAll("[data-analytics-section]"));
-  const totals = new Map(); // section -> ms not yet sent
+  const visibleTotals = new Map(); // section -> ms not yet sent
+  const activeTotals = new Map();
   let current = null;
   let since = performance.now();
   let lastActivity = performance.now();
@@ -50,16 +57,36 @@
   let visible = document.visibilityState === "visible";
   let reachTimer = null;
 
-  const counting = () => current && visible && !idle;
+  const add = (map, ms) => {
+    if (ms > 0) map.set(current, (map.get(current) || 0) + ms);
+  };
 
-  // add the time since the last change to the current section
-  function settle(until = performance.now()) {
-    if (counting()) totals.set(current, (totals.get(current) || 0) + Math.max(0, until - since));
-    since = performance.now();
+  // add the time since the last change to the current section; active
+  // time only up to activeUntil (when the reader went idle)
+  function settle(activeUntil = Infinity) {
+    const now = performance.now();
+    if (current && visible) {
+      add(visibleTotals, now - since);
+      if (!idle) add(activeTotals, Math.min(now, activeUntil) - since);
+    }
+    since = now;
+  }
+
+  // Gone idle? Checked whenever something happens (a gesture, a section
+  // change, a flush) and not only by the timer below, which browsers slow
+  // down in background tabs: a reader coming back after five still
+  // minutes must not find them counted as active.
+  function checkIdle() {
+    const limit = attentive() ? IDLE_ATTENTIVE_MS : IDLE_MS;
+    if (!idle && performance.now() - lastActivity > limit) {
+      settle(lastActivity + limit);
+      idle = true;
+    }
   }
 
   function setCurrent(section) {
     if (section === current) return;
+    checkIdle();
     settle();
     current = section;
     clearTimeout(reachTimer);
@@ -83,23 +110,24 @@
   sections.forEach((el) => observer.observe(el));
   addEventListener("load", updateCurrent);
 
-  // activity: one timestamp, nothing else, whatever the event rate
+  // attention without movement: a photo open, a video the reader started
+  const lightboxEl = document.getElementById("lightbox");
+  let userVideosPlaying = 0;
+  const attentive = () => (lightboxEl && lightboxEl.open) || userVideosPlaying > 0;
+
+  // activity: a timestamp and a comparison, whatever the event rate
   const markActive = () => {
-    lastActivity = performance.now();
+    checkIdle();
     if (idle) {
+      settle(); // the idle stretch still counts as visible
       idle = false;
-      since = lastActivity;
     }
+    lastActivity = performance.now();
   };
   ["scroll", "wheel", "pointerdown", "pointermove", "keydown", "touchstart"].forEach((type) =>
     addEventListener(type, markActive, { passive: true, capture: true })
   );
-  setInterval(() => {
-    if (!idle && performance.now() - lastActivity > IDLE_MS) {
-      settle(lastActivity + IDLE_MS);
-      idle = true;
-    }
-  }, 5000);
+  setInterval(checkIdle, 5000);
 
   const bucket = (s) => (s < 10 ? "0-10s" : s < 30 ? "10-30s" : s < 60 ? "30-60s" : s < 180 ? "1-3m" : s < 600 ? "3-10m" : "10m+");
 
@@ -107,12 +135,15 @@
   // "flush"): one event per section with the seconds gathered since the
   // last time, so a visit in several pieces sends several pieces
   function flush() {
+    checkIdle();
     settle();
-    totals.forEach((ms, section) => {
-      const seconds = Math.round(ms / 1000);
-      if (seconds < FLUSH_MIN_S) return;
-      track("section_time", { section, seconds, bucket: bucket(seconds) });
-      totals.delete(section);
+    visibleTotals.forEach((ms, section) => {
+      const visible_s = Math.round(ms / 1000);
+      if (visible_s < FLUSH_MIN_S) return;
+      const active_s = Math.min(visible_s, Math.round((activeTotals.get(section) || 0) / 1000));
+      track("section_time", { section, active_s, visible_s, bucket: bucket(active_s) });
+      visibleTotals.delete(section);
+      activeTotals.delete(section);
     });
   }
 
@@ -121,8 +152,10 @@
       flush(); // still counting up to now
       visible = false;
     } else {
+      // coming back to the tab is a gesture of its own
       visible = true;
-      since = performance.now();
+      idle = false;
+      since = lastActivity = performance.now();
     }
   });
   addEventListener("pagehide", flush);
@@ -249,21 +282,46 @@
 
   // for any <video data-analytics-video="id"> (the MM video, once it is on
   // the page); the facade's own background video is automatic and left out
+  // A play counts as the reader's ("user") only if they pressed, tapped
+  // or used a key on the video itself just before; anything else -- the
+  // autoplay attribute, a script starting it on scroll -- is "autoplay".
+  // (navigator.userActivation would also say yes after any click elsewhere
+  // on the page, so it isn't used.)
+  const GESTURE_MS = 1500;
   function watchVideo(video) {
     const id = toId(video.dataset.analyticsVideo);
     if (!id) return;
-    video.addEventListener("play", () => once(`video:${id}:play`, () => track("video_play", { video: id })));
+    let gestureAt = -Infinity;
+    let trigger = "autoplay";
+    let playing = false;
+    const gesture = () => (gestureAt = performance.now());
+    video.addEventListener("pointerdown", gesture);
+    video.addEventListener("keydown", gesture);
+    const stopped = () => {
+      if (playing && trigger === "user") userVideosPlaying -= 1;
+      playing = false;
+    };
+    video.addEventListener("play", () => {
+      stopped();
+      trigger = performance.now() - gestureAt < GESTURE_MS ? "user" : "autoplay";
+      playing = true;
+      if (trigger === "user") userVideosPlaying += 1;
+      once(`video:${id}:play:${trigger}`, () => track("video_play", { video: id, trigger }));
+    });
+    ["pause", "ended"].forEach((type) => video.addEventListener(type, stopped));
     // timeupdate comes a few times a second: compared, never stored
     video.addEventListener("timeupdate", () => {
       if (!video.duration) return;
       const pct = (video.currentTime / video.duration) * 100;
       [25, 50, 75].forEach((step) => {
-        if (pct >= step) once(`video:${id}:${step}`, () => track("video_progress", { video: id, percent: step }));
+        if (pct >= step) once(`video:${id}:${step}:${trigger}`, () => track("video_progress", { video: id, percent: step, trigger }));
       });
     });
-    video.addEventListener("ended", () => once(`video:${id}:end`, () => track("video_complete", { video: id })));
+    video.addEventListener("ended", () => once(`video:${id}:end:${trigger}`, () => track("video_complete", { video: id, trigger })));
   }
   document.querySelectorAll("video[data-analytics-video]").forEach(watchVideo);
+  // for a video put on the page later (an embed, a player built by script)
+  A.watchVideo = watchVideo;
 
   /// Navigation, links out, notices ///
 

@@ -42,10 +42,15 @@ LuciAnalytics.enabled             // false in modalità "off"
 LuciAnalytics.mode                // "dev" | "off"
 LuciAnalytics.log                 // gli eventi di questa visita, solo in "dev"
 LuciAnalytics.EVENTS              // la tassonomia
+LuciAnalytics.version             // la versione della tassonomia ("1.0")
+LuciAnalytics.watchVideo(video)   // misura un <video data-analytics-video> aggiunto dopo
 ```
 
+Ogni evento che arriva all'adapter ha la forma `{ name, props, v }`, dove `v` è la versione
+della tassonomia.
+
 Ogni evento deve stare in `EVENTS` con le sue proprietà, tutte obbligatorie salvo
-`page_view.referrer_host`.
+`page_view.referrer_host` e i parametri `utm_*`.
 
 - **Proprietà sconosciuta:** viene tolta.
 - **Evento con un valore mancante o non valido:** non viene inviato affatto. Meglio niente
@@ -61,9 +66,27 @@ I valori ammessi sono solo questi:
 - **Secondi.**
 - **Identificativi brevi** `[a-z0-9_-]`, usati per cose pubbliche: una sezione, un'insegna,
   una foto, un file.
-- **Messaggi d'errore ripuliti.**
+- **Codici d'errore predefiniti.**
+- **Etichette di campagna** (`utm_*`) ripulite.
 
-Nessun testo libero arriva all'adapter.
+Nessun testo libero arriva all'adapter, nemmeno il messaggio di un errore.
+
+## Versioni
+
+`TAXONOMY_VERSION` in `js/analytics.js`, oggi **1.0**. Va aumentata quando un evento o una
+proprietà viene aggiunto, tolto o cambia significato:
+
+- **Versione minore** (1.1): aggiunte compatibili, come un evento nuovo o un valore nuovo
+  in una lista.
+- **Versione maggiore** (2.0): un cambio di significato, o un evento o una proprietà
+  rinominati o tolti.
+
+Ogni evento porta la versione in `v`. Così, nel provider, i dati di versioni diverse si
+possono separare. Le modifiche vanno annotate qui sotto.
+
+| Versione | Data | Modifiche |
+|---|---|---|
+| 1.0 | 30 novembre 2026 | Prima versione. |
 
 ## Tassonomia degli eventi
 
@@ -75,14 +98,25 @@ salvato tra una visita e l'altra.
 
 | Evento | Quando | Proprietà |
 |---|---|---|
-| `page_view` | Una volta, al caricamento. | `path` (senza query né hash), `referrer_host` (solo il dominio di provenienza, se esterno), `device` (`phone` < 720px, `tablet` < 1100px, `desktop`), `reduced_motion` (bool) |
+| `page_view` | Una volta, al caricamento. | `path` (senza query né hash), `referrer_host` (solo il dominio di provenienza, se esterno), `device` (`phone` < 720px, `tablet` < 1100px, `desktop`), `reduced_motion` (bool), `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, `utm_term` (solo se presenti) |
+
+**Campagne (UTM).** Dall'indirizzo vengono letti **solo** i cinque parametri `utm_*`.
+Nessun altro parametro viene letto (`ref`, `email`, `id` e qualunque altro).
+
+Ogni valore viene:
+- portato in minuscolo;
+- con gli spazi sostituiti da trattini;
+- tagliato a 40 caratteri.
+
+Il valore viene **scartato** se contiene `@`, un indirizzo web o caratteri fuori da
+`[a-z0-9_.+-]`. Così un'email finita per errore in `utm_content` non viene registrata.
 
 ### Lettura
 
 | Evento | Quando | Proprietà |
 |---|---|---|
 | `section_view` | Una volta per sezione: la sezione resta sotto la metà della finestra per almeno **1 secondo**. Chi salta con il menu non «raggiunge» ciò che attraversa. | `section` |
-| `section_time` | Quando la pagina viene nascosta o lasciata (o con *flush*): un evento per sezione, con i secondi **attivi** accumulati da allora (minimo 2). | `section`, `seconds`, `bucket` (`0-10s`, `10-30s`, `30-60s`, `1-3m`, `3-10m`, `10m+`) |
+| `section_time` | Quando la pagina viene nascosta o lasciata (o con *flush*): un evento per sezione, con i secondi accumulati da allora (minimo 2 secondi di visibilità). | `section`, `active_s`, `visible_s`, `bucket` (di `active_s`: `0-10s`, `10-30s`, `30-60s`, `1-3m`, `3-10m`, `10m+`) |
 
 Le sezioni (`data-analytics-section`), nell'ordine della pagina:
 
@@ -107,13 +141,26 @@ Le sezioni (`data-analytics-section`), nell'ordine della pagina:
 19. `video`
 20. `crediti`
 
-**Tempo attivo.** Il tempo conta solo per la sezione sotto la metà della finestra, e solo
-se:
+**Tempo di visibilità e tempo attivo.** Per ogni sezione ci sono due misure. Entrambe
+contano solo la sezione sotto la metà della finestra, ed entrambe si fermano quando la
+pagina è nascosta (`visibilitychange`, cioè un'altra scheda o lo schermo spento).
 
-- **la pagina è visibile:** scheda in primo piano, `visibilitychange`;
-- **il lettore non è inattivo:** dopo **60 secondi** senza scroll, puntatore, tasti o
-  tocchi il conteggio si ferma, e riparte al primo gesto. Dei 60 secondi di attesa si
-  conta solo il tratto fino al limite.
+- **`visible_s`:** la sezione è sullo schermo, qualunque cosa faccia il lettore.
+- **`active_s`:** in più, si ferma dopo **60 secondi** senza scroll, puntatore, tasti o
+  tocchi, e riparte al primo gesto. Dei secondi d'attesa conta solo il tratto fino al
+  limite.
+  - Il limite sale a **180 secondi** mentre una foto è aperta nella lightbox o mentre
+    suona un video avviato dal lettore. In quei momenti guardare senza muoversi è
+    normale.
+
+Perché 60 secondi bastano per i capitoli lunghi (stima):
+
+- **Velocità di lettura:** una schermata di testo è di 150–250 parole, cioè circa 40–75
+  secondi a 200–250 parole al minuto. Chi legge scorre quindi almeno una volta al minuto.
+- **Citazioni lunghe:** la più lunga, Raboni, ha circa 90 parole.
+- **Scarto residuo:** se c'è, lo mostra il confronto con `visible_s`. Un divario grande e
+  frequente in una sezione dice che lì si legge o si guarda senza muoversi, e che il
+  limite va rivisto.
 
 Lo scroll non viene misurato a ogni fotogramma. Un `IntersectionObserver` dice quando
 cambia la sezione, e i gesti aggiornano soltanto un orario. Una visita interrotta, per
@@ -131,14 +178,25 @@ il passaggio casuale del mouse.
 | `year_select` | Il lettore **rilascia** un controllo dell'anno: la barra d3 nel dock (`dock`), la barra nativa su telefono (`dock_range`), la barra della cronologia (`timeline`). Una volta per anno: misura gli *anni esplorati*, non ogni passo del trascinamento. | `year`, `control` |
 | `sign_inspect` | Il puntatore resta su un'insegna per **600 ms**, oppure un tocco: archi della cronologia (`timeline`), catalogo (`catalog`), celle della treemap (`treemap`). Una volta per insegna e vista. | `sign` (il nome in `logos.csv`), `view` |
 | `photo_open` | La lightbox mostra una foto: aperta dalla striscia iniziale (`strip`), dall'archivio (`archive`) o raggiunta con le frecce (`browse`). Una volta per foto. | `photo` (nome del file), `from` |
-| `video_play` | Prima riproduzione di un `<video data-analytics-video="id">`. | `video` |
-| `video_progress` | Al 25, 50 e 75%, una volta ciascuno. | `video`, `percent` |
-| `video_complete` | Fine del video, una volta. | `video` |
+| `video_play` | Riproduzione di un `<video data-analytics-video="id">`, una volta per `trigger`. | `video`, `trigger` (`user`, `autoplay`) |
+| `video_progress` | Al 25, 50 e 75%, una volta ciascuno per `trigger`. | `video`, `percent`, `trigger` |
+| `video_complete` | Fine del video, una volta per `trigger`. | `video`, `trigger` |
+
+**Avvio volontario o automatico.** Una riproduzione è `user` solo se il lettore ha premuto,
+toccato o usato un tasto **sul video stesso** nei 1,5 secondi prima. Tutto il resto è
+`autoplay`: l'attributo `autoplay`, uno script che lo avvia allo scorrimento, una ripresa
+automatica.
+
+`navigator.userActivation` non viene usato, perché direbbe «sì» anche dopo un clic
+altrove nella pagina. Avanzamento e fine portano il `trigger` dell'ultima riproduzione.
+Così il completamento dei video scelti dal lettore si separa da quello dei video partiti
+da soli.
 
 Il video degli MM non è ancora nella pagina. Quando ci sarà, basta l'attributo
-`data-analytics-video="milan-me-bel-belee"` sul `<video>`. Se arriva come embed (YouTube,
-Vimeo) servirà un piccolo collegamento alla loro API che chiami gli stessi tre eventi. Il
-video di sfondo della facciata è automatico e resta escluso.
+`data-analytics-video="milan-me-bel-belee"` sul `<video>`. Per un video aggiunto dopo il
+caricamento si usa `LuciAnalytics.watchVideo(elemento)`. Se arriva come embed (YouTube,
+Vimeo) servirà un piccolo collegamento alla loro API che chiami gli stessi eventi con lo
+stesso `trigger`. Il video di sfondo della facciata è automatico e resta escluso.
 
 ### Navigazione
 
@@ -175,7 +233,51 @@ Né i testi, né i nomi, né le email, né i file entrano negli eventi.
 | Evento | Quando | Proprietà |
 |---|---|---|
 | `share` | «Condividi la pagina» dopo il voto, riuscito. Un annullamento del foglio di condivisione non conta. | `context` (`poll`), `method` (`native`, `clipboard`, `manual` se resta solo il link da copiare) |
-| `error` | Errore JavaScript, promessa rifiutata, immagine/video/script che non si carica. Al massimo **5 per visita**, ciascuno una volta. | `kind` (`js`, `promise`, `resource`), `source` (solo il nome del file), `message` (≤ 120 caratteri, senza URL né numeri lunghi) |
+| `error` | Errore JavaScript, promessa rifiutata, immagine/video/script/foglio di stile che non si carica. Al massimo **5 per visita**, ciascuna combinazione una volta. | `kind` (`js`, `promise`, `resource`), `code`, `origin` |
+
+**Errori: solo codici.** Il messaggio del browser e l'indirizzo del file vengono letti
+nella pagina per scegliere una categoria, e **mai inviati**: potrebbero contenere
+indirizzi, nomi o altro.
+
+- **`code` per JavaScript e promesse:**
+  - `type_error`, `reference_error`, `syntax_error`, `range_error`;
+  - `network_error` (una richiesta fallita);
+  - `abort_error`, `security_error`;
+  - `other_error`.
+- **`code` per le risorse:** `image`, `video`, `audio`, `script`, `stylesheet`,
+  `other_resource`.
+- **`origin`:**
+  - `app` per i file del progetto (`js/`, `css/`, `svg/`, `img/`, `video/`, `audio/`, i
+    dati);
+  - `vendor` per jsDelivr e Google Fonts;
+  - `other` per tutto il resto, come le estensioni del browser o gli script iniettati.
+
+  Le promesse sono `app` solo se lo stack mostra un nostro file.
+
+## Deduplicazione
+
+«Una volta» vale per la visita, cioè fino alla chiusura o al ricaricamento della pagina,
+e solo in memoria. Ecco che cosa viene deduplicato e su quale chiave:
+
+| Evento | Inviato | Chiave di deduplicazione |
+|---|---|---|
+| `page_view` | una volta | — (al caricamento) |
+| `section_view` | una volta per sezione | `section` |
+| `section_time` | **non deduplicato**: un evento per sezione a ogni uscita o pagina nascosta, con i secondi da allora | — (i pezzi si sommano) |
+| `year_select` | una volta per anno | `year` (qualunque `control`: conta il primo) |
+| `sign_inspect` | una volta per insegna e vista | `view` + `sign` |
+| `photo_open` | una volta per foto | `photo` (qualunque `from`: conta il primo) |
+| `video_play`, `video_complete` | una volta per video e trigger | `video` + `trigger` |
+| `video_progress` | una volta per quarto, video e trigger | `video` + `percent` + `trigger` |
+| `nav_click`, `outbound_click`, `notice_open` | **non deduplicati**: ogni clic | — |
+| `poll_answer_select` | una volta | — |
+| `poll_submit`, `poll_result` | ogni tentativo (un errore e poi un successo sono due tentativi) | — |
+| `contrib_open` | una volta per modulo | `path` |
+| `contrib_close` | ogni chiusura senza invio | — |
+| `contrib_invalid` | una volta per campo e modulo | `path` + `field` |
+| `contrib_submit`, `contrib_result` | ogni invio (si può inviare più di un contributo) | — |
+| `share` | ogni condivisione riuscita | — |
+| `error` | una volta per combinazione, massimo 5 per visita | `kind` + `code` + `origin` |
 
 ## Che cosa non viene raccolto
 
@@ -184,7 +286,9 @@ Né i testi, né i nomi, né le email, né i file entrano negli eventi.
 - **Tracciamento tra visite:** nessun identificativo di visitatore o sessione, nessun
   cookie e nessun `localStorage`. Le deduplicazioni valgono solo per la visita in corso.
 - **Indirizzi:** nessun URL completo, né di provenienza né negli errori. Solo il dominio
-  di provenienza e il percorso della pagina.
+  di provenienza, il percorso della pagina e i cinque `utm_*` ripuliti. Nessun altro
+  parametro dell'indirizzo.
+- **Messaggi d'errore:** nessuno. Solo codici predefiniti.
 - **Movimenti:** né la posizione esatta dello scroll né i movimenti del mouse.
 
 Le statistiche del provider (IP, user agent, paese) dipendono dal servizio scelto e vanno
@@ -196,9 +300,15 @@ descritte nell'informativa privacy, sezione «Statistiche di visita».
 - **Raggiungimento per sezione:** visite con `section_view` di una sezione / page view.
   Si può leggere come curva di abbandono lungo le 20 sezioni.
 - **Sezione più lontana raggiunta:** l'ultima `section_view` in ordine di pagina.
-- **Tempo attivo per sezione:** somma dei `seconds` per sezione / visite che l'hanno
-  raggiunta. Con Plausible, che non somma i numeri, si usa la distribuzione dei `bucket`.
-- **Tempo attivo totale:** somma di tutti i `section_time` della visita.
+- **Tempo attivo e di visibilità per sezione:** somma di `active_s` e di `visible_s` per
+  sezione / visite che l'hanno raggiunta. Con Plausible, che non somma i numeri, si usa la
+  distribuzione dei `bucket`.
+- **Lettura o osservazione senza gesti:** il rapporto `active_s` / `visible_s` per
+  sezione. Indica dove si guarda a lungo senza muoversi, e se il limite di 60 secondi va
+  rivisto.
+- **Tempo attivo totale:** somma di `active_s` di tutti i `section_time` della visita.
+- **Campagne:** page view e raggiungimento delle sezioni per `utm_source`, `utm_medium`,
+  `utm_campaign`.
 
 **Esplorazione**
 - **Uso dei controlli dell'anno:** quota di visite con almeno un `year_select`, e il
@@ -209,8 +319,9 @@ descritte nell'informativa privacy, sezione «Statistiche di visita».
   catalogo, cronologia e treemap dice quale vista invita di più a esplorare.
 - **Fotografie:** classifica di `photo_open.photo`, quota di visite che aprono l'archivio,
   quota di foto viste con le frecce (`browse`).
-- **Video:** play / visite che raggiungono la sezione `video`; completamento =
-  `video_complete` / `video_play`; abbandono ai quarti.
+- **Video:** play volontari (`trigger: user`) / visite che raggiungono la sezione
+  `video`; completamento = `video_complete` / `video_play` con lo stesso `trigger`;
+  abbandono ai quarti. Le partenze automatiche si contano a parte.
 
 **Navigazione**
 - **Uso dei menu:** quota di visite che usano la navigazione, per `menu`, e destinazioni
@@ -228,7 +339,8 @@ descritte nell'informativa privacy, sezione «Statistiche di visita».
 - **Condivisioni:** `share` / voti riusciti, per metodo.
 
 **Qualità**
-- **Errori tecnici:** `error` per tipo e file, e visite con almeno un errore.
+- **Errori tecnici:** `error` per `kind`, `code` e `origin`, e visite con almeno un
+  errore.
 
 ## Collegare un provider
 
@@ -273,13 +385,54 @@ function createPlausibleAdapter() {
 
 Da tenere presente:
 
-- **Page view:** entrambi la registrano da soli. `page_view` resta utile solo in `dev`, o
-  per `device` e `reduced_motion`. Si può inviarla come evento a parte, oppure tralasciarla.
+- **Versione:** inviare `v` almeno con `page_view`, oppure come proprietà `tv` di ogni
+  evento, per separare i dati quando la tassonomia cambia.
+- **Page view e indirizzi:** entrambi gli script registrano la page view da soli,
+  leggendo l'indirizzo della pagina. Prima del collegamento va verificato che cosa
+  conservano della query string.
+  - Se conservano più dei `utm_*`, l'adapter deve inviare la page view **a mano**, con un
+    indirizzo ricostruito da `path` più i soli `utm_*` di `page_view`. Le opzioni sono la
+    page view manuale di Plausible o l'esclusione della query di Umami, entrambe da
+    verificare. Così l'attribuzione per campagna funziona senza raccogliere gli altri
+    parametri.
+  - `page_view` resta comunque utile per `device` e `reduced_motion`, come evento a parte.
 - **Invio all'uscita:** `section_time` parte su `visibilitychange`/`pagehide`. L'adapter
   deve usare l'invio adatto all'uscita (`navigator.sendBeacon` o `keepalive`), che gli
   script di Umami e Plausible già usano.
 - **Limiti del provider:** controllare quante proprietà per evento e quanti eventi
   personalizzati ammette il piano scelto. Qui le proprietà sono al massimo 4 per evento.
+
+## Verifiche fatte (1 dicembre 2026, Chrome desktop)
+
+**Con input reali (mouse e rotella):**
+- **Scorrimento con la rotella:** le sezioni vengono raggiunte in ordine.
+- **Link interni della barra:** si raggiunge solo la sezione d'arrivo, non quelle
+  attraversate.
+- **Trascinamento della barra della cronologia (1999 → 1962):** un solo `year_select`, al
+  rilascio.
+- **Trascinamento della barra d3 del dock:** l'anno registrato coincide con quello
+  mostrato.
+- **Mouse sugli archi della cronologia:** una sosta registra `sign_inspect`, un passaggio
+  veloce no.
+
+**Con eventi simulati:**
+- **Tempi di visibilità e di attività**, compresi i limiti di 60 e 180 secondi. Per
+  provarli l'orologio della pagina è stato spostato in avanti, perché i timer di una
+  scheda in secondo piano vengono rallentati.
+- **Pagina nascosta.**
+- **Funnel di sondaggio e contributi.**
+- **Errori, `utm_*` e trigger dei video.**
+
+**Non verificato:**
+- **Tocco reale:** gli strumenti di test inviano solo eventi del mouse, anche emulando un
+  telefono. I percorsi `pointerType` `touch` sono provati con eventi simulati. Da
+  ricontrollare su un telefono vero con `?analytics-debug`.
+
+**Problema della pagina, non dell'analytics.** Al primo salto con un link interno verso
+una sezione lontana, i contenuti sopra si allungano durante lo scorrimento animato: foto in
+lazy loading senza dimensioni, catalogo costruito all'arrivo. La pagina si ferma così più in
+alto della destinazione: «Catalogo» ha portato al capitolo 6. L'analytics registra
+correttamente dove si trova il lettore.
 
 ## Verificare in locale
 
