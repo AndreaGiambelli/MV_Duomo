@@ -1,18 +1,24 @@
 # Backend — architettura
 
-Stato al 2 dicembre 2026: **fondamenta, verificate in locale su Supabase reale e nel
-runtime Cloudflare**.
+Stato al 2 dicembre 2026: **adapter PostgreSQL via Hyperdrive, ruoli dedicati per modulo,
+verificati in locale su Supabase reale e nel runtime Cloudflare.**
 
-- **Endpoint:** solo `/api/health`.
+- **Endpoint pubblici:** solo `/api/health`.
 - **Moduli:** Participation, Contributions, Research Analytics non implementati e spenti.
-- **Database remoto:** nessuno collegato; nessuna migration applicata fuori dal locale.
-- **Autenticazione:** l'architettura backend → database è **raccomandata ma non ancora
-  approvata** ([backend-security.md](backend-security.md)).
+- **Database remoto:** nessuno collegato; nessuna migration remota; nessuna
+  configurazione Hyperdrive remota.
+- **Autenticazione backend → database:** direzione E approvata (ruoli PostgreSQL dedicati,
+  Hyperdrive, nessuno schema applicativo esposto dal Data API).
+- **Privacy:** requisito «banner-free by design»
+  ([backend-privacy-by-design.md](backend-privacy-by-design.md)).
 
 Documenti collegati:
 
-- [backend-security.md](backend-security.md) — sicurezza, privacy, alternative di
-  autenticazione, log, backup;
+- [backend-security.md](backend-security.md) — privilegi, ambienti, log, backup;
+- [backend-privacy-by-design.md](backend-privacy-by-design.md) — cookie, memorizzazione,
+  identificativi; scheda obbligatoria per modulo;
+- [backend-hyperdrive-setup.md](backend-hyperdrive-setup.md) — passi remoti, limiti,
+  consumi, rotazione;
 - [backend-local-environment.md](backend-local-environment.md) — strumenti, versioni,
   comandi;
 - [backend-schema-proposal.md](backend-schema-proposal.md) — bozza di schema dei moduli;
@@ -24,27 +30,28 @@ Documenti collegati:
 ## In una riga
 
 Il sito statico resta com'è (`scripts/build.py` → `dist/`). Le Cloudflare Pages Functions
-in `functions/` rispondono solo sotto `/api/`. Il codice comune sta in `backend/`. Il
-database è Supabase PostgreSQL, raggiungibile solo dal backend. I visitatori non hanno
-account.
+in `functions/` rispondono solo sotto `/api/`. Ogni modulo parla con PostgreSQL (Supabase)
+tramite il **proprio** binding Hyperdrive, con il **proprio** ruolo, e può solo eseguire
+le funzioni del **proprio** schema. I visitatori non hanno account e non contattano mai
+Supabase.
 
 ## Struttura
 
 ```
 functions/api/                Pages Functions: _middleware.js, health.js, [[path]].js
-backend/shared/               http, config, validate, supabase (adapter), log: solo Web API
+backend/shared/               http, config, validate, postgres (adapter), log
 backend/modules/              participation, contributions, research-analytics: manifest e README
 supabase/
-  config.jsonc                Supabase locale (CLI 3.4.0), vedi local environment
-  migrations/                 migration versionate; oggi solo 20261202090000_foundations.sql
+  config.jsonc                Supabase locale (CLI 3.4.0)
+  migrations/                 20261202090000_foundations.sql, 20261202130000_module_roles.sql
   proposals/                  bozze mai applicate
-tests/backend/                test unitari: npm test (nessuna dipendenza, nessuna VM)
-tests/local/                  test su Supabase locale reale e Wrangler: npm run test:local
-wrangler.toml                 configurazione Pages (fonte di verità per i deployment del branch)
-devtools/                     Wrangler e Supabase CLI (dipendenze di sviluppo, fuori dalla build)
-scripts/local-env/            install-tools.sh (Colima, Lima, Docker CLI), env.sh
-scripts/dev-api.mjs           server Node leggero (senza VM), per i test unitari
-package.json                  radice: script, nessuna dipendenza
+tests/backend/                test unitari: npm test (nessuna VM)
+tests/local/                  Supabase locale reale e Wrangler: npm run test:local
+wrangler.toml                 configurazione Pages e binding Hyperdrive locali
+package.json, package-lock.json   una sola dipendenza di produzione: pg 8.23.1
+devtools/                     Wrangler e Supabase CLI (sviluppo, fuori dalla build)
+scripts/local-env/            install-tools.sh, env.sh, provision-local-roles.sh
+scripts/dev-api.mjs           server Node leggero per i test unitari (senza database)
 ```
 
 Il frontend non è stato modificato.
@@ -52,137 +59,156 @@ Il frontend non è stato modificato.
 ## Una richiesta, dall'inizio alla fine
 
 1. **Pages** esegue `functions/api/_middleware.js` solo per `/api/*`.
-2. **Il middleware:**
-   - rifiuta il preflight CORS e le scritture provenienti da altri siti;
-   - legge e valida la configurazione (`loadConfig(env)`);
-   - assegna un `requestId` casuale.
-3. **La rotta:**
-   - controlla il metodo;
-   - legge il corpo con un limite (16 KB);
-   - lo valida con uno schema esplicito;
-   - controlla l'interruttore della funzionalità;
-   - chiama il database solo tramite le funzioni dichiarate nel manifest del modulo.
-4. **La risposta:**
-   - ogni errore diventa `{ ok: false, error: { code, message } }` con un messaggio fisso;
-   - il middleware aggiunge gli header di sicurezza e una riga di log a campi fissi.
+2. **Il middleware:** rifiuta preflight CORS e scritture da altri siti; legge e valida la
+   configurazione (`loadConfig(env)`); assegna un `requestId` casuale.
+3. **La rotta:** controlla metodo, dimensione e schema del corpo; controlla
+   l'interruttore; ottiene il database del modulo da `config.databases[modulo]` (presente
+   solo se il modulo è acceso e il binding è valido); chiama solo le funzioni dichiarate
+   nel manifest con `createModuleDatabase(...).call(fn, params)`.
+4. **La risposta:** ogni errore diventa `{ ok: false, error: { code, message } }` con un
+   messaggio fisso; il middleware aggiunge gli header di sicurezza e una riga di log a
+   campi fissi.
 
-Codici d'errore: `bad_request` (400, con il nome del campo), `forbidden_origin` (403),
-`not_found` (404), `method_not_allowed` (405), `payload_too_large` (413),
-`unsupported_media_type` (415), `rate_limited` (429), `disabled`, `upstream_unavailable`
-(502/503), `internal` (500).
+Codici d'errore: `bad_request` (400), `forbidden_origin` (403), `not_found` (404),
+`method_not_allowed` (405), `payload_too_large` (413), `unsupported_media_type` (415),
+`rate_limited` (429), `disabled`, `upstream_unavailable` (502/503), `internal` (500).
+
+## Adapter del database (`backend/shared/postgres.js`)
+
+- **Driver:** node-postgres (`pg`) **8.23.1**, versione esatta, con `package-lock.json`.
+  Hyperdrive richiede `pg` ≥ 8.16.3. Nessun ORM, nessun query builder.
+  - Scelto rispetto a `postgres` (Postgres.js), l'altro driver documentato da Cloudflare
+    per Hyperdrive: è il più diffuso, puro JavaScript, con API a query parametrizzate
+    esplicite; 14 pacchetti in tutto, nessuna vulnerabilità nota (`npm audit`).
+- **Un client per richiesta:** il pool lo tiene Hyperdrive; il client si chiude a fine
+  richiesta (con `waitUntil`, senza ritardare la risposta).
+- **Solo funzioni, solo parametri:** il testo SQL è sempre
+  `select <schema>.<funzione>($1, …, $n) as result`. Schema e nome della funzione vengono
+  dalle liste del modulo e rispettano `^[a-z][a-z0-9_]{0,62}$`; i valori sono sempre
+  parametri. Test con tentativi di SQL injection, contro il database reale.
+- **Un modulo, un ruolo:** il binding deve collegarsi come `mv_<modulo>_backend` (o
+  `mv_<modulo>_backend.<ref>` tramite il session pooler); altrimenti nessuna
+  connessione.
+- **Errori:** connessione fallita → 503; errore SQL → 502, oppure 503 per le classi
+  `08`/`53`/`57` (connessione, risorse, timeout). Nei log solo l'evento e il codice
+  SQLSTATE a cinque caratteri, mai messaggi, valori, host o utenti.
+- **Timeout:** 5 s di connessione e di query lato client; `statement_timeout` del ruolo 5 s
+  (3 s per gli analytics); `idle_in_transaction_session_timeout` 10 s.
+- **Workerd:** `pg` usa i socket TCP di `nodejs_compat`, attivo di default dalla
+  compatibility date 2026-08-04. Con 2026-12-01 non serve alcun flag (test: con
+  2026-08-03 il bundle non si costruisce).
+
+Il vecchio adapter Data API (`backend/shared/supabase.js`) è stato rimosso; la sua storia
+resta in git (commit `3e2244a`, `7023bb3`).
+
+## Database: ruoli e schemi per modulo
+
+Migration `20261202130000_module_roles.sql`:
+
+| | Participation | Contributions | Research Analytics |
+|---|---|---|---|
+| Schema privato | `participation` | `contributions` | `research_analytics` |
+| Owner (`NOLOGIN NOINHERIT`) | `mv_participation_owner` | `mv_contributions_owner` | `mv_research_analytics_owner` |
+| Backend (`LOGIN NOINHERIT NOBYPASSRLS`) | `mv_participation_backend` | `mv_contributions_backend` | `mv_research_analytics_backend` |
+| `CONNECTION LIMIT` | 6 | 4 | 4 |
+| `statement_timeout` | 5 s | 5 s | 3 s |
+| Binding | `HYPERDRIVE_PARTICIPATION` | `HYPERDRIVE_CONTRIBUTIONS` | `HYPERDRIVE_RESEARCH_ANALYTICS` |
+
+- Il backend ha **solo** `USAGE` sul proprio schema ed `EXECUTE` su funzioni concesse una
+  per una (oggi `ping()`). Nessun privilegio su tabelle.
+- `search_path` vuoto per i ruoli backend: ogni riferimento è qualificato.
+- Funzioni `SECURITY INVOKER` per default; `SECURITY DEFINER` solo dove serve leggere o
+  scrivere tabelle che il backend non vede, sempre possedute dall'owner (mai da
+  `postgres`, che ha `BYPASSRLS`) e con `search_path` fissato.
+- Nessuna password nelle migration: il provisioning è manuale
+  ([backend-hyperdrive-setup.md](backend-hyperdrive-setup.md)).
+- Il Data API non espone nessuno schema applicativo (`supabase/config.jsonc`:
+  `api.schemas = ["graphql_public"]`; sul progetto ospitato da verificare).
 
 ## `/api/health`
 
 `GET`/`HEAD`, sempre `{"ok":true,"data":{"status":"ok"}}` con `no-store`. Non tocca il
-database e non rivela ambiente, versione, configurazione o funzionalità.
-
-È verificato in Wrangler:
-- risposta identica con configurazione valida, invalida, con chiavi privilegiate e con
-  il database irraggiungibile;
-- nessuna verifica pubblica della connessione al database.
+database e non rivela ambiente, versione, configurazione o funzionalità. Verificato in
+Wrangler con configurazioni valide e non valide e con il database irraggiungibile.
 
 ## Moduli
 
-| Modulo | Interruttore (`MV_FEATURES`) | Rotte previste | Schema (raccomandato) |
+| Modulo | Interruttore (`MV_FEATURES`) | Rotte previste | Schema |
 |---|---|---|---|
 | Participation | `participation` | `GET /api/participation/poll`, `POST /api/participation/vote` | `participation` |
 | Contributions | `contributions` | `POST /api/contributions/uploads`, `POST /api/contributions` | `contributions` |
 | Research Analytics | `research_analytics` | `POST /api/analytics/events` | `research_analytics` |
 
-**Indipendenza:**
-- import solo da `backend/shared/`;
-- funzioni del database solo dal proprio manifest;
-- schema, credenziale e interruttore propri;
-- nessuna chiave in comune con gli altri moduli (verificato da test).
+**Indipendenza:** import solo da `backend/shared/`; funzioni del database solo dal proprio
+manifest; schema, ruolo, binding, limite di connessioni e interruttore propri. Verificato
+da test strutturali, sul database e in Wrangler.
 
-**Punti di aggancio del frontend** (quando i moduli esisteranno):
-- `createRemoteAdapter()` in `js/participation-service.js`;
-- un adapter `send()` in `js/analytics.js`;
-- `js/environment.js` resta: online solo `live` o `disabled`.
+**Prima di implementare un modulo:** la sua scheda in
+[backend-privacy-by-design.md](backend-privacy-by-design.md) (cookie, memorizzazione,
+terze parti, dati, identificativi, ricostruibilità, alternative aggregate).
 
 ## Configurazione e variabili
 
 Validata in `backend/shared/config.js`, **fail-closed**: qualunque problema spegne tutte
 le funzionalità. I problemi sono solo codici, mai valori.
 
-| Variabile | Dove | Valori | Segreta |
+| Nome | Dove | Valori | Segreto |
 |---|---|---|---|
-| `MV_ENV` | `wrangler.toml` per ambiente (`[vars]`, `[env.preview.vars]`, `[env.production.vars]`); `.dev.vars` in locale | `development`, `preview`, `production` | no |
-| `MV_FEATURES` | non definita (tutto spento) | elenco: `participation`, `contributions`, `research_analytics` | no |
-| `SUPABASE_URL`, `SUPABASE_KEY` | solo in locale, verso il Supabase locale. **Da sostituire** se verrà approvata la raccomandazione (credenziali in Hyperdrive) | `http://127.0.0.1:54321`; chiave publishable locale | la chiave: trattata come segreta |
+| `MV_ENV` | `wrangler.toml` per ambiente; dashboard per il branch `production` (impostato) | `development`, `preview`, `production` | no |
+| `MV_FEATURES` | assente ovunque (tutto spento) | `participation`, `contributions`, `research_analytics` | no |
+| `HYPERDRIVE_*` | binding: in locale da `wrangler.toml` + variabili `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_*`; remoti non ancora creati | oggetto binding | la password vive solo in Hyperdrive |
+| `SUPABASE_URL`, `SUPABASE_KEY` | **non più usate**: se presenti, configurazione non valida | — | — |
 
-**Database ammessi per ambiente**, controllati nel codice oltre che nell'infrastruttura:
+**Database per ambiente:**
 
-| Ambiente | Database ammesso |
-|---|---|
-| `development` | solo Supabase locale |
-| `preview` | solo progetti in `STAGING_SUPABASE_REFS` (vuoto: nessuno) |
-| `production` | solo progetti in `PRODUCTION_SUPABASE_REFS` (vuoto: nessuno) |
+| Ambiente | Ammesso | Come è garantito |
+|---|---|---|
+| `development` | Supabase locale | id Hyperdrive segnaposto in `wrangler.toml`; stringhe di connessione locali solo in variabili d'ambiente sul Mac |
+| `preview` | **nessuno** | `[env.preview] hyperdrive = []`; il codice rifiuta qualunque binding con `MV_ENV=preview` |
+| `production` | Supabase `le-luci-in-duomo` | `[env.production] hyperdrive = []` finché non approvi; poi solo gli id remoti in quell'ambiente |
 
-Dettagli in [backend-security.md](backend-security.md).
+**Limite verificato:** dall'interno del Worker un binding locale e uno remoto sono
+indistinguibili (entrambi `<id>.hyperdrive.local:5432`, Wrangler fa da proxy). Il codice
+verifica che sia un vero binding Hyperdrive del ruolo giusto e che le anteprime non ne
+abbiano; la separazione locale/remoto è garantita dalla configurazione, non dal codice.
 
-## `wrangler.toml` e fonte di verità
+## `wrangler.toml` e dashboard: precedenza
 
-- **Contenuto:** `pages_build_output_dir = "dist"`, `compatibility_date = "2026-11-27"`
-  (nessun flag), `MV_ENV` per ambiente, nessun segreto.
-- **Fonte di verità:** per ogni deployment costruito da un branch che contiene il file
-  (`duomo-2026` e le sue anteprime), Pages prende quei campi dal file e la dashboard li
-  mostra in sola lettura.
-- **Branch `production`:** è il placeholder e non ha il file, quindi i suoi deployment
-  usano ancora la dashboard finché il file non vi arriva.
-- **Restano nella dashboard:**
-  - comando di build e cartella di output;
-  - i secret, mai nel file.
-- **Compatibility date:** 2026-11-27, la data più recente supportata dal runtime locale
-  fissato (workerd 1.20261127.1). Vale identica in locale, Preview e Production, e cambia
-  solo con un commit.
-- **Variabili:** i blocchi `vars` non si ereditano, quindi ogni ambiente le ripete tutte.
-
-## Adapter del database: stato e raccomandazione
-
-- **Oggi:** `backend/shared/supabase.js` chiama funzioni nello schema `api` tramite il Data
-  API, con la chiave publishable. Funziona, ed è verificato in Wrangler contro il Supabase
-  locale.
-- **Il problema:** il database reale ha confermato che **chiunque abbia la chiave
-  publishable può chiamare le stesse funzioni** (oggi solo `api.ping()`, innocua). Questa
-  architettura **non soddisfa** il requisito che il backend sia l'unica via.
-- **Raccomandazione, in attesa di approvazione:** un ruolo PostgreSQL `LOGIN` dedicato per
-  modulo, con soli `EXECUTE` sulle funzioni del modulo, e connessioni tramite Cloudflare
-  Hyperdrive. Nessuno schema applicativo esposto dal Data API. Il confronto completo è in
-  [backend-security.md](backend-security.md).
-- **Cosa non è ancora cambiato:**
-  - l'adapter;
-  - la migration delle fondamenta, che crea `api` e concede `api.ping()` ad `anon`.
-
-  Cambieranno dopo l'approvazione, insieme all'esposizione degli schemi in
-  `supabase/config.jsonc`.
+- **Branch che contengono il file** (`duomo-2026` e le sue anteprime): Pages prende dal
+  file `compatibility_date`, variabili, binding e cartella di output; la dashboard li
+  mostra in sola lettura e i suoi valori per quei campi non si applicano.
+- **Branch `production`** (senza file): usa la dashboard. Impostati da te: `MV_ENV` e
+  compatibility date `2026-12-01`, identici al file.
+- **Restano sempre in dashboard:** comando di build, secret.
+- I blocchi `vars` e `hyperdrive` **non si ereditano**: ogni ambiente li ripete.
+- **Compatibility date:** `2026-12-01` ovunque, nessun flag. Il runtime locale fissato
+  (Wrangler 4.170.0, workerd 1.20261129.1) supporta date fino al 2026-11-29 e usa quella:
+  scarto noto, nessuna differenza rilevante per il nostro codice tra le due date.
 
 ## Sviluppo e test in locale
 
-Comandi e versioni sono in
-[backend-local-environment.md](backend-local-environment.md). In breve:
-- `npm test`: unitari, nessuna VM;
-- `npm run test:local`: migration riproducibili, privilegi, Data API con credenziali
-  pubbliche, separazione con ruolo dedicato, adapter in Wrangler.
+Comandi e versioni: [backend-local-environment.md](backend-local-environment.md).
+- `npm test`: unitari, nessuna VM (38 test);
+- `npm run test:local`: migration riproducibili, ruoli e privilegi, login reali,
+  adapter contro il database, Data API, Wrangler con i binding Hyperdrive simulati, bundle
+  senza credenziali (21 test).
 
 ## Impatto sul sito statico
 
-- **`dist/`:** invariata. La build esclude `functions/`, `backend/`, `supabase/`,
-  `tests/`, `package.json` (test dedicato).
-- **Functions:** girano solo per `/api/*`; pagine e asset non passano dal codice.
-- **Bundle:** 23,7 KB, compilato da Wrangler.
-- **`npm install` di Cloudflare:** riguarda la sola radice, senza dipendenze (`devtools/`
-  non viene installato).
+- **`dist/`:** invariata. La build copia solo un elenco chiuso di file pubblici: niente
+  `functions/`, `backend/`, `supabase/`, `tests/`, `package.json`, `node_modules/` (test
+  dedicato).
+- **Functions:** solo per `/api/*`; pagine e asset non passano dal codice.
+- **`npm install` di Cloudflare:** installa ora `pg` (radice) per il bundle delle
+  Functions; `devtools/` non viene installato.
 - **Branch `production`:** non toccato.
 
 ## Decisioni aperte
 
-1. **Autenticazione backend → database:** raccomandazione E (Hyperdrive e ruoli dedicati)
-   oppure D.
-2. **Esposizione degli schemi** nel Data API, che dipende dal punto 1. Proposta: nessuno
-   schema applicativo.
-3. **Sondaggio:** deduplica, Turnstile, soglia minima
-   ([proposta](backend-poll-proposal.md)).
-4. **Retention, contributi, upload** (chiavi S3 dello Storage?) e identificativi
-   analytics: decisioni separate.
-5. **Cloudflare Access** sulle anteprime e **Cloudflare Web Analytics**.
+1. **Remoto:** migration, password, configurazioni Hyperdrive (guida pronta).
+2. **Connessione:** diretta IPv6 o session pooler (da provare alla creazione).
+3. **Sondaggio:** implementazione dopo l'approvazione dell'adapter
+   ([proposta](backend-poll-proposal.md)): Turnstile sì/no, durata del cookie, pepper.
+4. **Analytics:** eventi o soli contatori aggregati; budget di richieste.
+5. **Contributi e upload, retention:** decisioni separate.
+6. **Audit tecnico e normativo** prima del lancio.

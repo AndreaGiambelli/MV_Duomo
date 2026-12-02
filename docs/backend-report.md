@@ -1,194 +1,125 @@
-# Backend — Security Review & Local Integration: report (2 dicembre 2026)
+# Backend — Hyperdrive Integration & Backend Security: report (2 dicembre 2026)
 
-Commit **locali** su `duomo-2026`, **non pushati**. Nessun modulo applicativo
-implementato.
+Commit **locali** su `duomo-2026`, **non pushati**. Nessuna connessione a Supabase remoto,
+nessuna configurazione Hyperdrive remota, nessuna migration remota, nessuna credenziale di
+produzione, nessuna modifica a `production`, `master` o DNS, nessuna funzionalità pubblica
+attivata. Sondaggio non implementato (solo documentato).
 
-La fase precedente (fondamenta) è descritta in
-[backend-architecture.md](backend-architecture.md).
+Le fasi precedenti (fondamenta, security review) sono nella storia git di questo file.
 
-## 1. Strumenti locali ed eventuali interventi richiesti
+## 1. Cosa è cambiato
 
-**Macchina:** Apple M1 Pro (arm64), 10 core, 32 GB, 369 GB liberi, macOS 26.5.2. Prima di
-questa fase non c'erano runtime per container né Homebrew.
-
-| Strumento | Versione | Installato in |
+| Area | Prima | Ora |
 |---|---|---|
-| Wrangler (workerd 1.20261127.1) | 4.169.1 | `devtools/` (npm, dipendenza di sviluppo) |
-| Supabase CLI | 3.4.0 | `devtools/` |
-| Colima (runtime container) | 0.10.3 | `.tools/` (binari verificati SHA-256) |
-| Lima | 2.3.0 | `.tools/` |
-| Docker CLI | 29.10.1 | `.tools/` |
-| Docker Engine nella VM | 29.5.2 | VM Colima `mv-duomo` (4 CPU, 6 GB) |
+| Adapter | `backend/shared/supabase.js`: Data API con chiave publishable, funzioni in `api` concesse ad `anon` (aggirabile) | `backend/shared/postgres.js`: `pg` 8.23.1 via binding Hyperdrive, un ruolo per modulo, solo funzioni dichiarate, solo parametri. Vecchio adapter rimosso con `git rm` (storia in `3e2244a`, `7023bb3`) |
+| Migration | schema `api`, `api.ping()` ad `anon` | `foundations`: solo privilegi predefiniti chiusi. Nuova `module_roles`: 3 schemi privati, 3 owner `NOLOGIN`, 3 backend `LOGIN` minimi, `ping()` per modulo, nessuna password |
+| Data API | esponeva `api` | nessuno schema applicativo (`config.jsonc`) |
+| Configurazione | `SUPABASE_URL`/`KEY`, elenchi di project ref | binding `HYPERDRIVE_*` per modulo; vecchie variabili rifiutate; fail-closed |
+| `wrangler.toml` | data 2026-11-27 | 2026-12-01, nessun flag, 3 binding locali, `hyperdrive = []` in preview e production |
+| Dipendenze | radice senza dipendenze | `pg` 8.23.1 (14 pacchetti, 0 vulnerabilità), lockfile |
+| Tooling locale | Wrangler 4.169.1 | 4.170.0 (workerd 1.20261129.1); `provision-local-roles.sh` |
+| Documenti | — | nuovi: [backend-hyperdrive-setup.md](backend-hyperdrive-setup.md), [backend-privacy-by-design.md](backend-privacy-by-design.md); aggiornati tutti gli altri |
 
-- **Scelta del runtime:** Colima. È gratuito e open source, non richiede privilegi né
-  `sudo`, e le versioni sono fissate. Docker Desktop e OrbStack sono licenze o
-  installazioni con componenti privilegiati.
-- **Cosa non è stato installato:**
-  - nulla globalmente, nessuna modifica privilegiata, nessun servizio a pagamento;
-  - nessuna dipendenza aggiunta al frontend o alla radice.
-- **Installazioni a carico tuo: nessuna.**
-- **Riproduzione:** comandi in
-  [backend-local-environment.md](backend-local-environment.md).
+## 2. Test eseguiti
 
-## 2. Confronto delle alternative di autenticazione backend → database
+**`npm test` (unitari, Node, nessuna VM): 38 superati, 0 falliti.**
+- configurazione: politica per ambiente, solo veri binding Hyperdrive, ruolo del modulo
+  (anche nella forma del session pooler, nient'altro), 13 configurazioni incoerenti tutte
+  spente, nessuna credenziale in `JSON.stringify` o nei codici di problema, oggetto
+  congelato;
+- adapter con client finto: SQL `select schema.fn($1…)`, valori separati, nomi validati,
+  funzioni non dichiarate rifiutate, binding di un altro ruolo rifiutato, 503/502 per
+  classe SQLSTATE, client sempre chiuso (anche se la connessione fallisce: **bug trovato
+  e corretto** dal test), nessun segreto o messaggio nei log;
+- API: `/api/health` identico con ogni configurazione, CORS, 404, log a campi fissi;
+- struttura: moduli indipendenti; `pg` importato solo dall'adapter; unica dipendenza
+  fissata; migration senza grant a ruoli del Data API, senza password, `BYPASSRLS` o
+  superuser; nessun segreto nei file tracciati (anche stringhe di connessione con
+  password); file locali ignorati da git; build statica senza file del backend.
 
-Il confronto completo è in [backend-security.md](backend-security.md). In sintesi:
-
-| | Aggirabile da un visitatore? | Privilegi | Dipendenze | Giudizio |
-|---|---|---|---|---|
-| A. Publishable key + funzioni concesse ad `anon` (attuale) | **sì** (verificato) | quelli di `anon` | 0 | non accettabile |
-| B. Secret key (`service_role`) | no | globali, `BYPASSRLS` | 0 | ultima risorsa |
-| C. JWT con ruolo dedicato firmato dal backend | no | ma chi firma può firmare `service_role` | 0 | scartata |
-| D. Ruolo Postgres dedicato via pooler | no | minimi, per modulo | driver Postgres, `nodejs_compat` | valida |
-| **E. Come D, via Cloudflare Hyperdrive** | no | minimi, per modulo | come D, più binding | **raccomandata** |
-
-## 3. Architettura raccomandata (da approvare)
-
-- **Ruoli per modulo:**
-  - uno schema privato per modulo, posseduto da un ruolo `NOLOGIN`;
-  - funzioni SECURITY DEFINER possedute da quel ruolo, mai da `postgres` (che ha
-    `BYPASSRLS`), con `search_path` vuoto;
-  - un ruolo `LOGIN` del backend per modulo, con solo `USAGE` sullo schema ed `EXECUTE`
-    sulle sue funzioni.
-- **Connessioni:** tramite una configurazione Hyperdrive per modulo. Le credenziali stanno
-  in Hyperdrive, non nelle variabili Pages né nel codice.
-- **Nessuno schema applicativo esposto dal Data API.** La chiave publishable non serve al
-  backend.
-- **Storage:** probabilmente chiavi S3 con un unico bucket privato e URL firmati brevi,
-  da decidere con i contributi.
-
-**Perché:**
-- è l'unica opzione con una credenziale segreta **e** a privilegi minimi;
-- toglie di mezzo il Data API per i dati applicativi;
-- isola i moduli anche nelle credenziali;
-- è testabile per intero in locale.
-
-Il prototipo dei privilegi è verificato su Supabase locale reale (fixture, test 4).
-
-**Costi:**
-- un driver come dipendenza di produzione;
-- il flag `nodejs_compat`;
-- il limite di Hyperdrive Free (100.000 query al giorno), da stimare sugli analytics.
-
-**L'adapter non è stato modificato**, come richiesto; serve la tua approvazione.
-
-## 4. Test effettivamente eseguiti
-
-**`npm test` (unitari, Node): 36 superati, 0 falliti.** Coprono:
-- configurazione fail-closed (15 casi incoerenti);
-- database ammessi per ambiente;
-- limiti, origine, errori fissi, validazione;
-- API e log;
-- adapter contro un finto Data API (compreso un redirect non seguito);
-- moduli indipendenti;
-- nessun segreto nei file tracciati;
-- build statica senza file del backend.
-
-**`npm run test:local` (Supabase locale reale + Wrangler): 15 superati, 0 falliti.**
+**`npm run test:local` (Supabase locale reale + Wrangler): 21 superati, 0 falliti.**
 
 | # | Verifica | Esito |
 |---|---|---|
-| 1 | Migration da database pulito, due volte, schema e privilegi predefiniti identici | ✔ |
-| 2a | Nessun privilegio di `anon`/`authenticated`/`PUBLIC` su tabelle, viste, sequenze nostre | ✔ |
-| 2b | Nessun `CREATE` su `api`/`public`; `USAGE` su `api` solo ad `anon` | ✔ |
-| 2c | `anon` esegue solo `api.ping()`; `authenticated` e `PUBLIC` nulla | ✔ |
-| 2d | Privilegi predefiniti: oggetti creati dopo da `postgres` chiusi ad `anon`, `authenticated`, `PUBLIC` | ✔ |
-| 2e | Nessuna SECURITY DEFINER senza `search_path` in `api` | ✔ |
-| 3a | Data API con publishable key e JWT `anon`: raggiungibile **solo** `api.ping()`. **È la prova che l'architettura A è aggirabile** | ✔ (vulnerabilità documentata) |
-| 3b | Schemi non esposti (`public`, `auth`, `storage`, privati) rifiutati | ✔ |
-| 3c | Iscrizione e accesso anonimo rifiutati | ✔ |
-| 3d | Storage: nessun bucket visibile o creabile con la chiave pubblica | ✔ |
-| 3e | GraphQL non rivela tabelle | ✔ |
-| 4 | Ruolo backend dedicato: esegue solo la sua funzione. Negati: tabella, scrittura, `api.ping`, creare oggetti, `SET ROLE` (owner, anon, postgres), `auth.users`, `storage.objects`. Owner senza login; password sbagliata rifiutata; `anon` e `authenticated` (SQL e Data API) non raggiungono né funzione né dati | ✔ |
-| W1 | Wrangler (workerd) + Supabase locale: `/api/health`, adapter end-to-end (`api.ping()` → `ok`), 404 JSON, sito statico; Wrangler non stampa la chiave | ✔ |
-| W2 | Wrangler: secret key e `service_role` rifiutate → tutto spento, health invariato, chiavi non stampate | ✔ |
-| W3 | Wrangler: `/api/health` invariato con il database irraggiungibile | ✔ |
+| 1 | Migration da database pulito, due volte, stesso hash (schemi, ruoli, ACL predefinite); `api` non esiste | ✔ |
+| 2a | Attributi, limiti e impostazioni dei 6 ruoli | ✔ |
+| 2b | Appartenenze: backend membri di nulla; nessun ruolo della piattaforma raggiunge `mv_*`; `postgres` solo ADMIN sui backend | ✔ |
+| 2c | Schemi: owner corretto, `USAGE` solo al backend del modulo, nulla ad altri | ✔ |
+| 2d | `ping()` eseguibile solo dal proprio backend; nessun SECURITY DEFINER; `search_path` fissato | ✔ |
+| 2e | Privilegi predefiniti: oggetti futuri chiusi a tutti | ✔ |
+| 3a | Prima del provisioning nessuna password e nessun login | ✔ |
+| 3b | Login reali: proprio `ping`, non quello degli altri moduli; password errata rifiutata | ✔ |
+| 3c | Tabella del proprio schema non leggibile; nessuna creazione; `SET ROLE`/`SET SESSION AUTHORIZATION` negati; `auth`, `storage`, `vault`, `pg_read_file`, `COPY` negati; nome non qualificato non trovato; `GRANT` a `anon` senza effetto | ✔ |
+| 4a | Adapter da Node contro il database: SQL injection restituita come testo, tabella intatta | ✔ |
+| 4b | Adapter: password errata 503, funzione di un altro schema 502, database irraggiungibile 503 | ✔ |
+| 5a | Data API con 4 chiavi su 8 schemi: nulla raggiungibile; OpenAPI e GraphQL non nominano i moduli | ✔ |
+| 5b | JWT contraffatti con ruolo `mv_*` o `postgres`: rifiutati (controllo positivo con `anon`) | ✔ |
+| 5c–d | Niente iscrizioni né accessi anonimi; nessun bucket | ✔ |
+| W1 | Wrangler + 3 binding Hyperdrive simulati: ogni modulo raggiunge il proprio schema; adapter con il binding di un altro modulo rifiutato | ✔ |
+| W2 | Moduli spenti senza `MV_FEATURES`; binding come `postgres` o come un altro modulo → tutto spento; password errata → 503 | ✔ |
+| W3 | `/api/health` indipendente dal database; database irraggiungibile → 503, log senza indirizzo né ruolo | ✔ |
+| W4 | Preview rifiuta ogni binding; in production locale e remoto sono indistinguibili (limite documentato) | ✔ |
+| W5 | `nodejs_compat`: con data 2026-08-03 il bundle non si costruisce; il file non ha flag | ✔ |
+| W6 | Bundle delle Functions costruito: nessuna password, nessuna stringa di connessione; output di Wrangler senza password | ✔ |
 
-**Altre verifiche:**
-- **Bundle:** le Functions compilano con Wrangler (23,7 KB).
-- **Credenziali:** nessuna delle 7 credenziali locali compare nei file del repository
-  (controllo in memoria).
+## 3. Non eseguito / richiede l'Hyperdrive remoto
 
-**Correzioni fatte grazie a questi test:**
-1. **`redirect` dell'adapter.** Nel runtime Cloudflare `fetch(..., { redirect: "error" })`
-   fa fallire ogni chiamata. Ora l'adapter usa `"manual"` e tratta ogni 3xx come errore;
-   aggiunto un test.
-2. **Database per ambiente nel codice:**
-   - `development` solo locale;
-   - `preview` solo staging, `production` solo produzione, con elenchi vuoti: oggi nessun
-     database ospitato è raggiungibile da alcun ambiente.
+- Connessione reale da Hyperdrive a Supabase: diretta IPv6 (piano Free) o session pooler.
+- Pooling, TLS verso l'origine, comportamento con caching disattivato.
+- Forma dell'host dei binding remoti (atteso `<id>.hyperdrive.local`; se diverso, il
+  codice li rifiuta: fail-closed).
+- Permessi della piattaforma sul progetto ospitato (query pronte nella guida, passo 2).
+- Esposizione degli schemi sul progetto ospitato.
+- Conteggio reale delle query nella dashboard; latenza da Production.
+- Compatibility date 2026-12-01 eseguita davvero (in locale si usa 2026-11-29).
+- Build di Cloudflare con `npm ci` della radice (bundle con `pg`): al primo push.
 
-## 5. Test non eseguiti e blocker
+## 4. Decisioni prese
 
-- **Hyperdrive e driver Postgres:** non provati. Richiedono l'approvazione della
-  raccomandazione: una dipendenza nuova e un prototipo.
-- **Runtime Cloudflare remoto:** deployment di anteprima e scheda Functions non verificati.
-  Il blocker è il push, che non è autorizzato.
-- **Comportamento di `wrangler.toml` su Pages** (campi in sola lettura, valori di
-  Preview): da verificare al primo deployment.
-- **Pooler di Supabase in modalità transazione:** non disponibile in locale nello stesso
-  modo.
-- **Cloudflare Access e rate limiting al bordo:** non configurati; il secondo richiede il
-  dominio.
-- **Turnstile:** non approvato.
+1. **Driver `pg` 8.23.1**, versione esatta e lockfile; nessun ORM.
+2. **Un client per richiesta**, pool delegato a Hyperdrive; chiusura in `waitUntil`.
+3. **Funzioni `SECURITY INVOKER`** per `ping()`; `SECURITY DEFINER` solo quando un modulo
+   dovrà accedere a tabelle, sempre con owner dedicato.
+4. **Limiti di connessione per ruolo** (6/4/4) e timeout più corti per gli analytics.
+5. **Controllo dei binding** sul tipo (vero Hyperdrive) e sul ruolo, non sull'host
+   locale/remoto, che il Worker non può distinguere.
+6. **Session pooler** ammesso come riserva (utente `ruolo.<ref>`), **transaction pooler
+   mai**.
+7. **`nodejs_compat` non serve** con la data 2026-12-01 (provato).
+8. **Banner-free by design**: scheda obbligatoria per modulo; cookie del sondaggio creato
+   solo al voto; nessun banner né CMP senza decisione.
+
+## 5. Costi
+
+- **Denaro:** 0. Tutto rientra nei piani gratuiti; nessun add-on (l'IPv4 di Supabase non
+  serve se si usa il session pooler).
+- **Quote condivise** (dettagli e stime nella guida, passo 9): 100.000 richieste di
+  Functions e 100.000 query Hyperdrive al giorno per account. ~2.300 al giorno con 1.000
+  lettori; il limite si raggiunge intorno ai 40.000 lettori al giorno con analytics a
+  lotto unico, molto prima con eventi singoli.
+- **Manutenzione:** una dipendenza da aggiornare (`pg`), tre password da ruotare.
 
 ## 6. Rischi residui
 
-1. **Architettura attuale aggirabile.** Oggi solo `api.ping()`, innocua; ma nessun modulo
-   va acceso su questa architettura (A).
-2. **Anteprime pubbliche senza Access.** `/api/health` sarà visibile a chi conosce l'URL.
-   Non rivela nulla e tutto è spento.
-3. **Privilegi predefiniti della piattaforma in `public`** (oggetti di `supabase_admin`
-   aperti ad `anon`/`authenticated`). Regola: nulla di nostro in `public`, e `public` non
-   esposto.
-4. **Limite giornaliero di Hyperdrive Free.** Se superato, le operazioni falliscono fino a
-   mezzanotte UTC. Va stimato prima di instradare gli analytics.
-5. **`wrangler.toml` come fonte di verità** cambia il comportamento della dashboard per le
-   anteprime. Il branch `production` resta sulla dashboard: due fonti di verità finché il
-   file non vi arriva.
-6. **Server Node leggero** (`scripts/dev-api.mjs`): resta per i test unitari, ma non è il
-   runtime Cloudflare. La verifica autorevole è Wrangler, ora disponibile.
-7. **Hash del client Docker** registrato al primo download (download.docker.com non
-   pubblica checksum).
-8. **Versioni fissate degli strumenti** (Wrangler, Supabase CLI) da aggiornare di
-   proposito. La CLI segnala già la 3.5.0.
+1. **Quota condivisa:** un picco di analytics può esaurire richieste e query di tutti i
+   moduli; sul piano gratuito non si può riservare quota per modulo. Mitigazioni:
+   invio unico per visita o contatori aggregati, interruttore, campionamento.
+2. **Locale/remoto indistinguibili nel codice:** la separazione dipende dalla
+   configurazione (nessuna credenziale remota sul Mac o in Preview; nessuna locale nei
+   deployment).
+3. **IPv6 della connessione diretta** non verificato: si ripiega sul session pooler.
+4. **Data locale ≠ data dichiarata** (2026-11-29 vs 2026-12-01) finché non esce un
+   workerd più recente.
+5. **Rotazione con breve interruzione** del solo modulo interessato.
+6. **Valutazioni giuridiche** (cookie del sondaggio, durata, Turnstile, analytics): non
+   coperte da test, rimandate all'audit tecnico e normativo prima del lancio.
+7. **Pausa del progetto Supabase Free** per inattività: i moduli rispondono 503.
 
-## 7. Proposta tecnica per il sondaggio
+## 7. Prossimi passi (ciascuno su tua approvazione)
 
-Dettaglio in [backend-poll-proposal.md](backend-poll-proposal.md). In breve:
-
-- **Deduplicazione:** un token casuale in un cookie strettamente funzionale (`HttpOnly`,
-  `SameSite=Strict`, solo `/api/participation`, scade con il sondaggio). Nel database va
-  solo un HMAC con un pepper segreto, mai il token in chiaro. Limite accettato: chi
-  cancella i cookie può rivotare.
-- **Esclusi:** IP, fingerprint, account.
-- **Bot:** Turnstile sul voto, se approvato.
-- **Rate limiting:** regola Cloudflare quando ci sarà il dominio; tetto di voti al minuto
-  nel database, senza IP.
-- **Integrità:** indice unico `(sondaggio, chiave)`, `on conflict do nothing`, conteggi
-  aggregati nella stessa transazione.
-- **Statistica:** campione spontaneo, non rappresentativo. Percentuali solo oltre una
-  soglia minima, nessuna scomposizione.
-- **Dati:** `votes(poll_id, choice, cast_on giorno, dedupe_key)`; risultati
-  esclusivamente aggregati.
-
-## 8. Operazioni manuali ancora necessarie
-
-Dettaglio in [backend-manual-operations.md](backend-manual-operations.md).
-
-**Cloudflare:**
-- **Production:** compatibility date `2026-11-27` e `MV_ENV=production` nella dashboard,
-  per il branch `production` che non ha `wrangler.toml`.
-- **Cloudflare Access** sulle anteprime prima del push (raccomandato).
-- **Dopo il push:** controlli su `/api/health` e sulla scheda Functions.
-
-**Supabase:**
-- nessuna modifica ora;
-- esposizione degli schemi da decidere insieme all'autenticazione;
-- leggere la nota di Supabase sui ripristini oltre 90 giorni.
-
-**Decisioni da prendere:**
-- autenticazione (E o D);
-- sondaggio: deduplica, Turnstile, soglia;
-- Access, Web Analytics;
-- strategia di backup.
+1. Revisione e push di `duomo-2026` (anteprima protetta da Access).
+2. Esecuzione remota della guida Hyperdrive (migration, verifica dei permessi, password,
+   configurazioni), senza accendere moduli.
+3. Implementazione del sondaggio secondo la proposta, dopo l'approvazione dell'adapter e
+   della scheda «banner-free».
+4. Audit tecnico e normativo prima del lancio.

@@ -1,8 +1,8 @@
 # Backend — sicurezza e privacy
 
-Principio: **deny by default**. Aggiornato il 2 dicembre 2026, dopo la verifica su un
-Supabase locale reale. La raccomandazione sull'autenticazione è **in attesa di
-approvazione**: l'adapter non è ancora stato cambiato.
+Principio: **deny by default**. Aggiornato il 2 dicembre 2026: **direzione E adottata**
+(ruoli PostgreSQL dedicati per modulo, Hyperdrive, nessuno schema applicativo esposto dal
+Data API), implementata e verificata in locale. Nulla è ancora collegato in remoto.
 
 ## Requisito
 
@@ -18,35 +18,46 @@ Non sono barriere di autenticazione:
 
 ## Cosa dice il database reale (Supabase locale, PostgreSQL 17)
 
-Misurato da `npm run test:local`, ripetibile:
+Misurato da `npm run test:local` (`tests/local/supabase-local.test.js`), ripetibile:
 
-1. **Migration:** si applicano da un database pulito e il risultato è identico tra due
-   esecuzioni (schema `api` e privilegi predefiniti confrontati con un hash).
-2. **Tabelle, viste, sequenze:** `anon`, `authenticated` e `PUBLIC` non hanno alcun
-   privilegio nei nostri schemi (`api`, `public`).
-3. **Schemi:** nessuno può creare in `api` o `public`. `anon` ha `USAGE` su `api`,
-   `authenticated` no. `PUBLIC` non ha nulla su `api`.
-4. **Funzioni:** `anon` può eseguire **solo** `api.ping()`. `authenticated` e `PUBLIC`
-   nulla.
-5. **Privilegi predefiniti:** ciò che `postgres` crea in seguito (funzioni in `api` e
-   `public`, tabelle e sequenze in `public`) non è accessibile ad `anon`, `authenticated`
-   e `PUBLIC`. Verificato creando oggetti di prova in una transazione annullata.
-6. **`search_path`:** nessuna funzione di `api` è SECURITY DEFINER senza `search_path`
-   fissato; tutte lo fissano.
-7. **Data API con le credenziali pubbliche** (publishable key e JWT `anon`):
-   - **`api.ping()` risponde a chiunque abbia la chiave.** È il punto debole
-     dell'architettura attuale: ciò che `anon` può eseguire, lo può eseguire un visitatore.
-   - Gli schemi non esposti (`public`, `auth`, `storage`, …) sono rifiutati.
-   - GraphQL non mostra tabelle.
-   - Storage: nessun bucket da vedere né da creare.
-   - Auth: iscrizioni e accessi anonimi rifiutati.
-8. **Separazione dei privilegi con un ruolo dedicato** (fixture di test, rimossa dopo):
-   - un ruolo `LOGIN` del backend esegue **solo** la sua funzione;
-   - lo stesso ruolo non può leggere né scrivere la tabella, eseguire `api.ping()`,
-     creare oggetti, diventare un altro ruolo, né leggere `auth.users` o
-     `storage.objects`;
-   - con le credenziali pubbliche né la funzione né la tabella sono raggiungibili;
-   - con una password sbagliata non si entra.
+1. **Migration:** si applicano da un database pulito; due reset danno lo stesso risultato
+   (dump degli schemi dei moduli, attributi dei ruoli e privilegi predefiniti confrontati
+   con un hash). Lo schema `api` non esiste più.
+2. **Ruoli:** attributi, limiti di connessione e impostazioni esattamente come nella
+   migration; gli owner non possono collegarsi; **prima del provisioning nessun ruolo ha
+   una password** e nessun login riesce.
+3. **Appartenenze:** i ruoli backend non sono membri di nulla; nessun ruolo della
+   piattaforma (`anon`, `authenticated`, `service_role`, `authenticator`) raggiunge un
+   ruolo `mv_*`. L'unico membro è `postgres`, che li ha creati (sotto).
+4. **Schemi:** ognuno appartiene al suo owner; `USAGE` solo al backend del modulo, `CREATE`
+   a nessuno, nulla a `PUBLIC`, ai ruoli della piattaforma e agli altri moduli.
+5. **Funzioni:** ogni `ping()` è eseguibile solo dal backend del suo modulo; nessuna
+   funzione dei moduli è SECURITY DEFINER o senza `search_path` fissato.
+6. **Privilegi predefiniti:** ciò che gli owner (o `postgres`) creeranno non è accessibile
+   a nessuno finché non è concesso esplicitamente (verificato con oggetti di prova in
+   transazioni annullate).
+7. **Login reali** (password verificata, connessione di rete del container come sul
+   progetto ospitato), per ogni ruolo backend:
+   - esegue il proprio `ping()`, non quello degli altri moduli;
+   - non legge né scrive una tabella del proprio schema (tabella di prova);
+   - non crea tabelle, funzioni, schemi o ruoli; non cambia owner;
+   - `SET ROLE` e `SET SESSION AUTHORIZATION` verso owner, `postgres`, `service_role`,
+     `authenticator` o un altro modulo: negati;
+   - `auth.users`, `storage.objects`, `vault.decrypted_secrets`, `pg_read_file`, `COPY`:
+     negati;
+   - un nome non qualificato non viene trovato (`search_path` vuoto);
+   - `GRANT` su ciò che può eseguire: PostgreSQL avvisa e non concede nulla;
+   - password sbagliata: rifiutata.
+8. **Adapter contro il database:** valori ostili (apici, `; drop table`, `$1`, commenti)
+   arrivano come testo e tornano identici; la tabella resta intatta; un modulo che chiama
+   una funzione di un altro schema riceve un errore fisso; password errata e database
+   irraggiungibile danno 503.
+9. **Data API**, con publishable key, chiave `anon`, chiave secret e `service_role`:
+   nessuno schema dei moduli (né `api`, `public`, `auth`, `storage`) è raggiungibile;
+   OpenAPI e GraphQL non li nominano. **JWT contraffatti** firmati con il segreto locale
+   e con ruolo `mv_*_backend`, `mv_*_owner` o `postgres`: rifiutati (controllo: lo stesso
+   token con ruolo `anon` è accettato, quindi il rifiuto dipende dal ruolo). Iscrizioni e
+   accessi anonimi rifiutati; nessun bucket.
 
 **Tre fatti della piattaforma che pesano sul disegno:**
 
@@ -61,12 +72,25 @@ Misurato da `npm run test:local`, ripetibile:
     `extensions`.
   - **Data API:** non espone `public`.
 - **Per assegnare una funzione a un ruolo**, quel ruolo deve avere `CREATE` sullo schema
-  della funzione. Per questo ogni modulo avrà **il proprio schema**, posseduto dal suo
-  ruolo, invece di uno schema `api` condiviso.
+  della funzione. Per questo ogni modulo ha **il proprio schema**, posseduto dal suo
+  owner, invece di uno schema `api` condiviso.
+- **PostgreSQL 16+** dà a chi crea un ruolo l'opzione `ADMIN` su di esso: `postgres` è
+  membro dei ruoli backend con `ADMIN`, senza `INHERIT` né `SET`. Può gestirli (password,
+  limiti), non usarne i privilegi. Atteso, verificato dal test.
+
+**Due fatti emersi in questa fase:**
+
+- **Locale e remoto sono indistinguibili dal Worker.** Wrangler presenta il binding
+  locale come quello remoto (`<id>.hyperdrive.local:5432`, facendo da proxy). Il controllo
+  «solo host locali in sviluppo» previsto inizialmente non era realizzabile ed è stato
+  sostituito: il codice verifica che sia un vero binding Hyperdrive, del ruolo giusto, e
+  che le anteprime non ne abbiano; la separazione è nella configurazione.
+- **Session pooler:** se servirà al posto della connessione diretta, l'utente è
+  `mv_<modulo>_backend.<ref>`; il codice accetta solo questa forma in più.
 
 ## Alternative per l'autenticazione backend → database
 
-| | A. Publishable key + funzioni concesse ad `anon` *(attuale)* | B. Secret key (`service_role`) | C. JWT con un ruolo dedicato, firmato dal backend | D. Ruolo Postgres dedicato, connessione diretta al pooler | **E. Come D, tramite Cloudflare Hyperdrive** |
+| | A. Publishable key + funzioni concesse ad `anon` *(precedente, rimossa)* | B. Secret key (`service_role`) | C. JWT con un ruolo dedicato, firmato dal backend | D. Ruolo Postgres dedicato, connessione diretta al pooler | **E. Come D, tramite Cloudflare Hyperdrive** *(adottata)* |
 |---|---|---|---|---|---|
 | Un visitatore può aggirare il backend? | **Sì**: la chiave è pubblica per costruzione e mappa su `anon` | No (chiave segreta) | No (firma segreta) | No (password segreta, ruolo non raggiungibile dal Data API) | No |
 | Privilegi della credenziale | quelli di `anon` (condivisi con tutti) | **globali**: `BYPASSRLS`, anche Auth e Storage | quelli del ruolo, **ma** chi firma può firmare anche `service_role` | **minimi**: le sole funzioni concesse, per modulo | **minimi** |
@@ -89,58 +113,30 @@ Misurato da `npm run test:local`, ripetibile:
 - **Su C:** le chiavi legacy `anon` e `service_role` (JWT) sono in dismissione all'inizio
   del 2027, secondo la documentazione di Supabase.
 
-## Raccomandazione (da approvare)
+## Architettura adottata: E
 
-**E: un ruolo PostgreSQL dedicato per ogni modulo, con le connessioni gestite da
-Hyperdrive. D è la variante di riserva.**
+Approvata il 2 dicembre 2026; D resta la variante di riserva.
 
-1. **Per ogni modulo:**
-   - uno schema privato (`participation`, `contributions`, `research_analytics`),
-     posseduto da un ruolo `NOLOGIN` (`mv_participation_owner`, …);
-   - tabelle con RLS forzata;
-   - funzioni SECURITY DEFINER possedute da quel ruolo, con `search_path` vuoto.
-2. **Per ogni modulo, un ruolo `LOGIN` del backend** (`mv_participation_backend`, …) con
-   `USAGE` sul suo schema ed `EXECUTE` sulle sue funzioni. **Nessun privilegio su
-   tabelle**, nessun ruolo ereditato (`NOINHERIT`), nessun `BYPASSRLS`. La fixture
-   `tests/local/fixtures/privilege-separation.sql` ne è il prototipo verificato.
-3. **Hyperdrive:**
-   - una configurazione per modulo (3 delle 10 gratuite), che punta al pooler di Supabase
-     con le credenziali di quel ruolo;
-   - le credenziali stanno nella configurazione Hyperdrive, non nelle variabili del
-     progetto Pages né nel codice;
-   - binding in `wrangler.toml` (`[[env.production.hyperdrive]]`);
-   - in Preview **nessun binding verso la produzione** (eventualmente verso uno staging);
-   - in locale `localConnectionString` verso il Supabase locale.
-4. **Data API:** nessuno schema applicativo esposto. La chiave publishable non serve al
-   backend; restano esposti al massimo gli schemi della piattaforma che serviranno (oggi
-   nessuno). Un visitatore che conoscesse URL e chiave publishable non troverebbe nulla
-   da chiamare.
-5. **Adapter:** al posto di `rpc()` via HTTP, una funzione `call(schema, fn, args)` su una
-   connessione del driver, con la stessa allowlist per modulo, gli stessi errori fissi e
-   lo stesso timeout. Va in `backend/shared/`; i moduli non cambiano.
-6. **Rotazione:** una password per ruolo e per modulo. Cambiarla non tocca gli altri
-   moduli.
+1. **Per ogni modulo:** schema privato posseduto da un owner `NOLOGIN`; un ruolo backend
+   `LOGIN NOINHERIT NOBYPASSRLS` con `USAGE` sullo schema ed `EXECUTE` sulle sole
+   funzioni concesse; `CONNECTION LIMIT`, timeout, `search_path` vuoto. Migration
+   `20261202130000_module_roles.sql`.
+2. **Tabelle** (quando arriveranno): RLS attiva e forzata, possedute dall'owner; il
+   backend non ha privilegi su di esse.
+3. **Funzioni:** `SECURITY INVOKER` per default; `SECURITY DEFINER` solo se necessario,
+   possedute dall'owner (mai `postgres`), `search_path` fissato, riferimenti qualificati.
+4. **Hyperdrive:** una configurazione per modulo, caching disattivato, la password solo
+   lì. Binding in `wrangler.toml` (locali) e, quando approvato, nell'ambiente Production.
+   Guida: [backend-hyperdrive-setup.md](backend-hyperdrive-setup.md).
+5. **Data API:** nessuno schema applicativo esposto; la chiave publishable non serve al
+   backend.
+6. **Adapter:** `backend/shared/postgres.js`, funzioni dichiarate e parametri
+   ([backend-architecture.md](backend-architecture.md)).
+7. **Rotazione:** una password per ruolo, indipendente dalle altre (guida, passo 8).
 
-**Motivi della scelta:**
-- è l'unica opzione in cui la credenziale del backend è segreta **e** ha privilegi
-  minimi;
-- elimina la superficie del Data API per i dati applicativi;
-- rende i moduli indipendenti anche nelle credenziali;
-- si testa per intero in locale.
-
-**Costi:**
-- **Una dipendenza** di produzione: il driver, da fissare con lockfile. Le Functions la
-  includono nel bundle.
-- **Il flag `nodejs_compat`.**
-- **Un limite di 100.000 query al giorno** nel piano gratuito. Superato il limite, le
-  operazioni falliscono fino a mezzanotte UTC: va stimato con gli analytics, che sono il
-  modulo più frequente (lotti di eventi), ed eventualmente gli analytics passeranno per D
-  o per un'altra configurazione.
-
-**Da verificare in un prototipo** (senza modificare l'adapter ufficiale finché non approvi):
-- il driver dentro `wrangler pages dev`, con Hyperdrive in modalità locale;
-- la modalità transazione del pooler di Supabase con le funzioni (nessuno statement
-  preparato tra transazioni).
+**Costi accettati:** una dipendenza di produzione (`pg` 8.23.1, lockfile), il limite
+condiviso di Hyperdrive Free (100.000 query al giorno), da tenere sotto controllo con gli
+analytics.
 
 ### Implicazioni per Supabase Storage
 
@@ -158,31 +154,23 @@ URL firmati di breve durata con tipo e dimensione dichiarati.
 
 ## Ambienti separati: codice e infrastruttura
 
-| Ambiente | Database ammesso | Nel codice (`config.js`) | Nell'infrastruttura |
+| Ambiente | Database ammesso | Nel codice (`config.js`) | Nella configurazione |
 |---|---|---|---|
-| Local | solo Supabase locale | `development` accetta solo `http://127.0.0.1`/`localhost`; un progetto ospitato è rifiutato | `.dev.vars` sul Mac; chiavi locali |
-| Preview | **nessuno** in questa fase | `preview` accetta solo progetti in `STAGING_SUPABASE_REFS`, che è **vuoto** | nessuna variabile o binding Supabase in Preview |
-| Staging (futuro) | un progetto separato, dati sintetici | il suo ref andrebbe in `STAGING_SUPABASE_REFS` | credenziali proprie, solo in Preview |
-| Production | `le-luci-in-duomo` | `production` accetta solo progetti in `PRODUCTION_SUPABASE_REFS`, **vuoto**: oggi nemmeno la produzione si collega | credenziali solo nell'ambiente Production |
+| Local (`development`) | Supabase locale | binding Hyperdrive validi del ruolo giusto | id segnaposto in `wrangler.toml`; stringhe di connessione locali solo in variabili d'ambiente (`.env.hyperdrive.local`, ignorato da git) |
+| Preview | **nessuno** | qualunque binding rende la configurazione non valida | `[env.preview] hyperdrive = []`; Cloudflare Access attivo |
+| Staging (futuro) | un progetto separato, dati sintetici | da introdurre come ambiente esplicito | credenziali proprie |
+| Production | `le-luci-in-duomo` | binding Hyperdrive validi del ruolo giusto | `[env.production] hyperdrive = []` finché non approvi; poi solo gli id remoti |
 
 - **Fail-closed:** qualunque configurazione incompleta o incoerente spegne **tutte** le
-  funzionalità. I test lo verificano su 15 casi, tra cui:
-  - funzionalità senza ambiente;
-  - ambiente sconosciuto o scritto in maiuscolo;
-  - funzionalità sconosciuta accanto a una nota;
-  - URL senza chiave e chiave senza URL;
-  - URL con percorso o host simile ma falso;
-  - `http` verso un progetto ospitato;
-  - chiavi `sb_secret_`, `service_role` o altri ruoli privilegiati;
-  - chiave non riconosciuta.
-
-  Un progetto elencato sia come staging sia come produzione blocca il caricamento del
-  modulo.
-- **Gli elenchi non bastano da soli.** Sono una protezione **in più**, non sostituiscono
-  la separazione delle credenziali: le credenziali di produzione non devono esistere
-  nell'ambiente Preview.
-- **Le anteprime sono oggi pubbliche** (Access non è configurato) e le funzionalità
-  applicative vi restano spente: `MV_FEATURES` è assente e nessun database è ammesso.
+  funzionalità (test su 13 casi: ambiente mancante, sconosciuto o in maiuscolo; modulo
+  sconosciuto; binding mancante, stringa, incompleto, non Hyperdrive, di un altro ruolo o
+  della piattaforma; binding in preview; vecchie variabili `SUPABASE_*` ancora presenti).
+- **Il codice non distingue locale e remoto** (sopra): la garanzia è che le credenziali
+  locali non esistono in un deployment e quelle remote non esistono sul Mac né in
+  Preview.
+- **Anteprime:** protette da **Cloudflare Access**, attivo e verificato da te (policy
+  limitata al tuo indirizzo email, prova in finestra privata superata). Le funzionalità vi
+  restano comunque spente: nessun binding e `MV_FEATURES` assente.
 
 ## Richieste
 
@@ -212,12 +200,13 @@ URL firmati di breve durata con tipo e dimensione dichiarati.
 ## Log: quattro cose diverse
 
 1. **Log applicativi (i nostri).** Una riga JSON per richiesta con campi fissi:
-   `requestId`, `route`, `method`, `status`, `ms`, `code`, `upstreamStatus`. Mai IP, user
+   `requestId`, `route`, `method`, `status`, `ms`, `code`; l'adapter aggiunge al più
+   `feature` e `sqlstate` (cinque caratteri). Mai IP, user
    agent, query, corpo, header, configurazione o chiavi (test dedicato). Cloudflare li
    mostra nei log in tempo reale del deployment; noi non li conserviamo.
 2. **Metadati infrastrutturali.** Cloudflare tratta comunque, per ogni richiesta, IP,
    header, TLS e orari, per consegnarla e proteggerla (rete, DDoS, WAF, Access), e
-   Supabase le connessioni del backend. **Spegnere Workers Logs e Logpush non elimina
+   Supabase le connessioni del backend (che arrivano da Hyperdrive, non dai visitatori). **Spegnere Workers Logs e Logpush non elimina
    questo trattamento**: decide solo se i log delle Functions restano conservati presso
    Cloudflare. Il browser non contatta mai Supabase, quindi Supabase vede gli indirizzi di
    Cloudflare, non quelli dei visitatori.
@@ -247,8 +236,11 @@ URL firmati di breve durata con tipo e dimensione dichiarati.
   - gli eventi della tassonomia 1.0.
 - **Dati trattati dai fornitori:** i metadati infrastrutturali sopra, che non entrano nel
   nostro database.
-- **Nessun servizio esterno aggiuntivo senza approvazione.** Turnstile, Web Analytics e
-  Hyperdrive sono tutti da approvare.
+- **Nessun servizio esterno aggiuntivo senza approvazione.** Hyperdrive è approvato (lato
+  server, non visibile al browser); Turnstile e Web Analytics restano da approvare.
+- **Banner-free by design:** solo cookie e memorizzazione strettamente necessari, nessun
+  banner o CMP senza decisione esplicita, scheda obbligatoria per modulo:
+  [backend-privacy-by-design.md](backend-privacy-by-design.md).
 
 ## Backup ed esportazione (strategia futura, indipendente dal fornitore)
 

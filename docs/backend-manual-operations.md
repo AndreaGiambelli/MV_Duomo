@@ -1,152 +1,102 @@
 # Operazioni manuali nelle dashboard
 
-Cosa fare a mano in Cloudflare e in Supabase, in ordine. Aggiornato il 2 dicembre 2026. I
-nomi dei menu possono cambiare: se non corrispondono, cerca la voce tra parentesi.
+Cosa fare a mano in Cloudflare e in Supabase. Aggiornato il 2 dicembre 2026. I nomi dei
+menu possono cambiare: se non corrispondono, cerca la voce tra parentesi.
 
 **Mai incollare chiavi o password in chat, nel repository o nei messaggi di commit.**
 
-## Già confermato da te
+## Completato e confermato da te (2 dicembre 2026)
 
-- `MV_ENV` distinto tra Production e Preview.
-- `MV_FEATURES` assente.
-- Nessuna credenziale Supabase remota in Cloudflare.
-- Nessuna modifica DNS.
-- Nessun piano a pagamento.
-- Su Supabase: iscrizioni pubbliche, accessi anonimi e provider esterni disattivati;
-  automatic API grants disattivato, automatic RLS attivo.
+| Operazione | Stato |
+|---|---|
+| `MV_ENV` in Production (`production`) e Preview (`preview`) | ✔ fatto |
+| Compatibility date **2026-12-01** in Production e Preview, nessun flag | ✔ fatto |
+| **Cloudflare Access** sulle anteprime, policy limitata al tuo indirizzo email | ✔ attivo |
+| Prova di autenticazione in finestra privata | ✔ superata |
+| Iscrizioni pubbliche Supabase disattivate | ✔ fatto |
+| `MV_FEATURES` assente | ✔ |
+| Nessuna credenziale Supabase remota in Cloudflare, nessun DNS, nessun piano a pagamento | ✔ |
+| Supabase: accessi anonimi e provider esterni disattivati; automatic API grants disattivato, automatic RLS attivo | ✔ (fase precedente) |
 
 ## Cloudflare (progetto Pages `mv-duomo`)
 
-### 1. `wrangler.toml`: cosa cambia nella dashboard
+### 1. `wrangler.toml` e dashboard
 
-Il branch `duomo-2026` contiene ora `wrangler.toml`.
+- **Deployment da un branch che contiene il file** (`duomo-2026` e le sue anteprime):
+  compatibility date, variabili, binding e cartella di output vengono dal file; la
+  dashboard li mostra in **sola lettura**.
+- **Branch `production`** (senza file): usa la dashboard, dove hai impostato gli stessi
+  valori (MV_ENV, 2026-12-01).
+- **Sempre in dashboard:** comando di build (`python3 scripts/build.py`), cartella di
+  output (`dist`), secret.
+- **Nuovo con questa fase:** la radice ha una dipendenza (`pg`). Il build di Cloudflare
+  esegue `npm install`/`npm ci` nella radice e la include nel bundle delle Functions:
+  nessuna impostazione da cambiare.
 
-- **Dal primo deployment che lo include** (dopo il push), per i deployment di quel
-  branch, cioè le anteprime, Pages prende dal file:
-  - `compatibility_date` (2026-11-27);
-  - le variabili (`MV_ENV = "preview"` per le anteprime);
-  - la cartella di output.
+### 2. Dopo il push (quando lo autorizzerai)
 
-  La dashboard li mostra in **sola lettura**.
-- **Branch `production`** (il placeholder): non ha il file, quindi usa ancora la
-  dashboard.
-- **Restano nella dashboard:** il comando di build (`python3 scripts/build.py`), la
-  cartella di output (`dist`, deve coincidere con il file) e i **secret**.
+1. L'anteprima chiede l'accesso tramite Access (atteso).
+2. Dopo l'accesso: `/api/health` → `{"ok":true,"data":{"status":"ok"}}`; `/api/qualcosa`
+   → 404 JSON `not_found`.
+3. Scheda **Functions** del deployment: rotte `/api/_middleware`, `/api/health`,
+   `/api/[[path]]`; build senza errori (il bundle include `pg`).
+4. *Settings → Runtime*: per le anteprime 2026-12-01 in sola lettura.
+5. Il sito si comporta come prima.
 
-**Cosa fare:**
+### 3. Hyperdrive: non ora
 
-| Dove | Impostazione | Valore |
-|---|---|---|
-| *Settings → Variables and Secrets*, Production | `MV_ENV` | `production` (testo), per il branch `production`, che non ha il file |
-| *Settings → Runtime*, Production | Compatibility date | **`2026-11-27`**, la stessa del file, nessun flag |
-| Preview | — | niente da impostare: dopo il push valgono i valori del file. Se in Preview c'è già `MV_ENV`, non serve toglierla, ma non conta più |
-
-Se in futuro si toglie il file, l'ultimo deployment ne conserva i valori, che tornano
-modificabili dalla dashboard (documentazione di Cloudflare).
-
-### 2. Proteggere le anteprime con Cloudflare Access (raccomandato prima del push)
-
-*mv-duomo → Settings → General → Access policy* (le anteprime, non la produzione)
-
-1. Attiva la policy: Cloudflare crea un'applicazione Access per `*.mv-duomo.pages.dev`.
-2. Se richiesto, crea l'account Zero Trust con il piano **Free**. Non inserire metodi di
-   pagamento.
-3. Metodo di accesso: «One-time PIN» via email. Policy «Allow», regola «Emails»: solo il
-   tuo indirizzo e quelli di eventuali collaboratori.
-4. Verifica: in una finestra privata l'URL di un'anteprima deve mostrare Access, non il
-   sito.
-
-**Senza Access** le anteprime restano pubbliche. Le funzionalità applicative restano
-comunque spente: `MV_FEATURES` è assente e nessun database è ammesso.
-
-### 3. Dopo il push (quando lo autorizzerai)
-
-1. Nel deployment di anteprima, scheda **Functions**: rotte `/api/_middleware`,
-   `/api/health`, `/api/[[path]]`.
-2. `https://<anteprima>.mv-duomo.pages.dev/api/health` → `{"ok":true,"data":{"status":"ok"}}`.
-   `/api/qualcosa` → 404 JSON `not_found`.
-3. Il sito (`/le-luci-in-duomo/`) deve comportarsi come prima.
-4. *Settings → Runtime*: per le anteprime la compatibility date risulta 2026-11-27, in
-   sola lettura.
-5. Log in tempo reale (facoltativo): una riga JSON per richiesta, senza IP né user agent.
+Tutti i passi (migration remote, verifica dei permessi della piattaforma, password con
+`\password`, connessione diretta o session pooler, tre configurazioni con caching
+disattivato, binding in Production, rotazione) sono in
+[backend-hyperdrive-setup.md](backend-hyperdrive-setup.md). **Da eseguire solo dopo la
+tua approvazione.**
 
 ### 4. Da lasciare com'è
 
-- Workers Logs e Logpush spenti. Cloudflare tratta comunque i metadati di rete per
-  consegnare e proteggere il sito (vedi [backend-security.md](backend-security.md), «Log»).
-- Web Analytics: solo dopo approvazione e aggiornamento dell'informativa.
+- Workers Logs e Logpush spenti.
+- Web Analytics spento (eventuale attivazione: scheda in
+  [backend-privacy-by-design.md](backend-privacy-by-design.md) e informativa).
 - Nessun dominio personalizzato e nessun DNS (dominio su Aruba).
 - `production` e `master` invariati.
 - Nessun piano a pagamento.
-
-### 5. Più avanti, solo se approverai la raccomandazione
-
-Hyperdrive, una configurazione per modulo. Si crea con le credenziali del ruolo `LOGIN`
-dedicato verso il pooler di Supabase e si collega in `wrangler.toml` solo all'ambiente
-Production. **Non ora.**
+- **Nessun cookie banner e nessuna CMP** senza decisione esplicita.
 
 ## Supabase (progetto `le-luci-in-duomo`)
 
-### 1. Già fatto, da ricontrollare dopo ogni modifica
+### 1. Da ricontrollare dopo ogni modifica
 
-- **Auth:** iscrizioni disattivate, accessi anonimi disattivati, nessun provider
-  esterno.
+- **Auth:** iscrizioni disattivate (confermato), accessi anonimi disattivati, nessun
+  provider esterno.
 - **Data API:** automatic API grants disattivato, automatic RLS attivo.
-- **Storage:** nessun bucket pubblico (oggi nessun bucket).
+- **Storage:** nessun bucket.
 
-### 2. Data API ed esposizione degli schemi: non ancora
+### 2. Data API ed esposizione degli schemi
 
-*Project Settings → Data API* («Exposed schemas»): **nessuna modifica per ora.**
-
-- **Raccomandazione** (da approvare): nessuno schema applicativo esposto, perché il
-  backend userebbe ruoli dedicati via Hyperdrive e non il Data API.
-- **Da non fare:** esporre `public`. Sul progetto ospitato `public` non contiene nulla di
-  nostro, ma i privilegi predefiniti della piattaforma in `public` concedono ad
-  `anon`/`authenticated` gli oggetti che crea `supabase_admin` (vedi sicurezza).
+*Project Settings → Data API → Exposed schemas*: **nessuno schema applicativo** va
+esposto, né ora né dopo (`participation`, `contributions`, `research_analytics` mai;
+`public` mai). Il backend non usa il Data API. Si può lasciare l'impostazione attuale
+finché non si applicano le migration; poi verificarla (guida Hyperdrive, passo 2).
 
 ### 3. Chiavi
 
-*Project Settings → API Keys*
-
-- **Non copiarle.** In questa fase nessuna chiave remota serve a niente.
-- **Chiave secret / `service_role`:** se esiste e non è usata, lasciala inutilizzata.
-  Supabase consiglia una chiave secret per componente, revocabile singolarmente.
-- **Chiavi legacy JWT** (`anon`, `service_role`): sono in dismissione all'inizio del 2027,
+- **Non copiarle:** il backend non usa né la chiave publishable né quella secret.
+- Le chiavi legacy JWT (`anon`, `service_role`) sono in dismissione all'inizio del 2027,
   secondo la documentazione di Supabase.
 
-### 4. Project ref
+### 4. Pausa del piano Free
 
-È il sottodominio di `https://<ref>.supabase.co`, non un segreto. Andrà in
-`PRODUCTION_SUPABASE_REFS` solo quando la produzione dovrà davvero collegarsi. Oggi
-l'elenco vuoto impedisce a ogni ambiente di raggiungerlo.
+- Dopo un periodo di inattività il progetto viene messo in pausa; si ripristina da Studio
+  entro un anno. Con il progetto in pausa i moduli rispondono 503, il sito statico no.
+- Backup indipendente: [backend-security.md](backend-security.md).
 
-### 5. Pausa del piano Free (corretto)
+### 5. Da non fare senza decisione esplicita
 
-- **Quando:** dopo un periodo di inattività il progetto Free viene messo in pausa.
-- **I dati restano:** il progetto si può ripristinare con un clic da Studio entro **un
-  anno** dalla pausa.
-- **Dopo un anno:** il ripristino dalla piattaforma non è più disponibile, ma dalla
-  dashboard si possono scaricare il **backup del database e gli oggetti Storage**.
-- **Ripristino:** il progetto passa all'ultima versione minore di Postgres.
-- **Per non dipendere da questi limiti:** la strategia di backup indipendente in
-  [backend-security.md](backend-security.md).
-- **Da verificare:** Supabase ha anche una nota «oltre 90 giorni» sui ripristini. Va letta
-  prima di contare su un numero preciso.
-
-### 6. Da non fare
-
-- Nessuna `supabase link`.
-- Nessuna migration remota.
-- Nessun personal access token.
-- Nessun add-on o piano a pagamento.
+- `supabase link`, `supabase db push`, migration remote.
+- Personal access token.
+- Add-on (es. IPv4 dedicato) o piani a pagamento.
 
 ## Sul Mac: nessuna installazione richiesta a te
 
-Tutto l'ambiente locale è stato installato senza `sudo` e senza modifiche di sistema:
-- Wrangler e la Supabase CLI in `devtools/`;
-- Colima, Lima e il client Docker in `.tools/`;
-- la VM in `~/.colima/mv-duomo`.
-
-Se preferissi Docker Desktop o OrbStack invece di Colima, li installeresti tu (sono app
-con componenti privilegiati); basta poi puntare `DOCKER_HOST` al loro socket. Dettagli in
+Wrangler e Supabase CLI in `devtools/`; Colima, Lima e il client Docker in `.tools/`; la
+VM in `~/.colima/mv-duomo`. Dettagli in
 [backend-local-environment.md](backend-local-environment.md).

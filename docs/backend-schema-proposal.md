@@ -6,38 +6,35 @@ La bozza SQL è in `supabase/proposals/0001_modules_draft.sql`.
 applica. Serve a discutere la struttura. Ogni modulo diventerà una migration propria dopo
 l'approvazione delle decisioni segnate come **DECISIONE**.
 
-## Aggiornamento del 2 dicembre 2026 (verifiche su Supabase locale)
+## Stato al 2 dicembre 2026
 
-Se verrà approvata l'architettura raccomandata ([backend-security.md](backend-security.md)),
-la bozza va rivista su tre punti, prima di diventare una migration:
-
-1. **Le funzioni stanno nello schema del modulo**, non in `api`. Perché un ruolo possieda
-   una funzione deve avere `CREATE` sul suo schema, e ogni modulo ha il proprio schema,
-   posseduto dal proprio ruolo `NOLOGIN`.
-2. **Il backend si collega con un ruolo `LOGIN` per modulo**, che ha solo `USAGE` sullo
-   schema ed `EXECUTE` sulle funzioni. Nessun `grant … to anon`: il Data API non espone
-   nulla di applicativo.
-3. **Nessuna funzione è posseduta da `postgres`**, che ha `BYPASSRLS`.
-
-Il prototipo verificato di questo schema di privilegi è
-`tests/local/fixtures/privilege-separation.sql`. Per il sondaggio vedi anche
-[backend-poll-proposal.md](backend-poll-proposal.md).
+Ruoli e schemi dei moduli **sono ora una migration**
+(`supabase/migrations/20261202130000_module_roles.sql`, verificata in locale). La bozza
+resta per le **tabelle e le funzioni** dei moduli, che vanno riscritte con le regole sotto
+prima di diventare migration: dove la bozza dice `api.<modulo>_…`, `mv_*_api` o
+«eseguibili da `anon`», vale quanto segue.
 
 ## Regole comuni
 
 - **Schemi:** uno privato per modulo (`participation`, `contributions`,
-  `research_analytics`), mai esposto dal Data API.
+  `research_analytics`), posseduto da `mv_<modulo>_owner` (`NOLOGIN`), mai esposto dal
+  Data API.
 - **RLS:** abilitata e **forzata** su ogni tabella, nessuna policy per `anon` o
   `authenticated`.
-- **Accesso:** il backend passa solo da funzioni `api.<modulo>_…`, che sono:
-  - `security definer`, con `search_path` vuoto;
-  - possedute da un ruolo `NOLOGIN` del modulo (`mv_participation_api`,
-    `mv_contributions_api`, `mv_analytics_api`), che ha solo i privilegi necessari su
-    quelle tabelle;
-  - eseguibili da `anon` una per una.
+- **Accesso:** il backend (`mv_<modulo>_backend`, via Hyperdrive) passa solo da funzioni
+  `<modulo>.<nome>`, che sono:
+  - nello schema del modulo, possedute dal suo owner (mai `postgres`, che ha
+    `BYPASSRLS`);
+  - `security invoker` se bastano, altrimenti `security definer` con `search_path`
+    vuoto e riferimenti qualificati;
+  - concesse una per una al solo ruolo backend del modulo, mai ad `anon`,
+    `authenticated` o `PUBLIC`;
+  - elencate nel `manifest.js` del modulo.
 - **Dati esclusi:** nessun IP, user agent, fingerprint, identificativo di visitatore o di
   sessione. Date grossolane: il giorno per voti e contributi, il minuto per gli eventi.
 - **Moduli scollegati:** nessuna chiave in comune tra i moduli.
+- **Prima della migration di un modulo:** la sua scheda in
+  [backend-privacy-by-design.md](backend-privacy-by-design.md).
 
 ## Participation
 
@@ -47,8 +44,8 @@ Il prototipo verificato di questo schema di privilegi è
 | `votes` | `poll_id`, `choice`, `cast_on` (giorno), `dedupe_key` | **DECISIONE**: `dedupe_key` (HMAC di un token casuale del browser, solo per quel sondaggio) oppure nessuna deduplica |
 
 **Funzioni:**
-- `api.participation_results(poll)`: solo conteggi aggregati, mai un voto singolo;
-- `api.participation_vote(poll, choice, dedupe)`: controlla che il sondaggio sia aperto e
+- `participation.results(poll)`: solo conteggi aggregati, mai un voto singolo;
+- `participation.vote(poll, choice, dedupe)`: controlla che il sondaggio sia aperto e
   che la scelta sia valida; un voto ripetuto con la stessa chiave non viene contato.
 
 Corrisponde alle operazioni `getPollStatus`, `submitVote` e `getPollResults` del
@@ -63,7 +60,7 @@ frontend. `hasVoted` richiederà la chiave di deduplica.
 | `attachments` | `object_path` (`incoming/<uuid>`), `mime_type` (immagini, PDF), `byte_size` (≤ 25 MB), `status` | file nel bucket privato `contributions` |
 
 **Funzioni:**
-- `api.contributions_submit(p)`: inserisce il contributo, gli eventuali recapiti e
+- `contributions.submit(p)`: inserisce il contributo, gli eventuali recapiti e
   collega i file caricati;
 - la funzione per preparare un upload dipende dalla **DECISIONE** sul meccanismo
   (URL firmati oppure policy Storage).
@@ -81,7 +78,7 @@ Corrisponde a `uploadAttachment` e `submitContribution`; i campi sono quelli di
 | `events` | `received_at` (al minuto), `taxonomy_version`, `name`, `props` (jsonb, ≤ 2 KB) | **DECISIONE**: conservazione, per esempio 13 mesi |
 
 **Funzioni:**
-- `api.analytics_record(events)`: un lotto di al massimo 25 eventi già validati dal
+- `research_analytics.record(events)`: un lotto di al massimo 25 eventi già validati dal
   backend contro la tassonomia 1.0; solo inserimento.
 
 Le metriche di [analytics.md](analytics.md) si calcolano con query aggregate dalla futura

@@ -13,7 +13,7 @@ nessun runtime per container, né Homebrew.
 | Strumento | Versione | Dove | Licenza | Come |
 |---|---|---|---|---|
 | Node.js | ≥ 20 (usato 26.13.1) | sistema | MIT | già presente |
-| Wrangler (con workerd 1.20261127.1) | **4.169.1** | `devtools/node_modules` | MIT/Apache-2.0 | `npm ci --prefix devtools` |
+| Wrangler (con workerd 1.20261129.1) | **4.170.0** | `devtools/node_modules` | MIT/Apache-2.0 | `npm ci --prefix devtools` |
 | Supabase CLI | **3.4.0** | `devtools/node_modules` | MIT | idem |
 | Colima | **0.10.3** | `.tools/bin` | MIT | `scripts/local-env/install-tools.sh` |
 | Lima | **2.3.0** | `.tools/lima` | Apache-2.0 | idem |
@@ -27,8 +27,9 @@ nessun runtime per container, né Homebrew.
   per Colima e Lima; per il client Docker, registrato al primo scaricamento perché
   download.docker.com non pubblica checksum).
 - **Fuori dalla radice:** Wrangler e la Supabase CLI **non** sono dipendenze del frontend
-  né della radice. La radice resta senza dipendenze, perché Cloudflare esegue
-  `npm install` lì a ogni build.
+  né della radice. La radice ha **una sola** dipendenza di produzione, `pg` 8.23.1 (con
+  `package-lock.json`), che Cloudflare installa a ogni build per il bundle delle
+  Functions. `npm ci` nella radice la installa anche in locale.
 - **Script di installazione:** npm 11 chiede di approvarli. In `devtools/package.json`
   sono approvati solo `esbuild` e `workerd` (`allowScripts`), che scaricano i propri
   binari per la piattaforma.
@@ -79,19 +80,50 @@ colima stop mv-duomo                  # ferma la VM
   `supabase/migrations/`. Lo fa anche `npm run test:local`, due volte, per verificare che
   il risultato sia riproducibile.
 - **`supabase start` e le chiavi:** stampa URL e **chiavi locali di sviluppo**. Valgono solo
-  per il database sul Mac, ma non vanno copiate nel repository, nei report o in chat.
-  - I test le leggono da `supabase status -o json` in memoria e non le stampano.
-  - Per l'uso manuale vanno in `.dev.vars`, ignorato da git (vedi `.dev.vars.example`).
-- **Runtime Cloudflare:** `wrangler pages dev`, dalla radice, dopo
-  `python3 scripts/build.py`. Legge `wrangler.toml` e `.dev.vars`.
+  per il database sul Mac, ma non vanno copiate nel repository, nei report o in chat. Il
+  backend non le usa più.
+
+### Ruoli dei moduli e Wrangler con Hyperdrive locale
+
+Le migration creano i ruoli `mv_<modulo>_backend` **senza password**. Per usarli in
+locale:
+
+```bash
+npm ci                                       # pg, nella radice
+source scripts/local-env/env.sh
+scripts/local-env/provision-local-roles.sh   # password casuali, solo nel container locale
+source .env.hyperdrive.local                 # le tre stringhe di connessione locali
+python3 scripts/build.py && devtools/node_modules/.bin/wrangler pages dev
+```
+
+- Lo script genera tre password casuali, le imposta nel solo container
+  `supabase_db_mv-duomo` e scrive in `.env.hyperdrive.local` (ignorato da git, permessi
+  600) le variabili `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_<MODULO>`.
+  Non stampa le password. Va rieseguito dopo ogni `supabase db reset`.
+- Wrangler associa ogni variabile al binding omonimo di `wrangler.toml` (gli id sono
+  segnaposto). In locale Hyperdrive **non fa pooling né caching** e si collega
+  direttamente al database; al Worker presenta un host `<id>.hyperdrive.local:5432`, come
+  in remoto.
+- `.dev.vars` contiene solo `MV_ENV` e `MV_FEATURES` (vedi `.dev.vars.example`): nessuna
+  credenziale.
+- `scripts/dev-api.mjs` (server Node senza Wrangler) non ha binding: i moduli vi restano
+  spenti. Per il database serve `wrangler pages dev`.
+
+### Compatibility date in locale
+
+`wrangler.toml` dice 2026-12-01. Il runtime fissato (workerd 1.20261129.1, l'ultimo
+disponibile con Wrangler 4.170.0) supporta date fino al **2026-11-29** e usa quella,
+segnalandolo. Tra le due date non ci sono differenze che riguardino il nostro codice
+(`nodejs_compat` è attivo dal 2026-08-04). `wrangler pages functions build` non legge la
+data dal file: i test la passano esplicitamente.
 
 ## Configurazione locale di Supabase (`supabase/config.jsonc`)
 
 Generata da `supabase init` (CLI 3.4.0). Modifiche rispetto al predefinito:
 
 - `project_id`: `mv-duomo` (nomi dei container: `supabase_db_mv-duomo`, …);
-- `api.schemas`: `["api"]`, **provvisorio**. Non espone mai `public`; la scelta definitiva
-  dipende dall'autenticazione raccomandata;
+- `api.schemas`: `["graphql_public"]`: **nessuno schema applicativo** esposto (il
+  backend non usa il Data API); mai `public`;
 - `api.extra_search_path`: solo `extensions`;
 - `auth.enable_signup`: `false` (come sul progetto ospitato); accessi anonimi già spenti;
 - spenti: `realtime`, `local_smtp`, `edge_runtime`, che non servono.
@@ -114,9 +146,15 @@ passare allo «stack sperimentale»).
   I test di login con password si collegano quindi all'indirizzo di rete del container.
 - **Dump:** `pg_dump` 17 aggiunge righe `\restrict` con un token casuale a ogni esecuzione.
   Il test di riproducibilità le esclude dal confronto.
-- **Redirect in workerd:** il runtime rifiuta `fetch(..., { redirect: "error" })`, mentre
-  Node lo accetta. L'adapter ora usa `redirect: "manual"` e tratta ogni 3xx come errore.
-  Il problema è emerso solo eseguendo il backend in Wrangler.
+- **Binding Hyperdrive locali:** l'host visto dal Worker non è `127.0.0.1` ma
+  `<id>.hyperdrive.local` (proxy di Wrangler). Locale e remoto sono quindi
+  indistinguibili dal codice (vedi [backend-security.md](backend-security.md)).
+- **Login da Wrangler:** la connessione a `127.0.0.1:54322` passa dalla porta pubblicata
+  del container e arriva dalla sua rete: la password è verificata (test con password
+  errata).
+- **`GRANT` senza grant option:** PostgreSQL emette solo un avviso («no privileges were
+  granted») e termina senza errore; i test controllano il risultato, non il codice di
+  uscita.
 
 ## Risorse e pulizia
 
