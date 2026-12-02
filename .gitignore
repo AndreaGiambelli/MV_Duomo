@@ -3,3 +3,12 @@ __pycache__/
 render/node_modules/
 render/out/
 dist/
+
+# backend: local secrets and tool state
+.dev.vars
+.env
+.env.*
+!.dev.vars.example
+supabase/.temp/
+supabase/.branches/
+.wrangler/

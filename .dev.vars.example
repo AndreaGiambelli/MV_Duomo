@@ -1,0 +1,12 @@
+# Local configuration of the backend (Cloudflare Pages Functions).
+# Copy to .dev.vars (ignored by git) and adjust. Only development values:
+# never put a production key here.
+#
+# development | preview | production
+MV_ENV=development
+# comma-separated, empty = every feature off:
+# participation, contributions, research_analytics
+MV_FEATURES=
+# a local Supabase (supabase start), when available:
+# SUPABASE_URL=http://127.0.0.1:54321
+# SUPABASE_KEY=<the local publishable/anon key printed by "supabase start">

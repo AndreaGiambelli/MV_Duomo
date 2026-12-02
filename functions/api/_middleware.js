@@ -1,0 +1,47 @@
+// Runs before every route under /api/ (Cloudflare Pages Functions).
+//
+//   1. no CORS: OPTIONS (a preflight) is refused, and so is any request
+//      from another site's page (backend/shared/http.js, checkOrigin)
+//   2. the configuration is read and validated (backend/shared/config.js)
+//      and handed to the route in context.data.config
+//   3. the route runs; whatever it throws becomes the uniform JSON error,
+//      never a stack trace or an internal message
+//   4. security headers on every answer, one minimal log line
+//
+// Static pages are not affected: Pages runs functions only for /api/*.
+
+import { ApiError, API_HEADERS, checkOrigin, errorResponse } from "../../backend/shared/http.js";
+import { loadConfig } from "../../backend/shared/config.js";
+import { log, routeLabel } from "../../backend/shared/log.js";
+
+export async function onRequest(context) {
+  const started = Date.now();
+  const { request } = context;
+  const requestId = crypto.randomUUID();
+  const route = routeLabel(new URL(request.url).pathname);
+  let response;
+  let code;
+  try {
+    if (request.method === "OPTIONS") {
+      throw new ApiError(405, "method_not_allowed", { headers: { Allow: "GET, HEAD, POST" } });
+    }
+    checkOrigin(request);
+    context.data.requestId = requestId;
+    context.data.config = loadConfig(context.env);
+    response = await context.next();
+  } catch (err) {
+    code = err instanceof ApiError ? err.code : "internal";
+    if (!(err instanceof ApiError)) log("error", "unhandled", { requestId, route });
+    response = errorResponse(err);
+  }
+
+  // the headers again, whatever the route returned (and a request id to
+  // find the log line: random, per request, linked to nothing)
+  const headers = new Headers(response.headers);
+  for (const [name, value] of Object.entries(API_HEADERS)) {
+    if (name !== "Content-Type" || !headers.has("Content-Type")) headers.set(name, value);
+  }
+  headers.set("X-Request-Id", requestId);
+  log("info", "api_request", { requestId, route, method: request.method, status: response.status, ms: Date.now() - started, code });
+  return new Response(response.body, { status: response.status, headers });
+}

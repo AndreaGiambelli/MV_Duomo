@@ -1,0 +1,13 @@
+{
+  "name": "mv-duomo",
+  "private": true,
+  "description": "Milano Visibile — Le luci in Duomo: static site (scripts/build.py) and backend (Cloudflare Pages Functions in functions/, shared code in backend/).",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.js\"",
+    "dev:api": "node scripts/dev-api.mjs"
+  }
+}

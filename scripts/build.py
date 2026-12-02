@@ -85,7 +85,9 @@ PUBLIC = {
 }
 
 # never in dist/, whatever the list says
-FORBIDDEN = re.compile(r"(^|/)(\.|docs/|fonti/|render/|scripts/|node_modules/|.*\.md$|.*\.py$|.*-v\d\.)")
+FORBIDDEN = re.compile(
+    r"(^|/)(\.|docs/|fonti/|render/|scripts/|node_modules/|functions/|backend/|supabase/|tests/|package\.json$|.*\.md$|.*\.py$|.*-v\d\.)"
+)
 SECRETS = re.compile(r"(-----BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{20,}|api[_-]?key\s*[:=]|password\s*[:=])", re.I)
 
 MAX_FILE = 25 * 1024 * 1024  # Cloudflare Pages' limit per file
