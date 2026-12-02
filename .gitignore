@@ -12,3 +12,7 @@ dist/
 supabase/.temp/
 supabase/.branches/
 .wrangler/
+
+# backend: local tools
+node_modules/
+.tools/
