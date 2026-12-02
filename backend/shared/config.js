@@ -1,59 +1,70 @@
-// The backend's configuration, read from the environment variables of the
-// Cloudflare Pages environment (or .dev.vars locally) and validated once
-// per request. Anything missing, unknown or unsafe leaves every feature
-// off: the API then answers "disabled", never with a half-configured
-// database.
+// The backend's configuration, read from the Cloudflare Pages environment
+// (wrangler.toml / dashboard; .dev.vars and local Hyperdrive connection
+// strings locally) and validated once per request. Fail-closed: anything
+// missing, unknown, unsafe or inconsistent leaves every feature off and the
+// API answers "disabled".
 //
-//   MV_ENV        development | preview | production      (required)
-//   MV_FEATURES   comma-separated: participation, contributions,
-//                 research_analytics                        (default: none)
-//   SUPABASE_URL  development: http://127.0.0.1:<port> or localhost, a
-//                 local Supabase only; preview/production:
-//                 https://<project-ref>.supabase.co, a project listed for
-//                 that environment below
-//   SUPABASE_KEY  the project's publishable (anon) key. Keys that bypass
-//                 row-level security (service_role, sb_secret_...) are
-//                 refused outright.
+//   MV_ENV          development | preview | production            (required)
+//   MV_FEATURES     comma-separated: participation, contributions,
+//                   research_analytics                    (default: none)
+//   HYPERDRIVE_PARTICIPATION, HYPERDRIVE_CONTRIBUTIONS,
+//   HYPERDRIVE_RESEARCH_ANALYTICS
+//                   Hyperdrive bindings, one per module, each connecting as
+//                   that module's backend role (mv_<module>_backend). No
+//                   database credential is ever an environment variable.
 //
-// Problems are reported as codes only: no value ever appears in them, in
-// logs or in responses. docs/backend-security.md explains each rule.
+// Which database each environment may use is decided here, in the code, on
+// top of keeping the bindings apart in the infrastructure:
+//   development -- the Hyperdrive bindings of wrangler.toml, which locally
+//                  point at the local Supabase
+//   preview     -- none: any database binding makes the configuration
+//                  invalid (previews never touch a database in this phase)
+//   production  -- the Hyperdrive bindings of the production configuration
+// Every binding must be a real Hyperdrive binding (host
+// <32 hex>.hyperdrive.local, a plain object or JSON variable is refused)
+// connecting as its module's role. What a Worker can't see: whether the
+// binding leads to the local or the hosted database. Locally Wrangler
+// proxies the local connection string behind the same kind of host, so the
+// local/remote separation rests on configuration, not on this check:
+// placeholder ids and local-only connection strings for development,
+// hyperdrive = [] for preview, the remote ids only in [env.production]
+// (docs/backend-hyperdrive-setup.md).
+// Problems are codes only: no value (host, user, password) appears in them.
 
 export const ENVIRONMENTS = Object.freeze(["development", "preview", "production"]);
 export const FEATURES = Object.freeze(["participation", "contributions", "research_analytics"]);
 
-// Which database each environment may use, checked here in the code on top
-// of keeping the credentials apart in the infrastructure
-// (docs/backend-security.md, "Ambienti separati"):
-//   development -- a local Supabase only (http://127.0.0.1 or localhost)
-//   preview     -- only a project listed in STAGING_SUPABASE_REFS
-//   production  -- only a project listed in PRODUCTION_SUPABASE_REFS
-// Both lists are empty: today no environment can reach a hosted project,
-// even if someone configured one. A project ref is the subdomain of the
-// project URL, not a secret; add it here, in a reviewed commit, when an
-// environment is meant to use that project.
-export const PRODUCTION_SUPABASE_REFS = Object.freeze([]); // le-luci-in-duomo, when it holds real data
-export const STAGING_SUPABASE_REFS = Object.freeze([]); // a future staging project with synthetic data
-if (PRODUCTION_SUPABASE_REFS.some((ref) => STAGING_SUPABASE_REFS.includes(ref))) {
-  throw new Error("a Supabase project cannot be both staging and production");
+// the binding and the database role of each module
+export const MODULE_DATABASE = Object.freeze({
+  participation: Object.freeze({ binding: "HYPERDRIVE_PARTICIPATION", role: "mv_participation_backend", schema: "participation" }),
+  contributions: Object.freeze({ binding: "HYPERDRIVE_CONTRIBUTIONS", role: "mv_contributions_backend", schema: "contributions" }),
+  research_analytics: Object.freeze({ binding: "HYPERDRIVE_RESEARCH_ANALYTICS", role: "mv_research_analytics_backend", schema: "research_analytics" }),
+});
+
+// databases allowed per environment (see above)
+export const DATABASE_POLICY = Object.freeze({ development: "hyperdrive", preview: "none", production: "hyperdrive" });
+
+// settings of the previous Data API adapter: refused if still around
+const LEGACY = ["SUPABASE_URL", "SUPABASE_KEY"];
+// the host a Hyperdrive binding hands to the Worker, local and remote alike
+const HYPERDRIVE_HOST = /^[0-9a-f]{32}\.hyperdrive\.local$/;
+
+// The user a binding connects as: the module's role, or, through Supabase's
+// session pooler (Supavisor), "<role>.<project ref>" (20 lowercase letters)
+export function bindingRole(user) {
+  const m = /^(mv_[a-z_]+_backend)(?:\.[a-z]{20})?$/.exec(typeof user === "string" ? user : "");
+  return m ? m[1] : null;
 }
 
-const HOSTED = /^https:\/\/([a-z0-9]{20})\.supabase\.co$/;
-const LOCAL = /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/;
-
-function keyKind(key) {
-  if (key.startsWith("sb_secret_")) return "secret";
-  if (key.startsWith("sb_publishable_")) return "publishable";
-  const parts = key.split(".");
-  if (parts.length === 3) {
-    try {
-      const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
-      if (payload && payload.role === "anon") return "anon_jwt";
-      if (payload && payload.role) return "privileged_jwt";
-    } catch {
-      return "unknown";
-    }
-  }
-  return "unknown";
+function isBinding(b) {
+  return (
+    b &&
+    typeof b === "object" &&
+    typeof b.connectionString === "string" &&
+    typeof b.host === "string" &&
+    typeof b.user === "string" &&
+    typeof b.database === "string"
+  );
 }
 
 export function loadConfig(env = {}) {
@@ -65,50 +76,58 @@ export function loadConfig(env = {}) {
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  const unknown = requested.filter((f) => !FEATURES.includes(f));
-  if (unknown.length) problems.push("mv_features_unknown");
+  if (requested.some((f) => !FEATURES.includes(f))) problems.push("mv_features_unknown");
+  if (LEGACY.some((name) => env[name])) problems.push("legacy_supabase_settings");
 
-  let supabase = null;
-  const url = String(env.SUPABASE_URL || "").replace(/\/+$/, "");
-  const key = String(env.SUPABASE_KEY || "");
-  if (url || key) {
-    const hosted = HOSTED.exec(url);
-    const local = LOCAL.test(url);
-    const kind = key ? keyKind(key) : null;
-    if (!url) problems.push("supabase_url_missing");
-    else if (!hosted && !local) problems.push("supabase_url_invalid");
-    // each environment, its own databases only
-    else if (environment === "development" && !local) problems.push("supabase_hosted_from_development");
-    else if (environment !== "development" && local) problems.push("supabase_url_invalid");
-    else if (hosted && environment === "preview" && !STAGING_SUPABASE_REFS.includes(hosted[1])) problems.push("supabase_project_not_allowed");
-    else if (hosted && environment === "production" && !PRODUCTION_SUPABASE_REFS.includes(hosted[1])) problems.push("supabase_project_not_allowed");
-    if (!key) problems.push("supabase_key_missing");
-    else if (kind === "secret" || kind === "privileged_jwt") problems.push("supabase_key_privileged");
-    else if (kind === "unknown") problems.push("supabase_key_unrecognized");
-    if (hosted && environment !== "production" && PRODUCTION_SUPABASE_REFS.includes(hosted[1])) {
-      problems.push("supabase_production_from_non_production");
+  const policy = environment ? DATABASE_POLICY[environment] : "none";
+  const databases = {};
+  for (const [feature, { binding: name, role }] of Object.entries(MODULE_DATABASE)) {
+    const binding = env[name];
+    databases[feature] = null;
+    if (binding === undefined) {
+      if (requested.includes(feature)) problems.push(`${feature}_binding_missing`);
+      continue;
     }
-    if (!environment && url) problems.push("supabase_without_environment");
-    if (url && key && !problems.some((p) => p.startsWith("supabase_"))) {
-      supabase = Object.freeze({ url, key, keyKind: kind, local: Boolean(local) });
+    // any database binding in an environment that may have none
+    if (policy === "none") {
+      problems.push(`${feature}_binding_not_allowed`);
+      continue;
     }
-  }
-
-  const wanted = requested.filter((f) => FEATURES.includes(f));
-  if (wanted.length && !supabase && !problems.some((p) => p.startsWith("supabase_"))) {
-    problems.push("supabase_missing_for_features");
+    if (!isBinding(binding)) {
+      problems.push(`${feature}_binding_invalid`);
+      continue;
+    }
+    // the module's own role, never another module's, never a platform role
+    if (bindingRole(binding.user) !== role) {
+      problems.push(`${feature}_binding_wrong_role`);
+      continue;
+    }
+    if (!HYPERDRIVE_HOST.test(binding.host)) {
+      problems.push(`${feature}_binding_not_hyperdrive`);
+      continue;
+    }
+    databases[feature] = binding;
   }
 
   // any problem at all: every feature off (deny by default)
   const valid = problems.length === 0;
-  const features = Object.freeze(Object.fromEntries(FEATURES.map((f) => [f, valid && wanted.includes(f)])));
-  return Object.freeze({
+  const features = Object.freeze(
+    Object.fromEntries(FEATURES.map((f) => [f, valid && requested.includes(f) && databases[f] !== null]))
+  );
+  // only the databases of features that are on are handed out, on a
+  // non-enumerable property: a JSON.stringify of the configuration never
+  // shows a binding, and so never a connection string
+  const config = {
     environment: environment || "unconfigured",
     valid,
     problems: Object.freeze(problems),
     features,
-    supabase: valid ? supabase : null,
+  };
+  Object.defineProperty(config, "databases", {
+    value: Object.freeze(Object.fromEntries(FEATURES.map((f) => [f, features[f] ? databases[f] : null]))),
+    enumerable: false,
   });
+  return Object.freeze(config);
 }
 
 // For a route: the feature must be on, or the request ends here.

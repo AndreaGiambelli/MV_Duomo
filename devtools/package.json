@@ -4,10 +4,10 @@
   "description": "Local development tools for the backend only (Wrangler, Supabase CLI). Not part of the site or of the Cloudflare build: the build runs at the repository root, which has no dependencies. See docs/backend-local-environment.md.",
   "devDependencies": {
     "supabase": "3.4.0",
-    "wrangler": "4.169.1"
+    "wrangler": "4.170.0"
   },
   "allowScripts": {
     "esbuild@0.28.2": true,
-    "workerd@1.20261127.1": true
+    "workerd@1.20261129.1": true
   }
 }

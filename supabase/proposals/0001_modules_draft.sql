@@ -5,6 +5,13 @@
 --  purpose: no tool applies it. Points marked DECISION depend on choices
 --  still to be approved (vote deduplication, uploads, retention).
 -- =====================================================================
+--  SUPERSEDED IN PART (2 December 2026): roles and schemas are now the
+--  migration 20261202130000_module_roles.sql (mv_<module>_owner,
+--  mv_<module>_backend). The api schema, the mv_*_api roles and every
+--  grant to anon below are obsolete: functions go in the module's schema,
+--  owned by its owner, granted to its backend role only. Kept for the
+--  tables, to be rewritten module by module.
+-- =====================================================================
 --
 -- Shared rules (docs/backend-security.md):
 --   * one private schema per module, never exposed by the Data API;

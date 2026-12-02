@@ -4,12 +4,14 @@
 // describes the module, supabase/proposals/ its draft schema.
 //
 // Modules are independent: a module imports only backend/shared/, never
-// another module, and calls only the database functions listed here
-// (createSupabaseClient(..., { allow: manifest.rpc })). Its tables live in
-// a schema of its own and share no key with the other modules.
+// another module. It reaches the database only through its own Hyperdrive
+// binding, as its own role (mv_<module>_backend), and calls only the
+// functions listed here, in its own schema
+// (createModuleDatabase(config.databases.<module>, { module, allow:
+// manifest.functions })). It shares no table or key with the other modules.
 
 export const manifest = Object.freeze({
   feature: "research_analytics", // MV_FEATURES switch (backend/shared/config.js)
-  rpc: Object.freeze([]), // database functions in the "api" schema, prefix "analytics_"
+  functions: Object.freeze(["ping"]), // database functions in the module's schema (ping: connectivity only)
   routes: Object.freeze([]), // under /api/, added with the module
 });

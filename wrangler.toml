@@ -1,35 +1,62 @@
 # Cloudflare Pages configuration of the mv-duomo project.
 #
-# Source of truth: for every deployment built from a branch that contains
-# this file (duomo-2026 and its previews today), Pages takes the fields
-# below from here, and the dashboard shows them read-only. The production
-# branch ("production", the placeholder) has no such file: its deployments
-# keep the dashboard settings until this file reaches it.
-# Build command and output directory are still set in the dashboard
-# (python3 scripts/build.py, dist); pages_build_output_dir must match.
-# Secrets are never written here: dashboard (Settings > Variables and
-# Secrets, "Encrypt") or .dev.vars locally (ignored by git).
-# docs/backend-local-environment.md, docs/backend-manual-operations.md.
+# Precedence (docs/backend-architecture.md, "wrangler.toml e dashboard"):
+# for every deployment built from a branch that contains this file
+# (duomo-2026 and its previews), Pages takes the fields below from here and
+# shows them read-only in the dashboard; the dashboard values of the same
+# fields don't apply to those deployments. The production branch has no
+# such file yet: its deployments use the dashboard (MV_ENV=production,
+# compatibility date 2026-12-01, set there to the same values as here).
+# Still in the dashboard: build command (python3 scripts/build.py), output
+# directory (dist, must match pages_build_output_dir), secrets.
+# No secret, password or connection string ever goes in this file.
 
 name = "mv-duomo"
 pages_build_output_dir = "dist"
 
-# The same date locally (wrangler pages dev), in Preview and in Production,
-# changed only on purpose, in a commit: no implicit runtime updates.
-# 2026-11-27 = the newest date the pinned local runtime (workerd
-# 1.20261127.1, from wrangler 4.169.1 in devtools/) supports.
-compatibility_date = "2026-11-27"
-# no compatibility_flags: the backend uses Web APIs only
+# The same date locally, in Preview and in Production, changed only in a
+# commit. From 2026-08-04 nodejs_compat (which node-postgres needs) is on by
+# default, so no compatibility_flags. The local runtime pinned in devtools/
+# (workerd 1.20261129.1) supports dates up to 2026-11-29 and runs this one
+# as 2026-11-29 (docs/backend-local-environment.md).
+compatibility_date = "2026-12-01"
 
-# vars are not inherited by environments: each one restates them all.
-# MV_FEATURES is absent everywhere: every application feature off.
-
-# local: wrangler pages dev (.dev.vars, if present, takes precedence)
+# Local development (wrangler pages dev). The three Hyperdrive bindings,
+# one per module; the ids are placeholders, the connection strings never
+# live here: each comes from the environment variable
+#   CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_<BINDING>
+# pointing at the local Supabase as that module's backend role
+# (scripts/local-env/provision-local-roles.sh). Locally Hyperdrive doesn't
+# pool or cache: the Worker connects straight to the database.
 [vars]
 MV_ENV = "development"
 
+[[hyperdrive]]
+binding = "HYPERDRIVE_PARTICIPATION"
+id = "00000000000000000000000000000001"
+
+[[hyperdrive]]
+binding = "HYPERDRIVE_CONTRIBUTIONS"
+id = "00000000000000000000000000000002"
+
+[[hyperdrive]]
+binding = "HYPERDRIVE_RESEARCH_ANALYTICS"
+id = "00000000000000000000000000000003"
+
+# vars and hyperdrive are not inherited: each environment restates them.
+# Previews: no database in this phase (the code refuses any binding there).
+[env.preview]
+hyperdrive = []
+
 [env.preview.vars]
 MV_ENV = "preview"
+
+# Production: no binding until the remote Hyperdrive configurations exist
+# and are approved (docs/backend-hyperdrive-setup.md); then their ids go
+# here, one [[env.production.hyperdrive]] per module. MV_FEATURES stays
+# absent until a module is switched on on purpose.
+[env.production]
+hyperdrive = []
 
 [env.production.vars]
 MV_ENV = "production"

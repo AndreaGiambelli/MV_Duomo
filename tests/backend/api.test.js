@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { callApi, DEV_KEY } from "./helpers.js";
+import { callApi } from "./helpers.js";
 
 const SECURITY = {
   "cache-control": "no-store",
@@ -20,14 +20,14 @@ test("GET /api/health: ok, and nothing else", async () => {
 });
 
 test("/api/health says the same whatever the configuration", async () => {
-  const configured = await callApi("/api/health", {
-    env: { MV_ENV: "development", MV_FEATURES: "participation", SUPABASE_URL: "http://127.0.0.1:54321", SUPABASE_KEY: DEV_KEY },
-  });
-  const broken = await callApi("/api/health", { env: { MV_ENV: "nonsense", SUPABASE_KEY: "sb_secret_x" } });
+  const host = "a24f1290166c052848e2e0f8fb7f5746.hyperdrive.local";
+  const binding = { connectionString: `postgresql://mv_participation_backend:dev-pw@${host}:5432/postgres`, host, user: "mv_participation_backend", database: "postgres" };
+  const configured = await callApi("/api/health", { env: { MV_ENV: "development", MV_FEATURES: "participation", HYPERDRIVE_PARTICIPATION: binding } });
+  const broken = await callApi("/api/health", { env: { MV_ENV: "nonsense", HYPERDRIVE_PARTICIPATION: { ...binding, user: "postgres" } } });
   const empty = await callApi("/api/health");
   assert.equal(configured.text, empty.text);
   assert.equal(broken.text, empty.text);
-  for (const word of ["development", "participation", "supabase", "54321", "sb_", "version", "env"]) {
+  for (const word of ["development", "participation", "postgres", "5432", "dev-pw", "hyperdrive", "version", "env"]) {
     assert.ok(!configured.text.toLowerCase().includes(word), word);
   }
 });

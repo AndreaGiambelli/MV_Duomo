@@ -13,11 +13,15 @@ Gli eventi comportamentali della tassonomia 1.0 (docs/analytics.md).
 
 **Regole per il modulo:**
 - importa solo `backend/shared/`, mai un altro modulo;
-- chiama solo le funzioni del database elencate in `manifest.js` (prefisso `analytics_`),
-  nello schema `api`; le sue tabelle stanno in uno schema privato proprio;
-- risponde «disabled» se la sua funzionalità non è attiva (`featureEnabled(config,
-  "research_analytics")`);
-- valida ogni richiesta con `backend/shared/validate.js` prima di qualunque chiamata.
+- parla con il database solo tramite `createModuleDatabase(config.databases.research_analytics, { module: "research_analytics", allow: manifest.functions })`:
+  binding `HYPERDRIVE_RESEARCH_ANALYTICS`, ruolo `mv_research_analytics_backend`, solo le funzioni
+  dello schema `research_analytics` elencate in `manifest.js` (oggi `ping`), solo parametri;
+- le sue tabelle stanno nello schema `research_analytics`, possedute da `mv_research_analytics_owner`, con RLS
+  forzata; il ruolo backend non ha privilegi su di esse;
+- risponde «disabled» se la sua funzionalità non è attiva (`featureEnabled(config, "research_analytics")`);
+- valida ogni richiesta con `backend/shared/validate.js` prima di qualunque chiamata;
+- **prima dell'implementazione:** scheda in `docs/backend-privacy-by-design.md` (cookie,
+  memorizzazione, terze parti, dati, identificativi, alternative aggregate).
 
 Schema proposto: `supabase/proposals/0001_modules_draft.sql` e
 `docs/backend-schema-proposal.md`.

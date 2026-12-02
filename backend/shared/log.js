@@ -4,7 +4,8 @@
 // Cloudflare keeps these lines only while someone is watching the
 // deployment's real-time logs (Workers Logs are not enabled).
 
-const ALLOWED = new Set(["requestId", "route", "method", "status", "ms", "code", "feature", "upstreamStatus"]);
+// sqlstate: PostgreSQL's five-character error code (e.g. 42501), no data
+const ALLOWED = new Set(["requestId", "route", "method", "status", "ms", "code", "feature", "sqlstate"]);
 
 // /api/... paths are ours; anything else in them (ids, typos, probes) is
 // reduced to a safe shape before it is logged

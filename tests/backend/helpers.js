@@ -8,8 +8,6 @@ export function fakeJwt(payload) {
   return `${b64({ alg: "HS256", typ: "JWT" })}.${b64(payload)}.signature`;
 }
 
-export const DEV_KEY = "sb_publishable_local_development_only_0000";
-
 let api;
 export async function callApi(path, { method = "GET", headers = {}, body, env = {} } = {}) {
   api ??= await loadApi();

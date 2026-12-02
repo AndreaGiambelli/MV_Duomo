@@ -1,7 +1,7 @@
 {
   "name": "mv-duomo",
   "private": true,
-  "description": "Milano Visibile \u2014 Le luci in Duomo: static site (scripts/build.py) and backend (Cloudflare Pages Functions in functions/, shared code in backend/).",
+  "description": "Milano Visibile — Le luci in Duomo: static site (scripts/build.py) and backend (Cloudflare Pages Functions in functions/, shared code in backend/).",
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -10,5 +10,8 @@
     "test": "node --test \"tests/backend/**/*.test.js\"",
     "test:local": "bash -c 'source scripts/local-env/env.sh && node --test --test-concurrency=1 \"tests/local/**/*.test.js\"'",
     "dev:api": "node scripts/dev-api.mjs"
+  },
+  "dependencies": {
+    "pg": "8.23.1"
   }
 }

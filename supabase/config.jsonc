@@ -12,10 +12,10 @@
     "port": 54321,
     // Schemas to expose in your API. Tables, views and stored procedures in this schema will get API
     // endpoints. `public` and `graphql_public` schemas are included by default.
-    // Milano Visibile: provisional, local only. Which schemas the Data API
-    // exposes depends on the backend authentication still to be approved
-    // (docs/backend-architecture.md); "public" is never exposed.
-    "schemas": ["api"],
+    // Milano Visibile: no application schema is exposed. The backend uses
+    // dedicated roles through Hyperdrive, never the Data API; graphql_public
+    // is the platform's own, with nothing of ours (docs/backend-security.md).
+    "schemas": ["graphql_public"],
     // Extra schemas to add to the search_path of every request.
     "extra_search_path": ["extensions"],
     // The maximum number of rows returned from a view, table, or stored procedure. Limits payload size

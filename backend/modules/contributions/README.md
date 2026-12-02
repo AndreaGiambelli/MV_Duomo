@@ -14,11 +14,15 @@ Fotografie, documenti, segnalazioni e ricordi inviati dai lettori.
 
 **Regole per il modulo:**
 - importa solo `backend/shared/`, mai un altro modulo;
-- chiama solo le funzioni del database elencate in `manifest.js` (prefisso `contributions_`),
-  nello schema `api`; le sue tabelle stanno in uno schema privato proprio;
-- risponde «disabled» se la sua funzionalità non è attiva (`featureEnabled(config,
-  "contributions")`);
-- valida ogni richiesta con `backend/shared/validate.js` prima di qualunque chiamata.
+- parla con il database solo tramite `createModuleDatabase(config.databases.contributions, { module: "contributions", allow: manifest.functions })`:
+  binding `HYPERDRIVE_CONTRIBUTIONS`, ruolo `mv_contributions_backend`, solo le funzioni
+  dello schema `contributions` elencate in `manifest.js` (oggi `ping`), solo parametri;
+- le sue tabelle stanno nello schema `contributions`, possedute da `mv_contributions_owner`, con RLS
+  forzata; il ruolo backend non ha privilegi su di esse;
+- risponde «disabled» se la sua funzionalità non è attiva (`featureEnabled(config, "contributions")`);
+- valida ogni richiesta con `backend/shared/validate.js` prima di qualunque chiamata;
+- **prima dell'implementazione:** scheda in `docs/backend-privacy-by-design.md` (cookie,
+  memorizzazione, terze parti, dati, identificativi, alternative aggregate).
 
 Schema proposto: `supabase/proposals/0001_modules_draft.sql` e
 `docs/backend-schema-proposal.md`.

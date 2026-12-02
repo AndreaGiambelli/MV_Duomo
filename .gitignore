@@ -16,3 +16,4 @@ supabase/.branches/
 # backend: local tools
 node_modules/
 .tools/
+.env.hyperdrive.local
