@@ -1,0 +1,35 @@
+# Cloudflare Pages configuration of the mv-duomo project.
+#
+# Source of truth: for every deployment built from a branch that contains
+# this file (duomo-2026 and its previews today), Pages takes the fields
+# below from here, and the dashboard shows them read-only. The production
+# branch ("production", the placeholder) has no such file: its deployments
+# keep the dashboard settings until this file reaches it.
+# Build command and output directory are still set in the dashboard
+# (python3 scripts/build.py, dist); pages_build_output_dir must match.
+# Secrets are never written here: dashboard (Settings > Variables and
+# Secrets, "Encrypt") or .dev.vars locally (ignored by git).
+# docs/backend-local-environment.md, docs/backend-manual-operations.md.
+
+name = "mv-duomo"
+pages_build_output_dir = "dist"
+
+# The same date locally (wrangler pages dev), in Preview and in Production,
+# changed only on purpose, in a commit: no implicit runtime updates.
+# 2026-11-27 = the newest date the pinned local runtime (workerd
+# 1.20261127.1, from wrangler 4.169.1 in devtools/) supports.
+compatibility_date = "2026-11-27"
+# no compatibility_flags: the backend uses Web APIs only
+
+# vars are not inherited by environments: each one restates them all.
+# MV_FEATURES is absent everywhere: every application feature off.
+
+# local: wrangler pages dev (.dev.vars, if present, takes precedence)
+[vars]
+MV_ENV = "development"
+
+[env.preview.vars]
+MV_ENV = "preview"
+
+[env.production.vars]
+MV_ENV = "production"
