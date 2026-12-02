@@ -1,17 +1,20 @@
-// The participation module: not implemented yet (backend foundations only).
-// Its routes, its database functions and its feature switch are declared
-// here so the shared layer can check them; docs/backend-architecture.md
-// describes the module, supabase/proposals/ its draft schema.
+// The participation module: the poll of the article (#riaccendere).
+// docs/backend-poll-api.md describes the API, docs/backend-poll-proposal.md
+// the design, supabase/migrations/20261202160000_participation_poll.sql the
+// data.
 //
 // Modules are independent: a module imports only backend/shared/, never
 // another module. It reaches the database only through its own Hyperdrive
-// binding, as its own role (mv_<module>_backend), and calls only the
-// functions listed here, in its own schema
-// (createModuleDatabase(config.databases.<module>, { module, allow:
-// manifest.functions })). It shares no table or key with the other modules.
+// binding, as its own role (mv_participation_backend), and calls only the
+// functions listed here, in its own schema. It shares no table or key with
+// the other modules.
+
+// the answers, as js/participation-service.js and the migration define them
+export const CHOICES = Object.freeze(["permanente", "occasioni", "no", "indeciso"]);
 
 export const manifest = Object.freeze({
   feature: "participation", // MV_FEATURES switch (backend/shared/config.js)
-  functions: Object.freeze(["ping"]), // database functions in the module's schema (ping: connectivity only)
-  routes: Object.freeze([]), // under /api/, added with the module
+  // database functions in the participation schema (ping: connectivity only)
+  functions: Object.freeze(["ping", "poll_state", "cast_vote"]),
+  routes: Object.freeze(["GET /api/participation/poll", "POST /api/participation/vote", "GET /api/participation/results"]),
 });

@@ -21,6 +21,8 @@ const MESSAGES = {
   payload_too_large: "The request is too large.",
   unsupported_media_type: "Content-Type must be application/json.",
   disabled: "This feature is not available.",
+  poll_closed: "The poll is closed.",
+  verification_failed: "The request could not be verified.",
   rate_limited: "Too many requests. Try again later.",
   upstream_unavailable: "The service is temporarily unavailable.",
   internal: "Internal error.",

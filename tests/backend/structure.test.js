@@ -21,14 +21,21 @@ test("modules import only backend/shared, never each other", async () => {
   for (const m of modules) {
     for (const file of walk(join(ROOT, "backend/modules", m)).filter((f) => f.endsWith(".js"))) {
       for (const [, spec] of readFileSync(file, "utf8").matchAll(/from\s+["']([^"']+)["']/g)) {
-        assert.ok(spec.includes("/shared/") || !spec.startsWith("."), `${relative(ROOT, file)} imports ${spec}`);
+        // backend/shared/, or a file of the same module ("./x.js")
+        assert.ok(/^\.\.\/\.\.\/shared\/[a-z-]+\.js$/.test(spec) || /^\.\/[a-z-]+\.js$/.test(spec), `${relative(ROOT, file)} imports ${spec}`);
         for (const other of modules.filter((o) => o !== m)) assert.ok(!spec.includes(other), `${m} imports ${other}`);
       }
     }
     const { manifest } = await import(join(ROOT, "backend/modules", m, "manifest.js"));
-    // not implemented yet: only the connectivity check, no route
-    assert.deepEqual([...manifest.functions], ["ping"], m);
-    assert.deepEqual([...manifest.routes], [], `${m}: not implemented yet`);
+    if (m === "participation") {
+      assert.deepEqual([...manifest.functions], ["ping", "poll_state", "cast_vote"]);
+      assert.deepEqual([...manifest.routes], ["GET /api/participation/poll", "POST /api/participation/vote", "GET /api/participation/results"]);
+    } else {
+      // not implemented yet: only the connectivity check, no route
+      assert.deepEqual([...manifest.functions], ["ping"], m);
+      assert.deepEqual([...manifest.routes], [], `${m}: not implemented yet`);
+      assert.ok(!existsSync(join(ROOT, "functions/api", m)), `${m}: no route files yet`);
+    }
   }
 });
 
@@ -55,7 +62,9 @@ test("migrations: versioned names, nothing for the Data API roles, no data, no p
     const sql = readFileSync(join(dir, name), "utf8").toLowerCase().replace(/--[^\n]*/g, "");
     // nothing for the Data API roles, no data, no password, no platform role
     assert.ok(!/grant[^;]*to\s+(public|anon|authenticated|service_role|authenticator)\b/.test(sql), `${name} grants to a Data API role`);
-    assert.ok(!/insert\s+into/.test(sql), `${name} inserts data`);
+    // data: only the definition of a poll (configuration, not personal data)
+    const statements = sql.replace(/\$\$[\s\S]*?\$\$/g, "$$$$"); // function bodies aside
+    for (const [, table] of statements.matchAll(/insert\s+into\s+([a-z_.]+)/g)) assert.equal(table, "participation.polls", `${name} inserts into ${table}`);
     assert.ok(!/\bpassword\b/.test(sql), `${name} sets a password`);
     assert.ok(!/\bbypassrls\b/.test(sql.replace(/\bnobypassrls\b/g, "")), `${name} grants BYPASSRLS`);
     assert.ok(!/\bsuperuser\b/.test(sql), `${name} mentions superuser`);

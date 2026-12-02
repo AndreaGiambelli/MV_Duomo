@@ -1,16 +1,19 @@
-# Modulo `participation` — non ancora implementato
+# Modulo `participation` — il sondaggio
 
 Il sondaggio «E se tornassero ad accendersi?».
 
-**Stato:** solo fondamenta. Nessuna rotta, nessuna tabella applicata, funzionalità spenta
-(`MV_FEATURES` non lo contiene).
+**Stato:** implementato e verificato in locale (`routes.js`, `dedupe.js`, `settings.js`,
+`botcheck.js`; migration `20261202160000_participation_poll.sql`). Spento online
+(`MV_FEATURES` non lo contiene, nessun binding). Contratto:
+`docs/backend-poll-api.md`; collaudo: `docs/backend-poll-testing.md`.
 
-**Rotte previste** (proposta, da confermare):
+**Rotte:**
 
-- `GET /api/participation/poll` — stato del sondaggio e risultati aggregati
-- `POST /api/participation/vote` — un voto
+- `GET /api/participation/poll` — stato del sondaggio, partecipazione di questo browser
+- `POST /api/participation/vote` — un voto (crea il cookie `mv_poll` se manca)
+- `GET /api/participation/results` — risultati aggregati, pubblici
 
-**Dati:** voti e risultati aggregati; nessun dato personale. Come riconoscere un voto ripetuto è una decisione aperta (docs/backend-poll-proposal.md).
+**Dati:** per voto: risposta, giorno, chiave HMAC; risultati solo aggregati (soglia 20). Scheda privacy in `docs/backend-privacy-by-design.md`.
 
 **Regole per il modulo:**
 - importa solo `backend/shared/`, mai un altro modulo;

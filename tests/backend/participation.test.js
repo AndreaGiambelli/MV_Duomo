@@ -1,0 +1,283 @@
+// The poll's API through the real middleware, with a stand-in for the
+// database: validation, cookies, idempotency, errors, settings. The same
+// routes against the real database: tests/local/participation-*.test.js.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { onRequest as middleware } from "../../functions/api/_middleware.js";
+import { handleParticipation } from "../../backend/modules/participation/routes.js";
+import { readSettings } from "../../backend/modules/participation/settings.js";
+import { verifyHuman } from "../../backend/modules/participation/botcheck.js";
+import { tokenForSubmission, dedupeKey, cookieSeconds, readToken, MAX_COOKIE_SECONDS } from "../../backend/modules/participation/dedupe.js";
+import { CHOICES } from "../../backend/modules/participation/manifest.js";
+import { readFileSync } from "node:fs";
+
+const PEPPER = "ab".repeat(32);
+const HOST = "a24f1290166c052848e2e0f8fb7f5746.hyperdrive.local";
+const BINDING = { connectionString: `postgresql://mv_participation_backend:dev-pw@${HOST}:5432/postgres`, host: HOST, user: "mv_participation_backend", database: "postgres" };
+const ENV = { MV_ENV: "development", MV_FEATURES: "participation", HYPERDRIVE_PARTICIPATION: BINDING, PARTICIPATION_PEPPER: PEPPER };
+const SUB = "AAAAAAAAAAAAAAAAAAAAAA";
+const SUB2 = "BBBBBBBBBBBBBBBBBBBBBB";
+const BELOW = { available: false, threshold: 20 };
+
+// a database that answers like participation.poll_state / cast_vote
+function fakeDb({ state = "open", vote = null, castStatus = "accepted", results = BELOW, closesAt = null, found = true } = {}) {
+  const calls = [];
+  return {
+    calls,
+    open: () => ({
+      async call(fn, params) {
+        calls.push({ fn, params });
+        if (fn === "poll_state") {
+          if (!found) return { found: false };
+          return { found: true, state, choices: [...CHOICES], closes_at: closesAt, vote, results: vote || params[2] || state === "closed" ? results : null };
+        }
+        if (fn === "cast_vote") return { status: castStatus, vote: castStatus === "duplicate" ? vote || params[1] : params[1], closes_at: closesAt, results };
+        throw new Error("unexpected function");
+      },
+    }),
+  };
+}
+
+async function api(path, { method = "GET", body, headers = {}, env = ENV, db = fakeDb(), url = "http://127.0.0.1:8788", fetchImpl } = {}) {
+  const init = { method, headers: { ...headers } };
+  if (body !== undefined) {
+    init.body = typeof body === "string" ? body : JSON.stringify(body);
+    init.headers["Content-Type"] ??= "application/json";
+  }
+  const request = new Request(url + path, init);
+  const context = { request, env, data: {}, params: {}, waitUntil: () => {} };
+  context.next = () => handleParticipation(context, { openDatabase: db.open, fetchImpl });
+  const response = await middleware(context);
+  const text = await response.text();
+  return { status: response.status, headers: response.headers, json: text ? JSON.parse(text) : null, text, db };
+}
+const vote = (body, opts = {}) => api("/api/participation/vote", { method: "POST", body, ...opts });
+
+test("GET poll: state and choices; no cookie set; no key without a cookie", async () => {
+  const r = await api("/api/participation/poll");
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.data, { poll: { state: "open", choices: CHOICES }, participation: { voted: false, vote: null }, results: null });
+  assert.equal(r.headers.get("set-cookie"), null);
+  assert.equal(r.headers.get("cache-control"), "no-store");
+  assert.deepEqual(r.db.calls, [{ fn: "poll_state", params: ["riaccendere-2026", null, false] }]);
+});
+
+test("GET poll with the cookie: the key is the HMAC of the token, never the token", async () => {
+  const token = "Zm9vYmFyYmF6cXV4cXV1eA";
+  const db = fakeDb({ vote: "no" });
+  const r = await api("/api/participation/poll", { headers: { Cookie: `other=1; mv_poll=${token}` }, db });
+  assert.equal(r.json.data.participation.vote, "no");
+  const key = db.calls[0].params[1];
+  assert.match(key, /^\\x[0-9a-f]{64}$/);
+  assert.ok(!key.includes(Buffer.from(token).toString("hex")));
+  const expected = Buffer.from(await dedupeKey(Buffer.from(PEPPER, "hex"), "riaccendere-2026", token)).toString("hex");
+  assert.equal(key, "\\x" + expected);
+  assert.equal(r.headers.get("set-cookie"), null);
+});
+
+test("malformed or tampered cookies count as no cookie", async () => {
+  for (const cookie of ["mv_poll=short", "mv_poll=" + "A".repeat(23), "mv_poll=AAAAAAAAAAAAAAAAAAAA%3D%3D", "mv_poll=AAAAAAAAAAAAAAAAAAAAA!", "MV_POLL=AAAAAAAAAAAAAAAAAAAAAA"]) {
+    const db = fakeDb();
+    await api("/api/participation/poll", { headers: { Cookie: cookie }, db });
+    assert.equal(db.calls[0].params[1], null, cookie);
+  }
+});
+
+test("vote: every choice accepted, cookie set with the required attributes", async () => {
+  for (const choice of CHOICES) {
+    const r = await vote({ choice, submission: SUB });
+    assert.equal(r.status, 200, choice);
+    assert.equal(r.json.data.outcome, "accepted");
+    assert.equal(r.json.data.participation.vote, choice);
+    const cookie = r.headers.get("set-cookie");
+    assert.match(cookie, /^mv_poll=[A-Za-z0-9_-]{22}; Path=\/api\/participation; Max-Age=7776000; HttpOnly; SameSite=Strict$/);
+    assert.ok(!/domain=/i.test(cookie), "host-only");
+  }
+});
+
+test("vote over HTTPS, or in production: Secure", async () => {
+  const https = await vote({ choice: "no", submission: SUB }, { url: "https://anteprima.example" });
+  assert.match(https.headers.get("set-cookie"), /; Secure$/);
+  const prod = await vote({ choice: "no", submission: SUB }, { env: { ...ENV, MV_ENV: "production" } });
+  assert.match(prod.headers.get("set-cookie"), /; Secure$/);
+});
+
+test("cookie lifetime: until the poll closes, at most 90 days", async () => {
+  const now = Date.now();
+  assert.equal(cookieSeconds(null, now), MAX_COOKIE_SECONDS);
+  assert.equal(cookieSeconds(now / 1000 + 3600, now), 3600);
+  assert.equal(cookieSeconds(now / 1000 + 400 * 86400, now), MAX_COOKIE_SECONDS);
+  const r = await vote({ choice: "no", submission: SUB }, { db: fakeDb({ closesAt: Math.floor(now / 1000) + 7200 }) });
+  const age = Number(/Max-Age=(\d+)/.exec(r.headers.get("set-cookie"))[1]);
+  assert.ok(age <= 7200 && age > 7100, String(age));
+});
+
+test("first vote: same submission -> same token and key (double click, retry)", async () => {
+  const a = await vote({ choice: "no", submission: SUB });
+  const b = await vote({ choice: "permanente", submission: SUB }, { db: fakeDb({ castStatus: "duplicate", vote: "no" }) });
+  assert.equal(a.db.calls[0].params[2], b.db.calls[0].params[2]);
+  assert.equal(a.headers.get("set-cookie").split(";")[0], b.headers.get("set-cookie").split(";")[0]);
+  // the replay is the same vote: "accepted", with the original choice
+  assert.equal(b.json.data.outcome, "accepted");
+  assert.equal(b.json.data.participation.vote, "no");
+  const c = await vote({ choice: "no", submission: SUB2 });
+  assert.notEqual(c.db.calls[0].params[2], a.db.calls[0].params[2]);
+});
+
+test("with a cookie: the cookie decides the key, no new cookie, already_voted on a duplicate", async () => {
+  const token = await tokenForSubmission(Buffer.from(PEPPER, "hex"), "riaccendere-2026", SUB);
+  const r = await vote({ choice: "permanente", submission: SUB2 }, { headers: { Cookie: `mv_poll=${token}` }, db: fakeDb({ castStatus: "duplicate", vote: "no" }) });
+  assert.equal(r.json.data.outcome, "already_voted");
+  assert.equal(r.json.data.participation.vote, "no");
+  assert.equal(r.headers.get("set-cookie"), null);
+  const first = await vote({ choice: "no", submission: SUB });
+  assert.equal(r.db.calls[0].params[2], first.db.calls[0].params[2], "same token, same key, whatever the submission");
+});
+
+test("database outcomes -> fixed API errors", async () => {
+  const cases = [
+    ["not_found", 404, "not_found"],
+    ["closed", 409, "poll_closed"],
+    ["not_open", 409, "poll_closed"],
+    ["invalid_choice", 400, "bad_request"],
+    ["rate_limited", 429, "rate_limited"],
+    ["something_else", 502, "upstream_unavailable"],
+  ];
+  for (const [castStatus, status, code] of cases) {
+    const r = await vote({ choice: "no", submission: SUB }, { db: fakeDb({ castStatus }) });
+    assert.equal(r.status, status, castStatus);
+    assert.equal(r.json.error.code, code);
+    assert.equal(r.headers.get("set-cookie"), null, "no cookie without an accepted vote");
+  }
+  const limited = await vote({ choice: "no", submission: SUB }, { db: fakeDb({ castStatus: "rate_limited" }) });
+  assert.equal(limited.headers.get("retry-after"), "60");
+  const missing = await api("/api/participation/poll", { db: fakeDb({ found: false }) });
+  assert.equal(missing.status, 404);
+});
+
+test("malformed, oversized and unexpected requests are refused before the database", async () => {
+  const bad = [
+    [{ choice: "maybe", submission: SUB }, 400],
+    [{ choice: "no" }, 400],
+    [{ choice: "no", submission: "short" }, 400],
+    [{ choice: "no", submission: SUB, extra: 1 }, 400],
+    [{ choice: ["no"], submission: SUB }, 400],
+    [{ choice: "no'; drop table participation.votes; --", submission: SUB }, 400],
+    [{ choice: "no", submission: SUB, verification: "x".repeat(3000) }, 400],
+    ["{not json", 400],
+    ["[]", 400],
+    [JSON.stringify({ choice: "no", submission: SUB, pad: "x".repeat(5000) }), 413],
+  ];
+  for (const [body, status] of bad) {
+    const r = await vote(body);
+    assert.equal(r.status, status, JSON.stringify(body).slice(0, 60));
+    assert.equal(r.db.calls.length, 0);
+  }
+  const type = await vote(JSON.stringify({ choice: "no", submission: SUB }), { headers: { "Content-Type": "text/plain" } });
+  assert.equal(type.status, 415);
+  for (const [path, method] of [["/api/participation/vote", "GET"], ["/api/participation/poll", "POST"], ["/api/participation/results", "DELETE"]]) {
+    const r = await api(path, { method, body: method === "GET" ? undefined : {} });
+    assert.equal(r.status, 405, `${method} ${path}`);
+  }
+  for (const path of ["/api/participation", "/api/participation/", "/api/participation/votes", "/api/participation/poll/1"]) {
+    assert.equal((await api(path)).status, 404, path);
+  }
+  const cross = await vote({ choice: "no", submission: SUB }, { headers: { Origin: "https://evil.example" } });
+  assert.equal(cross.status, 403);
+});
+
+test("results: public aggregates, the same with or without a cookie", async () => {
+  const results = { available: true, threshold: 20, total: 25, counts: { permanente: 5, occasioni: 10, no: 6, indeciso: 4 } };
+  const db = fakeDb({ results });
+  const r = await api("/api/participation/results", { db });
+  assert.deepEqual(r.json.data, { poll: { state: "open" }, results });
+  assert.deepEqual(db.calls[0].params, ["riaccendere-2026", null, true]);
+  const withCookie = await api("/api/participation/results", { headers: { Cookie: "mv_poll=AAAAAAAAAAAAAAAAAAAAAA" }, db: fakeDb({ results }) });
+  assert.equal(withCookie.text, r.text);
+});
+
+test("responses never carry keys, tokens or database details", async () => {
+  const r = await vote({ choice: "no", submission: SUB });
+  const token = /mv_poll=([^;]+)/.exec(r.headers.get("set-cookie"))[1];
+  for (const leak of [token, "dedupe", "key", "\\x", "synthetic", "poll_id", PEPPER]) assert.ok(!r.text.includes(leak), leak);
+});
+
+test("feature off, or bad settings: 'disabled', and the database is never called", async () => {
+  const cases = {
+    "feature off": { ...ENV, MV_FEATURES: "" },
+    "no binding": { ...ENV, HYPERDRIVE_PARTICIPATION: undefined },
+    "binding of another module": { ...ENV, HYPERDRIVE_PARTICIPATION: { ...BINDING, user: "mv_contributions_backend" } },
+    "no pepper": { ...ENV, PARTICIPATION_PEPPER: undefined },
+    "short pepper": { ...ENV, PARTICIPATION_PEPPER: "ab".repeat(16) },
+    "pepper not hex": { ...ENV, PARTICIPATION_PEPPER: "zz".repeat(32) },
+    "bad poll id": { ...ENV, PARTICIPATION_POLL_ID: "Riaccendere 2026" },
+    "unknown bot check": { ...ENV, PARTICIPATION_BOT_CHECK: "captcha" },
+    "dev bot check in preview": { ...ENV, MV_ENV: "preview", HYPERDRIVE_PARTICIPATION: undefined, PARTICIPATION_BOT_CHECK: "dev" },
+    "dev bot check in production": { ...ENV, MV_ENV: "production", PARTICIPATION_BOT_CHECK: "dev" },
+    "turnstile without secret": { ...ENV, PARTICIPATION_BOT_CHECK: "turnstile" },
+  };
+  for (const [name, env] of Object.entries(cases)) {
+    for (const [path, method, body] of [["/api/participation/poll", "GET"], ["/api/participation/vote", "POST", { choice: "no", submission: SUB }]]) {
+      const r = await api(path, { method, body, env });
+      assert.equal(r.status, 503, `${name} ${path}`);
+      assert.equal(r.json.error.code, "disabled");
+      assert.equal(r.db.calls.length, 0);
+      assert.equal(r.headers.get("set-cookie"), null);
+    }
+  }
+  // the settings never show the secrets
+  const s = readSettings({ ...ENV, PARTICIPATION_BOT_CHECK: "turnstile", TURNSTILE_SECRET_KEY: "0x-secret-value" }, "production");
+  assert.ok(!JSON.stringify(s).includes("0x-secret-value") && !JSON.stringify(s).includes(PEPPER));
+});
+
+test("bot check: dev stand-in (development only) and Turnstile (with a stand-in for fetch)", async () => {
+  const dev = { ...ENV, PARTICIPATION_BOT_CHECK: "dev" };
+  assert.equal((await vote({ choice: "no", submission: SUB, verification: "dev-pass" }, { env: dev })).status, 200);
+  for (const verification of [undefined, "dev-fail", "anything"]) {
+    const r = await vote({ choice: "no", submission: SUB, verification }, { env: dev });
+    assert.equal(r.status, 403, String(verification));
+    assert.equal(r.json.error.code, "verification_failed");
+    assert.equal(r.db.calls.length, 0);
+  }
+  const sent = [];
+  const stub = (answer, { fail = false } = {}) => async (url, init) => {
+    sent.push({ url, form: Object.fromEntries(init.body.entries()) });
+    if (fail) throw new Error("offline");
+    return new Response(JSON.stringify(answer), { status: 200 });
+  };
+  const ts = { ...ENV, PARTICIPATION_BOT_CHECK: "turnstile", TURNSTILE_SECRET_KEY: "test-secret" };
+  assert.equal((await vote({ choice: "no", submission: SUB, verification: "tok" }, { env: ts, fetchImpl: stub({ success: true }) })).status, 200);
+  assert.equal((await vote({ choice: "no", submission: SUB, verification: "tok" }, { env: ts, fetchImpl: stub({ success: false }) })).status, 403);
+  assert.equal((await vote({ choice: "no", submission: SUB, verification: "tok" }, { env: ts, fetchImpl: stub(null, { fail: true }) })).status, 503);
+  assert.equal(sent[0].url, "https://challenges.cloudflare.com/turnstile/v0/siteverify");
+  assert.deepEqual(Object.keys(sent[0].form).sort(), ["response", "secret"], "no remoteip: the IP is not sent");
+  await assert.rejects(verifyHuman({ mode: "turnstile", secret: "s" }, "", {}), /verification_failed/);
+});
+
+test("logs: route and status only, never the choice, the cookie or the submission", async (t) => {
+  const lines = [];
+  t.mock.method(console, "log", (l) => lines.push(l));
+  t.mock.method(console, "error", (l) => lines.push(l));
+  await vote({ choice: "indeciso", submission: SUB }, { headers: { Cookie: "mv_poll=ZZZZZZZZZZZZZZZZZZZZZZ" } });
+  await api("/api/participation/poll", { env: { ...ENV, PARTICIPATION_PEPPER: "bad" } });
+  const all = lines.join("\n");
+  for (const leak of ["indeciso", SUB, "ZZZZZZZZZZZZZZZZZZZZZZ", "bad", PEPPER]) assert.ok(!all.includes(leak), leak);
+  assert.match(all, /participation_misconfigured/);
+  assert.match(all, /"code":"pepper_invalid"/);
+});
+
+test("the answers are the same in the frontend, the backend and the migration", () => {
+  const front = readFileSync(new URL("../../js/participation-service.js", import.meta.url), "utf8");
+  assert.match(front, /const CHOICES = \["permanente", "occasioni", "no", "indeciso"\];/);
+  const sql = readFileSync(new URL("../../supabase/migrations/20261202160000_participation_poll.sql", import.meta.url), "utf8");
+  assert.match(sql, /array\['permanente', 'occasioni', 'no', 'indeciso'\]/);
+  assert.deepEqual([...CHOICES], ["permanente", "occasioni", "no", "indeciso"]);
+  for (const choice of CHOICES) assert.match(readFileSync(new URL("../../articolo.html", import.meta.url), "utf8"), new RegExp(`value="${choice}"`));
+});
+
+test("readToken picks the first well-formed mv_poll", () => {
+  const req = (c) => new Request("http://x/", { headers: { Cookie: c } });
+  assert.equal(readToken(req("mv_poll=bad; mv_poll=AAAAAAAAAAAAAAAAAAAAAA")), "AAAAAAAAAAAAAAAAAAAAAA");
+  assert.equal(readToken(req("")), null);
+});

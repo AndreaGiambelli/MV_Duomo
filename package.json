@@ -12,7 +12,12 @@
     "dev:api": "node scripts/dev-api.mjs",
     "db:start": "scripts/local-env/db.sh start",
     "db:stop": "scripts/local-env/db.sh stop",
-    "db:status": "scripts/local-env/db.sh status"
+    "db:status": "scripts/local-env/db.sh status",
+    "poll:dev": "scripts/local-env/poll.sh dev",
+    "poll:seed": "scripts/local-env/poll.sh seed",
+    "poll:reset": "scripts/local-env/poll.sh reset",
+    "poll:status": "scripts/local-env/poll.sh status",
+    "test:browser": "bash -c 'source scripts/local-env/env.sh && python3 scripts/build.py >/dev/null && node --test --test-concurrency=1 \"tests/browser/**/*.test.mjs\"'"
   },
   "dependencies": {
     "pg": "8.23.1"

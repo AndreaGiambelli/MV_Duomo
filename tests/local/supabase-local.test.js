@@ -135,7 +135,7 @@ test("2c. schemas: owned by their owner, USAGE for their backend only, nothing f
   }
 });
 
-test("2d. functions: each ping executable by its own backend only; pinned search_path", { skip }, () => {
+test("2d. functions: each ping executable by its own backend only; pinned search_path; definers listed", { skip }, () => {
   for (const m of MODULES) {
     const { schema } = MODULE_DATABASE[m];
     for (const other of [...MODULES, ...PLATFORM_ROLES]) {
@@ -143,11 +143,18 @@ test("2d. functions: each ping executable by its own backend only; pinned search
       assert.equal(sql(`select has_function_privilege('${role}', '${schema}.ping()', 'EXECUTE');`).out, other === m ? "t" : "f", `${role} -> ${schema}.ping`);
     }
   }
+  // every function pins its search_path; SECURITY DEFINER only where a
+  // module needs it (the poll's two), owned by the module's owner
   const loose = sql(`
     select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname in (${SCHEMAS.map((s) => `'${s}'`).join(",")})
-      and (p.prosecdef or not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%'));`).out;
-  assert.equal(loose, "0", "a SECURITY DEFINER function, or one without a fixed search_path");
+      and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c = 'search_path=""');`).out;
+  assert.equal(loose, "0", "a function without an empty search_path");
+  const definers = sql(`
+    select coalesce(string_agg(format('%s.%s %s', n.nspname, p.proname, pg_get_userbyid(p.proowner)), ',' order by n.nspname, p.proname), '')
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname in (${SCHEMAS.map((s) => `'${s}'`).join(",")}) and p.prosecdef;`).out;
+  assert.equal(definers, "participation.cast_vote mv_participation_owner,participation.poll_state mv_participation_owner");
 });
 
 test("2e. default privileges: what the owners and postgres create later is closed", { skip }, () => {
