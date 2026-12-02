@@ -48,7 +48,10 @@ export function createSupabaseClient(settings, { allow = [], schema = "api", tim
         headers,
         body: JSON.stringify(args),
         signal: controller.signal,
-        redirect: "error",
+        // never follow a redirect (a 3xx is an error below). Not
+        // redirect: "error": Cloudflare's runtime refuses that value and
+        // every call would fail (found running under wrangler pages dev).
+        redirect: "manual",
       });
     } catch {
       log("error", "supabase_unreachable", { requestId });
@@ -56,7 +59,7 @@ export function createSupabaseClient(settings, { allow = [], schema = "api", tim
     } finally {
       clearTimeout(timer);
     }
-    if (!response.ok) {
+    if (!response.ok || response.status >= 300) {
       // the body may describe the database: read it away, never use it
       await response.body?.cancel();
       log("error", "supabase_error", { requestId, upstreamStatus: response.status });

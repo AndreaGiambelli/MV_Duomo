@@ -7,9 +7,10 @@
 //   MV_ENV        development | preview | production      (required)
 //   MV_FEATURES   comma-separated: participation, contributions,
 //                 research_analytics                        (default: none)
-//   SUPABASE_URL  https://<project-ref>.supabase.co
-//                 (development only: also http://127.0.0.1:<port> or
-//                 http://localhost:<port>, a local Supabase)
+//   SUPABASE_URL  development: http://127.0.0.1:<port> or localhost, a
+//                 local Supabase only; preview/production:
+//                 https://<project-ref>.supabase.co, a project listed for
+//                 that environment below
 //   SUPABASE_KEY  the project's publishable (anon) key. Keys that bypass
 //                 row-level security (service_role, sb_secret_...) are
 //                 refused outright.
@@ -20,12 +21,21 @@
 export const ENVIRONMENTS = Object.freeze(["development", "preview", "production"]);
 export const FEATURES = Object.freeze(["participation", "contributions", "research_analytics"]);
 
-// Supabase projects holding real data. Development and preview may never
-// point at them: a preview is publicly reachable and runs unreviewed code.
-// The project ref is the subdomain of the project URL; it is not a secret.
-// Fill in when the production project starts receiving real data
-// (docs/backend-manual-operations.md).
-export const PRODUCTION_SUPABASE_REFS = Object.freeze([]);
+// Which database each environment may use, checked here in the code on top
+// of keeping the credentials apart in the infrastructure
+// (docs/backend-security.md, "Ambienti separati"):
+//   development -- a local Supabase only (http://127.0.0.1 or localhost)
+//   preview     -- only a project listed in STAGING_SUPABASE_REFS
+//   production  -- only a project listed in PRODUCTION_SUPABASE_REFS
+// Both lists are empty: today no environment can reach a hosted project,
+// even if someone configured one. A project ref is the subdomain of the
+// project URL, not a secret; add it here, in a reviewed commit, when an
+// environment is meant to use that project.
+export const PRODUCTION_SUPABASE_REFS = Object.freeze([]); // le-luci-in-duomo, when it holds real data
+export const STAGING_SUPABASE_REFS = Object.freeze([]); // a future staging project with synthetic data
+if (PRODUCTION_SUPABASE_REFS.some((ref) => STAGING_SUPABASE_REFS.includes(ref))) {
+  throw new Error("a Supabase project cannot be both staging and production");
+}
 
 const HOSTED = /^https:\/\/([a-z0-9]{20})\.supabase\.co$/;
 const LOCAL = /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/;
@@ -63,18 +73,24 @@ export function loadConfig(env = {}) {
   const key = String(env.SUPABASE_KEY || "");
   if (url || key) {
     const hosted = HOSTED.exec(url);
-    const local = environment === "development" && LOCAL.test(url);
+    const local = LOCAL.test(url);
     const kind = key ? keyKind(key) : null;
     if (!url) problems.push("supabase_url_missing");
     else if (!hosted && !local) problems.push("supabase_url_invalid");
+    // each environment, its own databases only
+    else if (environment === "development" && !local) problems.push("supabase_hosted_from_development");
+    else if (environment !== "development" && local) problems.push("supabase_url_invalid");
+    else if (hosted && environment === "preview" && !STAGING_SUPABASE_REFS.includes(hosted[1])) problems.push("supabase_project_not_allowed");
+    else if (hosted && environment === "production" && !PRODUCTION_SUPABASE_REFS.includes(hosted[1])) problems.push("supabase_project_not_allowed");
     if (!key) problems.push("supabase_key_missing");
     else if (kind === "secret" || kind === "privileged_jwt") problems.push("supabase_key_privileged");
     else if (kind === "unknown") problems.push("supabase_key_unrecognized");
     if (hosted && environment !== "production" && PRODUCTION_SUPABASE_REFS.includes(hosted[1])) {
       problems.push("supabase_production_from_non_production");
     }
+    if (!environment && url) problems.push("supabase_without_environment");
     if (url && key && !problems.some((p) => p.startsWith("supabase_"))) {
-      supabase = Object.freeze({ url, key, keyKind: kind, local });
+      supabase = Object.freeze({ url, key, keyKind: kind, local: Boolean(local) });
     }
   }
 

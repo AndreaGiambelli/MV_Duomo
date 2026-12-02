@@ -31,6 +31,7 @@ before(async () => {
       if (fn === "missing") return res.writeHead(404).end('{"code":"PGRST202","message":"Could not find the function api.missing in the schema cache, internal details here"}');
       if (fn === "fails") return res.writeHead(500).end('{"message":"relation private.secret_table does not exist"}');
       if (fn === "slow") return setTimeout(() => res.writeHead(200).end('"late"'), 500);
+      if (fn === "moved") return res.writeHead(302, { Location: "https://elsewhere.example/steal" }).end();
       res.writeHead(400).end("{}");
     });
   });
@@ -41,7 +42,7 @@ after(() => server.close());
 
 const JWT = fakeJwt({ role: "anon", iss: "supabase-local" });
 const settings = () => loadConfig({ MV_ENV: "development", SUPABASE_URL: base, SUPABASE_KEY: DEV_KEY }).supabase;
-const ALL = ["ping", "echo", "nothing", "broken", "missing", "fails", "slow"];
+const ALL = ["ping", "echo", "nothing", "broken", "missing", "fails", "slow", "moved"];
 
 test("rpc: calls /rest/v1/rpc/<fn> in schema api with the key, returns the JSON", async () => {
   const db = createSupabaseClient(settings(), { allow: ALL });
@@ -75,11 +76,13 @@ test("rpc: upstream errors become a fixed error, never their text", async (t) =>
   const logged = [];
   t.mock.method(console, "error", (line) => logged.push(line));
   const db = createSupabaseClient(settings(), { allow: ALL, timeoutMs: 200 });
-  for (const [fn, status] of [["missing", 502], ["fails", 503], ["broken", 502], ["slow", 503]]) {
+  for (const [fn, status] of [["missing", 502], ["fails", 503], ["broken", 502], ["slow", 503], ["moved", 502]]) {
     await assert.rejects(db.rpc(fn), (e) => e instanceof ApiError && e.status === status && e.code === "upstream_unavailable", fn);
   }
   const all = logged.join("\n");
   assert.ok(!/PGRST202|secret_table|internal details|Invalid API key/.test(all));
+  // the redirect was not followed (the key never went to another host)
+  assert.ok(!seen.some((r) => r.url.includes("steal")));
   assert.ok(!all.includes(DEV_KEY));
 });
 
