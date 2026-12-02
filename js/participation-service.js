@@ -3,11 +3,13 @@
 // The participation sections talk to one small service, whatever stands
 // behind it. js/participation.js only ever calls these five operations:
 //
-//   getPollStatus()                 -> { state, hasVoted, vote }
-//       state: "open" | "disabled" | "unavailable"
-//   submitVote(choice)              -> results (below)
-//   getPollResults()                -> results: { total, counts: { [choice]: n },
-//                                       vote, demo }
+//   getPollStatus()                 -> { state, hasVoted, vote, results? }
+//       state: "open" | "closed" | "not_open" | "disabled" | "unavailable"
+//   submitVote(choice)              -> results (below), plus outcome:
+//                                       "accepted" | "already_voted"
+//   getPollResults()                -> results: { available, total, counts:
+//                                       { [choice]: n }, vote, demo }
+//       available: false below the threshold (20 votes): no total, no counts
 //   uploadAttachment(file, { onProgress, signal })
 //                                   -> { id }      (onProgress(0..1); signal aborts)
 //   submitContribution(contribution)-> { id }
@@ -16,13 +18,15 @@
 //                       mode, rights, consent: { privacy, version } }
 //
 // Every operation returns a Promise and rejects with a ParticipationError
-// whose code is "network" (worth retrying), "unavailable" (service down),
-// "disabled" (sending off on this page), "rejected" (bad input) or "aborted".
+// whose code is "network" (worth retrying), "temporary" (busy or a hiccup:
+// worth retrying shortly), "unavailable" (service down), "disabled"
+// (sending off on this page), "closed" (the poll is closed), "rejected"
+// (bad input), "verification" (the bot check failed) or "aborted".
 //
 // Adapters: createMockAdapter (demo mode: everything simulated in memory),
-// createDisabledAdapter (public page with no backend). A real backend is a
-// third adapter with the same five operations -- see createRemoteAdapter
-// and docs/partecipazione.md.
+// createDisabledAdapter (public page with no backend), createRemoteAdapter
+// (the real poll API, /api/participation; contributions stay disabled).
+// docs/partecipazione.md, docs/backend-poll-api.md.
 
 (function () {
   const CHOICES = ["permanente", "occasioni", "no", "indeciso"];
@@ -86,6 +90,7 @@
     const attempts = new Map(); // file -> upload attempts, for flaky uploads
 
     const results = () => ({
+      available: true,
       total: Object.values(counts).reduce((a, b) => a + b, 0),
       counts: { ...counts },
       vote,
@@ -166,13 +171,113 @@
     };
   }
 
-  /// The real backend, later ///
+  /// The real backend ///
 
-  // To be written once the backend is chosen: the same five operations,
-  // calling config.endpoint (relative to the page). Until then "live"
-  // falls back to the disabled adapter.
-  function createRemoteAdapter(/* config */) {
-    return null;
+  // The poll API of backend/modules/participation (docs/backend-poll-api.md).
+  // Same-origin requests only; the vote cookie is HttpOnly, this code never
+  // sees it. Nothing is stored in the browser by this code: the submission
+  // id lives in memory for this page only, so that every retry of the same
+  // vote (a lost answer, a double click) is the same vote on the server.
+  // Contributions are not part of this backend yet: they stay disabled.
+  const TIMEOUT_MS = 10000;
+
+  function randomId() {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    let s = "";
+    bytes.forEach((b) => (s += String.fromCharCode(b)));
+    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function toResults(data) {
+    const r = (data && data.results) || { available: false };
+    return {
+      available: r.available === true,
+      total: r.available ? r.total : null,
+      counts: r.available ? r.counts : null,
+      vote: (data && data.participation && data.participation.vote) || null,
+      demo: false,
+    };
+  }
+
+  function createRemoteAdapter(config, { verification } = {}) {
+    const base = (config && config.endpoint) || "/api/participation";
+    let submission = null; // one per page, for every retry of the vote
+    let known = null; // results already received, to save a request
+
+    async function call(path, init, { voting = false } = {}) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+      let response;
+      try {
+        response = await fetch(base + path, { ...init, credentials: "same-origin", cache: "no-store", signal: controller.signal });
+      } catch (error) {
+        throw new ParticipationError("network");
+      } finally {
+        clearTimeout(timer);
+      }
+      let body = null;
+      try {
+        body = await response.json();
+      } catch (error) {
+        body = null;
+      }
+      if (response.ok && body && body.ok) return body.data;
+      const code = body && body.error && body.error.code;
+      if (code === "disabled") throw new ParticipationError("disabled");
+      if (code === "poll_closed") throw new ParticipationError("closed");
+      if (code === "verification_failed") throw new ParticipationError("verification");
+      if (code === "rate_limited") throw new ParticipationError("temporary");
+      if (response.status === 400 || response.status === 413 || response.status === 415) throw new ParticipationError("rejected");
+      // while voting a server-side hiccup is worth a retry: the same
+      // submission id can't count twice
+      if (response.status >= 500) throw new ParticipationError(voting ? "temporary" : "unavailable");
+      throw new ParticipationError("network");
+    }
+
+    return {
+      mode: "live",
+      contributions: false,
+
+      async getPollStatus() {
+        let data;
+        try {
+          data = await call("/poll", { method: "GET" });
+        } catch (error) {
+          if (error.code === "disabled") return { state: "disabled", hasVoted: false, vote: null };
+          throw error;
+        }
+        known = data.results ? toResults(data) : null;
+        return {
+          state: data.poll.state,
+          hasVoted: data.participation.voted,
+          vote: data.participation.vote,
+          results: known,
+        };
+      },
+
+      async submitVote(choice) {
+        if (!CHOICES.includes(choice)) throw new ParticipationError("rejected", "Risposta non valida.");
+        submission = submission || randomId();
+        const body = { choice, submission };
+        if (verification) body.verification = verification;
+        const data = await call(
+          "/vote",
+          { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+          { voting: true }
+        );
+        known = toResults(data);
+        return { ...known, outcome: data.outcome };
+      },
+
+      async getPollResults() {
+        if (known) return known;
+        known = toResults(await call("/results", { method: "GET" }));
+        return known;
+      },
+
+      uploadAttachment: () => Promise.reject(new ParticipationError("disabled")),
+      submitContribution: () => Promise.reject(new ParticipationError("disabled")),
+    };
   }
 
   /// Picking the adapter ///
@@ -181,6 +286,11 @@
   // (js/environment.js). A published page -- Cloudflare previews included --
   // is "disabled" unless the config says "live": no URL parameter, and not
   // even mode: "demo" in the config, can turn the simulation on there.
+  //
+  // Locally, ?poll=live talks to the real local backend (wrangler pages dev,
+  // docs/backend-poll-testing.md) instead of the demo; with it, ?bot=dev or
+  // ?bot=fail send the local stand-in of the bot check. Published pages
+  // never see these parameters (LuciEnv.params is empty there).
   const env = window.LuciEnv || { local: false, params: new URLSearchParams() };
 
   function resolveMode(config) {
@@ -189,6 +299,7 @@
       if (mode === "demo") console.warn("[partecipazione] la modalità demo esiste solo in locale: invii disattivati");
       return mode === "live" ? "live" : "disabled";
     }
+    if (env.params.get("poll") === "live") return "live";
     return mode === "auto" ? "demo" : mode;
   }
 
@@ -199,9 +310,9 @@
       return createMockAdapter(scenario);
     }
     if (mode === "live") {
-      const remote = createRemoteAdapter(config);
-      if (remote) return remote;
-      console.warn("[partecipazione] modalità live senza adapter: invii disattivati");
+      const bot = env.local ? env.params.get("bot") : null;
+      const verification = bot === "dev" ? "dev-pass" : bot === "fail" ? "dev-fail" : undefined;
+      return createRemoteAdapter(config, { verification });
     }
     return createDisabledAdapter();
   }
@@ -213,5 +324,6 @@
     createService,
     createMockAdapter,
     createDisabledAdapter,
+    createRemoteAdapter,
   };
 })();

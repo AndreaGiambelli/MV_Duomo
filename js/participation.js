@@ -23,7 +23,13 @@
     unavailable: "Il servizio non è disponibile in questo momento. Riprova più tardi.",
     disabled: "L’invio non è ancora aperto.",
     rejected: "Qualcosa non va nei dati inviati. Controlla e riprova.",
+    // the live poll (texts to approve: docs/backend-poll-testing.md)
+    temporary: "Non è stato possibile registrare la risposta in questo momento. Riprova tra qualche istante.",
+    closed: "Il sondaggio è chiuso.",
+    verification: "Non è stato possibile verificare l’invio. Ricarica la pagina e riprova.",
   };
+  const BELOW_THRESHOLD =
+    "La raccolta delle risposte è iniziata. I risultati saranno visibili quando avranno risposto almeno 20 persone.";
   const messageFor = (error) => MESSAGES[error && error.code] || MESSAGES.network;
 
   // the funnel steps, for js/analytics.js: never the answer chosen, nor
@@ -32,7 +38,12 @@
   const track = (name, props) => analytics && analytics.track(name, props);
   const trackOnce = (key, name, props) => analytics && analytics.once(key, () => analytics.track(name, props));
   const OUTCOMES = ["network", "unavailable", "disabled", "rejected"];
-  const outcomeOf = (error) => (error && OUTCOMES.includes(error.code) ? error.code : "network");
+  // the live poll's extra codes, folded into the taxonomy's outcomes
+  const OUTCOME_ALIASES = { temporary: "network", verification: "rejected", closed: "disabled" };
+  const outcomeOf = (error) => {
+    const code = error && (OUTCOME_ALIASES[error.code] || error.code);
+    return OUTCOMES.includes(code) ? code : "network";
+  };
 
   function show(el, text) {
     el.textContent = text;
@@ -102,13 +113,14 @@
     setBusy(pollButton, true, "Invio in corso…");
     track("poll_submit");
     try {
+      // success only once the server said so
       const results = await service.submitVote(choice);
       track("poll_result", { outcome: "ok" });
-      showResults(results, "Grazie per aver risposto.");
+      showResults(results, results.outcome === "already_voted" ? "Hai già risposto a questo sondaggio." : "Grazie per aver risposto.");
     } catch (error) {
       track("poll_result", { outcome: outcomeOf(error) });
       setBusy(pollButton, false);
-      if (error.code === "disabled" || error.code === "unavailable") {
+      if (error.code === "disabled" || error.code === "unavailable" || error.code === "closed") {
         closePoll(messageFor(error));
       } else {
         pollFieldset.disabled = false;
@@ -135,6 +147,22 @@
       tag.className = "part-badge part-badge--inline";
       tag.textContent = "Dati dimostrativi: non sono risultati reali";
       pollResults.append(tag);
+    }
+
+    // below the threshold: no percentages, no count; the visitor's own
+    // answer only, as the confirmation of what was recorded
+    if (results.available === false) {
+      const note = document.createElement("p");
+      note.className = "results__total";
+      note.textContent = BELOW_THRESHOLD;
+      pollResults.append(note);
+      if (vote && CHOICE_LABELS[vote]) {
+        const mine = document.createElement("p");
+        mine.className = "results__total";
+        mine.textContent = `La tua risposta: ${CHOICE_LABELS[vote]}`;
+        pollResults.append(mine);
+      }
+      return finishResults(focus);
     }
 
     const list = document.createElement("ul");
@@ -169,6 +197,10 @@
       total === 1 ? "Ha risposto 1 persona." : `Hanno risposto ${total.toLocaleString("it-IT")} persone.`;
     pollResults.append(count);
 
+    return finishResults(focus);
+  }
+
+  function finishResults(focus) {
     pollResults.append(shareBlock());
 
     pollForm.hidden = true;
@@ -214,7 +246,7 @@
     return block;
   }
 
-  (async function initPoll() {
+  async function initPoll() {
     pollButton.disabled = true;
     let status;
     try {
@@ -222,16 +254,40 @@
     } catch (error) {
       status = { state: "unavailable" };
     }
-    if (status.state === "disabled") return closePoll("Il sondaggio aprirà a breve.");
+    if (status.state === "disabled" || status.state === "not_open") return closePoll("Il sondaggio aprirà a breve.");
     if (status.state === "unavailable") return closePoll(MESSAGES.unavailable);
+    if (status.state === "closed") {
+      if (status.results) return showResults(status.results, MESSAGES.closed, { focus: false });
+      return closePoll(MESSAGES.closed);
+    }
     if (status.hasVoted) {
       try {
-        showResults(await service.getPollResults(), "Hai già risposto a questo sondaggio.", { focus: false });
+        const results = status.results || (await service.getPollResults());
+        showResults(results, "Hai già risposto a questo sondaggio.", { focus: false });
       } catch (error) {
         closePoll(messageFor(error));
       }
     }
-  })();
+  }
+
+  // The real poll asks the server only when the reader gets near it: a visit
+  // that never reaches #riaccendere costs no request at all. Demo and
+  // disabled answer at once, as before.
+  const pollSection = document.getElementById("riaccendere");
+  if (service.mode === "live" && "IntersectionObserver" in window && pollSection) {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          observer.disconnect();
+          initPoll();
+        }
+      },
+      { rootMargin: "800px 0px" }
+    );
+    observer.observe(pollSection);
+  } else {
+    initPoll();
+  }
 
   /// Contributions ///
 
@@ -243,7 +299,7 @@
   const thanks = document.getElementById("contrib-thanks");
   const closedNote = document.getElementById("contrib-closed");
 
-  if (service.mode === "disabled") {
+  if (service.mode === "disabled" || service.contributions === false) {
     choiceButtons.forEach((button) => (button.disabled = true));
     show(closedNote, "La raccolta dei contributi aprirà a breve.");
   }

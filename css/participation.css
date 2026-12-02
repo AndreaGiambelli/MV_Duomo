@@ -87,6 +87,12 @@
   color: #ffb3c6;
 }
 
+/* the prototype's labels exist only in demo mode: the display rules below
+   would otherwise beat the hidden attribute and show them everywhere */
+[data-demo-only][hidden] {
+  display: none !important;
+}
+
 /* the prototype's own label: never mistaken for the real thing */
 .part-badge {
   display: inline-block;

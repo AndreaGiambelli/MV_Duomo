@@ -6,7 +6,8 @@
 //
 // Opens dist/ under published-looking host names (Chrome maps them to this
 // machine) and under localhost, with every development switch the code
-// knows (?demo, ?scenario, ?analytics=dev, ?analytics-debug, ?render), and
+// knows (?demo, ?scenario, ?analytics=dev, ?analytics-debug, ?render,
+// ?poll=live, ?bot), and
 // checks what turned on. Exits with 1 if anything is wrong.
 // (*.pages.dev can't be used over plain http: Chrome forces https on .dev;
 // for js/environment.js any non-local host name is the same case.)
@@ -23,6 +24,8 @@ const PARAMS = [
   "?analytics=dev&analytics-debug&demo&scenario=gia-votato",
   "?render",
   "?render&from=10&vertical",
+  "?poll=live",
+  "?poll=live&bot=dev",
 ];
 
 const browser = await chromium.launch({
@@ -41,7 +44,8 @@ async function state(url) {
     panel: !!document.querySelector(".an-panel"),
     pollOpen: !document.querySelector("#poll-form fieldset").disabled,
     contribOpen: !document.querySelector(".contrib__choice").disabled,
-    demoBadges: [...document.querySelectorAll("[data-demo-only]")].filter((e) => !e.hidden).length,
+    // shown, not merely un-hidden: CSS could display a hidden element
+    demoBadges: [...document.querySelectorAll("[data-demo-only]")].filter((e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden").length,
     render: document.body.classList.contains("render-mode"),
   }));
   await page.close();

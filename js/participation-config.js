@@ -17,9 +17,10 @@
 //                 and ?scenario: no URL can turn the simulation on there.
 //   "disabled" -- public page without a backend: the sections are there,
 //                 sending is off, no results are shown.
-//   "live"     -- the future public page with a real backend. Not built
-//                 yet: until createRemoteAdapter() exists in
-//                 js/participation-service.js it falls back to "disabled".
+//   "live"     -- the real poll API (/api/participation, or endpoint).
+//                 Not set anywhere yet: the published page stays
+//                 "disabled" until the poll is switched on. Locally,
+//                 ?poll=live gives the same without changing this file.
 window.PARTICIPATION_CONFIG = {
   mode: "auto",
   // the "Prototipo · scenario" switcher at the bottom left, in demo mode only
@@ -34,7 +35,7 @@ window.PARTICIPATION_CONFIG = {
     materiali: "informative/materiali.html",
     version: "bozza-2026-11-30",
   },
-  // for "live" later: where the backend answers (relative, so the page
-  // still works under a subpath such as /le-luci-in-duomo/)
+  // for "live": where the poll API answers (null: /api/participation, at
+  // the root of the site, whatever subpath the page is under)
   endpoint: null,
 };
