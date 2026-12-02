@@ -33,15 +33,26 @@ menu possono cambiare: se non corrispondono, cerca la voce tra parentesi.
   esegue `npm install`/`npm ci` nella radice e la include nel bundle delle Functions:
   nessuna impostazione da cambiare.
 
-### 2. Dopo il push (quando lo autorizzerai)
+### 2. Collaudo del deployment Preview (dopo il push)
 
-1. L'anteprima chiede l'accesso tramite Access (atteso).
-2. Dopo l'accesso: `/api/health` → `{"ok":true,"data":{"status":"ok"}}`; `/api/qualcosa`
-   → 404 JSON `not_found`.
-3. Scheda **Functions** del deployment: rotte `/api/_middleware`, `/api/health`,
-   `/api/[[path]]`; build senza errori (il bundle include `pg`).
-4. *Settings → Runtime*: per le anteprime 2026-12-01 in sola lettura.
-5. Il sito si comporta come prima.
+1. **Build** (*Deployments → l'ultimo di `duomo-2026` → Build log*): installazione delle
+   dipendenze (`pg`), `python3 scripts/build.py` con la riga «checks: …», «Compiled
+   Worker successfully», nessun errore sui binding Hyperdrive.
+2. **Functions** (scheda del deployment): rotte `/api/_middleware`, `/api/health`,
+   `/api/[[path]]`; nessun binding Hyperdrive elencato; variabile `MV_ENV = preview`.
+3. **Access:** in una finestra privata l'URL dell'anteprima mostra la schermata di Access,
+   non il sito. Dopo il codice via email, il sito.
+4. **Sito:** `/le-luci-in-duomo/` identico a prima (articolo, mappa, audio, video, treemap).
+5. **API:** `/api/health` → `{"ok":true,"data":{"status":"ok"}}`; `/api/qualcosa` e
+   `/api/participation/poll` → 404 JSON `not_found`.
+6. **Cookie** (strumenti per sviluppatori → Application → Cookies): solo quelli di Access
+   (`CF_Authorization`) sul dominio dell'anteprima; nessun cookie del sito; *Local
+   Storage* e *Session Storage* vuoti.
+7. **Rete** (scheda Network, ricaricando la pagina): nessuna richiesta a domini diversi
+   dall'anteprima.
+8. **Runtime** (*Settings → Runtime*): compatibility date 2026-12-01 in sola lettura per
+   le anteprime.
+9. **Produzione:** invariata (nessun nuovo deployment del branch `production`).
 
 ### 3. Hyperdrive: non ora
 

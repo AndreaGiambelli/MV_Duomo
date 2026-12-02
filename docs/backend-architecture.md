@@ -187,8 +187,9 @@ abbiano; la separazione locale/remoto è garantita dalla configurazione, non dal
 
 ## Sviluppo e test in locale
 
-Comandi e versioni: [backend-local-environment.md](backend-local-environment.md).
-- `npm test`: unitari, nessuna VM (38 test);
+Comandi e versioni: [backend-local-environment.md](backend-local-environment.md). Accendere e
+spegnere l'ambiente: `npm run db:start`, `npm run db:status`, `npm run db:stop`.
+- `npm test`: unitari, nessuna VM (39 test);
 - `npm run test:local`: migration riproducibili, ruoli e privilegi, login reali,
   adapter contro il database, Data API, Wrangler con i binding Hyperdrive simulati, bundle
   senza credenziali (21 test).

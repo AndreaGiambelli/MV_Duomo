@@ -66,15 +66,25 @@ colima start mv-duomo --vm-type vz --cpu 4 --memory 6 --disk 40 --mount-type vir
 
 ## Uso quotidiano
 
+Tre comandi, da `npm` (non serve caricare `env.sh`):
+
 ```bash
-source scripts/local-env/env.sh
-colima start mv-duomo                 # se la VM è ferma
-supabase start                        # Supabase locale (config: supabase/config.jsonc)
-npm test                              # test unitari (non servono né VM né Supabase)
-npm run test:local                    # test su Supabase locale e Wrangler
-supabase stop                         # ferma i container (i dati locali restano)
-colima stop mv-duomo                  # ferma la VM
+npm run db:start     # accende la VM e Supabase locale, imposta le password locali dei ruoli (~30 s)
+npm run db:status    # VM e Supabase accesi o spenti? (non stampa chiavi)
+npm run db:stop      # spegne Supabase e la VM: CPU e RAM liberate, dati locali conservati (~10 s)
 ```
+
+**Quando spegnere:** a fine sessione di lavoro sul backend. La VM occupa 4 CPU e 6 GB di
+RAM finché è accesa; non serve per il sito statico né per `npm test`.
+
+```bash
+npm test             # test unitari: non servono né VM né Supabase
+npm run test:local   # Supabase locale e Wrangler: richiede db:start
+```
+
+Equivalenti a mano (dopo `source scripts/local-env/env.sh`): `colima start mv-duomo`,
+`supabase start`, `scripts/local-env/provision-local-roles.sh`; `supabase stop`,
+`colima stop mv-duomo`; `colima status mv-duomo`.
 
 - **`supabase db reset`:** ricrea il database locale da zero e applica
   `supabase/migrations/`. Lo fa anche `npm run test:local`, due volte, per verificare che
@@ -104,6 +114,11 @@ python3 scripts/build.py && devtools/node_modules/.bin/wrangler pages dev
   segnaposto). In locale Hyperdrive **non fa pooling né caching** e si collega
   direttamente al database; al Worker presenta un host `<id>.hyperdrive.local:5432`, come
   in remoto.
+- **Senza database** (VM spenta o variabili non caricate) `wrangler pages dev` parte
+  comunque: `wrangler.toml` ha per ogni binding un `localConnectionString` con una
+  password segnaposto dichiarata (`dev-placeholder-not-a-password`, mai una password
+  reale), quindi ogni chiamata al database fallisce in modo controllato (503) e
+  `/api/health` risponde. Le variabili d'ambiente hanno la precedenza.
 - `.dev.vars` contiene solo `MV_ENV` e `MV_FEATURES` (vedi `.dev.vars.example`): nessuna
   credenziale.
 - `scripts/dev-api.mjs` (server Node senza Wrangler) non ha binding: i moduli vi restano
@@ -134,6 +149,22 @@ passare allo «stack sperimentale»).
 - **Stack sperimentale:** non l'ho adottato.
 - **`config.jsonc`:** le modifiche elencate sopra rientrano nella preparazione
   dell'ambiente locale autorizzata.
+
+## Nessun accesso remoto dagli strumenti
+
+`scripts/local-env/env.sh` (caricato da `test:local` e da `db.sh`) imposta:
+- `WRANGLER_SEND_METRICS=false`: niente statistiche d'uso di Wrangler;
+- `DO_NOT_TRACK=1`, `SUPABASE_TELEMETRY_DISABLED=1`, `SUPABASE_NO_UPDATE_NOTIFIER=1`:
+  la Supabase CLI ha una telemetria (PostHog) e un controllo degli aggiornamenti attivi
+  per default. **Misurato:** senza queste variabili, durante `npm run test:local` la CLI
+  apriva una connessione HTTPS verso un host esterno; con le variabili, nessuna
+  connessione verso indirizzi non locali (campionamento con `lsof` ogni 100 ms per tutta
+  la suite).
+- Per disattivare la telemetria anche fuori da `env.sh`: `supabase telemetry disable`
+  (impostazione nel profilo utente, non nel repository).
+
+Il primo `supabase start` scarica le immagini dei container da Docker Hub/registry di
+Supabase: è l'unico accesso di rete previsto, fatto una volta in fase di installazione.
 
 ## Particolarità verificate
 

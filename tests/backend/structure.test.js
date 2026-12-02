@@ -96,3 +96,21 @@ test("the static build contains no backend file and still passes its checks", ()
     rmSync(copy, { recursive: true, force: true });
   }
 });
+
+test("wrangler.toml: one date, no flags, no database or feature online", () => {
+  const toml = readFileSync(join(ROOT, "wrangler.toml"), "utf8");
+  const code = toml.replace(/#[^\n]*/g, "");
+  assert.match(code, /^compatibility_date = "2026-12-01"$/m);
+  assert.match(code, /^pages_build_output_dir = "dist"$/m);
+  assert.ok(!/compatibility_flags|MV_FEATURES/.test(code), "flags or features in wrangler.toml");
+  // remote environments: no binding, their own MV_ENV
+  assert.match(code, /\[env\.preview\]\s*\nhyperdrive = \[\]/);
+  assert.match(code, /\[env\.production\]\s*\nhyperdrive = \[\]/);
+  assert.match(code, /\[env\.preview\.vars\]\s*\nMV_ENV = "preview"/);
+  assert.match(code, /\[env\.production\.vars\]\s*\nMV_ENV = "production"/);
+  // local bindings: placeholder ids, a placeholder password at most
+  for (const m of code.matchAll(/localConnectionString = "([^"]+)"/g)) {
+    assert.match(m[1], /^postgresql:\/\/mv_[a-z_]+_backend:dev-placeholder-not-a-password@127\.0\.0\.1:54322\/postgres$/);
+  }
+  for (const m of code.matchAll(/^id = "([^"]+)"/gm)) assert.match(m[1], /^0{31}[1-9]$/);
+});

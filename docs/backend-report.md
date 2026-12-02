@@ -22,7 +22,7 @@ Le fasi precedenti (fondamenta, security review) sono nella storia git di questo
 
 ## 2. Test eseguiti
 
-**`npm test` (unitari, Node, nessuna VM): 38 superati, 0 falliti.**
+**`npm test` (unitari, Node, nessuna VM): 39 superati, 0 falliti.**
 - configurazione: politica per ambiente, solo veri binding Hyperdrive, ruolo del modulo
   (anche nella forma del session pooler, nient'altro), 13 configurazioni incoerenti tutte
   spente, nessuna credenziale in `JSON.stringify` o nei codici di problema, oggetto
@@ -35,7 +35,9 @@ Le fasi precedenti (fondamenta, security review) sono nella storia git di questo
 - struttura: moduli indipendenti; `pg` importato solo dall'adapter; unica dipendenza
   fissata; migration senza grant a ruoli del Data API, senza password, `BYPASSRLS` o
   superuser; nessun segreto nei file tracciati (anche stringhe di connessione con
-  password); file locali ignorati da git; build statica senza file del backend.
+  password); file locali ignorati da git; build statica senza file del backend;
+  `wrangler.toml` (data, nessun flag né `MV_FEATURES`, nessun binding in preview e
+  production, solo segnaposto locali).
 
 **`npm run test:local` (Supabase locale reale + Wrangler): 21 superati, 0 falliti.**
 
@@ -61,6 +63,26 @@ Le fasi precedenti (fondamenta, security review) sono nella storia git di questo
 | W4 | Preview rifiuta ogni binding; in production locale e remoto sono indistinguibili (limite documentato) | ✔ |
 | W5 | `nodejs_compat`: con data 2026-08-03 il bundle non si costruisce; il file non ha flag | ✔ |
 | W6 | Bundle delle Functions costruito: nessuna password, nessuna stringa di connessione; output di Wrangler senza password | ✔ |
+
+## 2b. Revisione finale prima del push
+
+Eseguita su tutti i commit non pubblicati (`origin/duomo-2026..HEAD`).
+
+| Controllo | Esito |
+|---|---|
+| Credenziali nella storia (ogni riga aggiunta in ogni commit) | nessuna: solo checksum SHA-256 degli strumenti e chiavi finte dei test; le chiavi locali reali e le password Hyperdrive locali non compaiono in nessun punto della storia |
+| `.tools/`, `node_modules/`, `.env*`, `.dev.vars`, `.wrangler/`, `supabase/.temp/` | ignorati da git; nessun file tracciato sotto quei percorsi; `.env.hyperdrive.local` con permessi 600 |
+| `dist/` | 111 file pubblici, nessun file privato; **identica byte per byte** alla build dell'ultimo push |
+| Configurazione letta come la legge Pages (`wrangler pages functions build-env`) | valida, `pages_build_output_dir = dist` |
+| Compatibility date | 2026-12-01 nel file e in dashboard |
+| MV_ENV | `preview` in `[env.preview.vars]`, `production` in `[env.production.vars]` |
+| Binding Hyperdrive remoti | nessuno necessario: `hyperdrive = []` in preview e production; il bundle compila senza (48 KB, `pg` non incluso finché nessun modulo lo importa) |
+| Funzionalità | `MV_FEATURES` assente ovunque; nessuna rotta di modulo (404) |
+| Routing | `_routes.json` generato: `include: ["/api/*"]`; le pagine statiche non passano dalle Functions (nessun `X-Request-Id`) |
+| `/api/health` senza database | 200, verificato con `wrangler pages dev` e nessuna stringa di connessione |
+| Cookie e tracciamento | nessun `Set-Cookie` su pagine, asset e API; nessun uso di cookie o storage nel codice |
+| Accessi remoti durante i test | **trovato e corretto:** la Supabase CLI inviava telemetria (PostHog) e controllava gli aggiornamenti. Disattivati in `env.sh`; rimisurato con `lsof` ogni 100 ms: nessuna connessione non locale |
+| Avvio locale senza database | **trovato e corretto:** `wrangler pages dev` non partiva senza le stringhe Hyperdrive; ora c'è un `localConnectionString` con password segnaposto dichiarata, solo locale |
 
 ## 3. Non eseguito / richiede l'Hyperdrive remoto
 

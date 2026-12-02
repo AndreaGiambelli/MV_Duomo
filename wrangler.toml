@@ -26,22 +26,29 @@ compatibility_date = "2026-12-01"
 # live here: each comes from the environment variable
 #   CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_<BINDING>
 # pointing at the local Supabase as that module's backend role
-# (scripts/local-env/provision-local-roles.sh). Locally Hyperdrive doesn't
-# pool or cache: the Worker connects straight to the database.
+# (scripts/local-env/provision-local-roles.sh), which takes precedence.
+# Without it, localConnectionString applies: the same role with a fixed
+# placeholder that is never a real password (Wrangler requires one), so
+# wrangler pages dev starts with no database at all and any database call
+# fails closed (503). Preview and production never use these. Locally Hyperdrive doesn't pool or
+# cache: the Worker connects straight to the database. Never a password here.
 [vars]
 MV_ENV = "development"
 
 [[hyperdrive]]
 binding = "HYPERDRIVE_PARTICIPATION"
 id = "00000000000000000000000000000001"
+localConnectionString = "postgresql://mv_participation_backend:dev-placeholder-not-a-password@127.0.0.1:54322/postgres"
 
 [[hyperdrive]]
 binding = "HYPERDRIVE_CONTRIBUTIONS"
 id = "00000000000000000000000000000002"
+localConnectionString = "postgresql://mv_contributions_backend:dev-placeholder-not-a-password@127.0.0.1:54322/postgres"
 
 [[hyperdrive]]
 binding = "HYPERDRIVE_RESEARCH_ANALYTICS"
 id = "00000000000000000000000000000003"
+localConnectionString = "postgresql://mv_research_analytics_backend:dev-placeholder-not-a-password@127.0.0.1:54322/postgres"
 
 # vars and hyperdrive are not inherited: each environment restates them.
 # Previews: no database in this phase (the code refuses any binding there).

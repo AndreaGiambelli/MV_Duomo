@@ -10,3 +10,9 @@ export PATH="$MV_ROOT/.tools/bin:$MV_ROOT/.tools/lima/bin:$MV_ROOT/devtools/node
 export DOCKER_HOST="unix://$HOME/.colima/mv-duomo/docker.sock"
 # Wrangler: no usage reports from this machine
 export WRANGLER_SEND_METRICS=false
+# Supabase CLI: no telemetry (PostHog) and no update check. Measured: without
+# these the CLI opens an HTTPS connection to an external host during the
+# local tests; with them, nothing leaves the machine.
+export DO_NOT_TRACK=1
+export SUPABASE_TELEMETRY_DISABLED=1
+export SUPABASE_NO_UPDATE_NOTIFIER=1
