@@ -1,4 +1,113 @@
-# Backend — Hyperdrive Integration & Backend Security: report (2 dicembre 2026)
+# Backend — report
+
+## Module 01: Participation / Poll (2 dicembre 2026)
+
+Commit **locali** su `duomo-2026`, **non pushati**. Nessuna operazione remota: niente
+Supabase remoto, migration remote, Hyperdrive remoto, Turnstile, DNS, piani a pagamento,
+cookie banner. Contributions e Research Analytics non toccati e spenti.
+
+### Consegnato
+
+| # | Deliverable | Dove |
+|---|---|---|
+| 1 | Sondaggio funzionante in locale, end-to-end | `npm run poll:dev` → http://127.0.0.1:8788/le-luci-in-duomo/?poll=live |
+| 2 | Migration | `supabase/migrations/20261202160000_participation_poll.sql` |
+| 3 | API e integrazione | `backend/modules/participation/`, `functions/api/participation/[[path]].js`, `js/participation-service.js` (adapter reale), `js/participation.js` (stati nuovi, caricamento differito) |
+| 4 | Test | `tests/backend/participation.test.js`, `tests/local/participation-db.test.js`, `tests/local/participation-wrangler.test.js`, `tests/browser/poll.browser.test.mjs` |
+| 5 | Scheda privacy | [backend-privacy-by-design.md](backend-privacy-by-design.md) |
+| 6 | Contratto API | [backend-poll-api.md](backend-poll-api.md) |
+| 7 | Consumi Functions e Hyperdrive | [backend-poll-proposal.md](backend-poll-proposal.md), «Prestazioni e consumi» |
+| 8 | Proposta di conservazione | [backend-poll-proposal.md](backend-poll-proposal.md), «Conservazione» |
+| 9 | Guida al collaudo | [backend-poll-testing.md](backend-poll-testing.md) |
+| 10 | Rischi e compromessi | qui sotto |
+
+### Interventi sul frontend (minimi)
+
+- `js/participation-service.js`: `createRemoteAdapter()`; `?poll=live` solo in locale.
+- `js/participation.js`: caricamento dello stato quando la sezione si avvicina (solo
+  live); stati «chiuso», «non ancora aperto», «sotto soglia», «già votato» dal server,
+  «errore temporaneo», «verifica fallita»; successo mostrato solo dopo la risposta del
+  server. Cinque testi nuovi, da approvare (elenco nella guida al collaudo).
+- `js/participation-config.js`: solo commenti.
+- **Difetto preesistente corretto** in `css/participation.css`: i badge «Prototipo · dati
+  dimostrativi, nessuna risposta viene registrata» (e quello dei contributi) avevano
+  `hidden`, ma `display: inline-block`/`table` li mostrava comunque, **anche
+  sull'anteprima pubblicata**. Ora `[data-demo-only][hidden] { display: none !important }`.
+  `render/check-modes.mjs` controllava l'attributo e non la visibilità reale: ora controlla
+  la visibilità ed è stato esteso a `?poll=live` e `?bot` (20 combinazioni pubbliche, ok).
+- HTML e resto del CSS invariati: design, testi approvati, opzioni, posizione.
+
+### Interventi sulle fondamenta (solo dove serviva)
+
+- `backend/shared/http.js`: due codici d'errore (`poll_closed`, `verification_failed`).
+- Test strutturali: import interni al modulo ammessi; manifest del sondaggio; nelle
+  migration ammesso solo l'inserimento della definizione del sondaggio (non dati
+  personali), corpi delle funzioni esclusi dal controllo.
+- Test locale 2d: SECURITY DEFINER ammesse solo per `poll_state` e `cast_vote`.
+
+### Test
+
+| Suite | Esito |
+|---|---|
+| `npm test` (unitari) | **56/56** (17 nuovi per il sondaggio) |
+| `npm run test:local` (database reale e Wrangler) | **41/41** (20 nuovi) |
+| `npm run test:browser` (Chrome, desktop e telefono) | **6/6**; 1 fallimento intermittente su 6 esecuzioni, sotto forte carico della CPU, non riprodotto in 5 esecuzioni successive |
+| `render/check-modes.mjs` | ok, 20 combinazioni pubbliche |
+
+Coperti: migration da database pulito; voto per ogni opzione; opzione non valida;
+sondaggio inesistente, chiuso, non ancora aperto, scaduto; payload malformati, campi in
+più, oltre 4 KB, tipo sbagliato, metodo sbagliato, origine estranea; SQL injection (API e
+database); richieste simultanee con la stessa chiave (6 via HTTP, 40 sul database); primo
+voto senza cookie; risposta persa e retry; cookie malformati, falsificati, assenti;
+scadenza calcolata; voto già registrato; soglia a 19 e 20; coerenza conteggi = righe (401
+voti con 40 retry; 50 visitatori via HTTP); nessun record individuale nelle risposte; Data
+API e GraphQL con quattro chiavi; privilegi e tentativi di escalation; nessun accesso a o
+da Contributions e Research Analytics; database irraggiungibile; configurazioni incoerenti
+(11 casi); funzionalità spenta; nessun segreto in log, output di Wrangler e risposte;
+nessun cookie prima del voto; tutte le richieste della pagina su 127.0.0.1.
+
+Non coperti da test automatici: scadenza reale del cookie nel browser (calcolo testato,
+attesa di 90 giorni no); Turnstile reale (solo simulato); comportamento con il pool di
+Hyperdrive remoto.
+
+**Accessi di rete durante i test:** nessuno dai processi del progetto (node, workerd,
+Supabase CLI, docker) con il campionamento `lsof`. Il binario di Chrome usato da
+Playwright è lo stesso del Chrome personale aperto sul Mac: le sue connessioni ai servizi
+Google non sono separabili per nome e non sono state attribuite; le richieste della
+**pagina** sono tutte locali (test B6).
+
+### Rischi residui e compromessi
+
+1. **Un voto per browser, non per persona:** cookie cancellati, navigazione privata,
+   altri dispositivi o cookie falsificati permettono voti multipli. Dichiarato.
+2. **Tetto globale di scritture sfruttabile:** un attacco può far attendere i visitatori
+   legittimi (429 «riprova tra qualche istante»). Scelto per proteggere quota e database;
+   rimedio: Turnstile o regola al bordo.
+3. **Letture senza limite globale:** ogni `GET` costa una richiesta e una query; serve una
+   regola al bordo con una zona Cloudflare sul dominio.
+4. **Burst di connessioni:** oltre 6 connessioni simultanee il ruolo rifiuta (503 pulito).
+   In produzione il pool di Hyperdrive va limitato a 5; da verificare con l'Hyperdrive
+   remoto.
+5. **Ricaricamento dopo una risposta persa:** nuova submission, possibile doppio voto
+   (raro).
+6. **Rotazione del pepper a sondaggio aperto:** consente il revoto a chi ha già votato.
+7. **Risultati aggregati pubblici:** `/results` risponde a chiunque; mostrarli dopo il
+   voto è solo una scelta dell'interfaccia.
+8. **Testi nuovi** non ancora approvati; informativa privacy in bozza; valutazione
+   giuridica del cookie (durata compresa) rimandata all'audit.
+9. **Test nel browser intermittente** sotto carico (1 su 6): da tenere d'occhio.
+
+### Decisioni da prendere
+
+1. Approvare i cinque testi nuovi.
+2. Conservazione di chiavi e voti individuali (proposta pronta).
+3. Data di chiusura del sondaggio (determina la durata del cookie).
+4. Turnstile sì o no prima del lancio.
+5. Tetto di voti al minuto (oggi 60).
+
+---
+
+## Hyperdrive Integration & Backend Security (2 dicembre 2026)
 
 Commit **locali** su `duomo-2026`, **non pushati**. Nessuna connessione a Supabase remoto,
 nessuna configurazione Hyperdrive remota, nessuna migration remota, nessuna credenziale di

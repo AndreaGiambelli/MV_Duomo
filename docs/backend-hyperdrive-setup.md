@@ -169,6 +169,22 @@ Annota i tre **id** delle configurazioni (non sono segreti).
   `MV_ENV=preview`.
 - Collegare un binding **non accende** il modulo: serve anche `MV_FEATURES` (passo 7).
 
+## 6b. Sondaggio: impostazioni proprie
+
+- **Pepper:** *Pages → Settings → Variables and Secrets*, ambiente Production, **secret**
+  `PARTICIPATION_PEPPER`: 64 caratteri esadecimali generati sul Mac con
+  `openssl rand -hex 32` e incollati solo nel campo del secret (mai in chat o nel
+  repository). Un pepper diverso da quello locale.
+- **Sondaggio:** la migration crea `riaccendere-2026` aperto, senza data di chiusura. Date
+  e chiusura si impostano con un `update participation.polls …` dall'editor SQL, come
+  decisione esplicita.
+- **Hyperdrive:** origin connection limit della configurazione `mv-participation` a **5**
+  (sotto il `CONNECTION LIMIT 6` del ruolo: misurato in locale, oltre il limite le
+  connessioni sono rifiutate con 503).
+- **Turnstile:** non attivo (`PARTICIPATION_BOT_CHECK` assente = `off`).
+- **Frontend:** `PARTICIPATION_CONFIG.mode = "live"` in `js/participation-config.js`, in un
+  commit, solo quando si accende il modulo.
+
 ## 7. Accendere un modulo (decisione separata)
 
 - *Settings → Variables*, Production: `MV_FEATURES=participation` (testo, non segreto).

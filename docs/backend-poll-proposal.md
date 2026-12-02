@@ -1,161 +1,148 @@
-# Proposta tecnica — modulo sondaggio (non implementata)
+# Sondaggio — progetto, deduplicazione, antiabuso, consumi, conservazione
 
-Sondaggio «E se tornassero ad accendersi?». **Solo documentazione**: l'implementazione
-arriva dopo l'approvazione del nuovo adapter. Retention, contributi, upload e analytics si
-decidono a parte.
+Sondaggio «E se tornassero ad accendersi?» (`#riaccendere`). **Implementato e verificato
+in locale** (dicembre 2026); spento online. Contratto API:
+[backend-poll-api.md](backend-poll-api.md). Collaudo: [backend-poll-testing.md](backend-poll-testing.md).
+Scheda privacy: [backend-privacy-by-design.md](backend-privacy-by-design.md).
 
-Principi: nessun account, email o identificazione personale; nessun IP, nessun
-fingerprinting; risultati solo aggregati; **banner-free by design**
-([backend-privacy-by-design.md](backend-privacy-by-design.md), scheda Participation).
+Principi: nessun account, email o dato personale richiesto; nessun IP, nessun
+fingerprinting; risultati solo aggregati; banner-free by design.
 
-## Cinque problemi diversi, da non confondere
+## Dati
 
-| Problema | Domanda | Strumento proposto |
+Migration `20261202160000_participation_poll.sql`, schema privato `participation`,
+tabelle dell'owner `mv_participation_owner`, RLS forzata, nessun privilegio per nessun
+altro ruolo (nemmeno il backend):
+
+| Tabella | Contenuto |
+|---|---|
+| `polls` | `id`, `choices`, `opens_at`, `closes_at`, `closed`, `max_votes_per_minute` |
+| `votes` | `poll_id`, `dedupe_key` (32 byte), `choice`, `cast_on` (solo il giorno, UTC), `synthetic` (voti di prova locali) |
+| `vote_rate` | voti accettati per sondaggio e minuto, tenuti un'ora |
+
+Non conservati: IP, user agent, fingerprint, email, identificativi analytics, token in
+chiaro, ora del voto, collegamenti con contributi o analytics.
+
+Il backend (`mv_participation_backend`) può solo eseguire `participation.poll_state` e
+`participation.cast_vote` (SECURITY DEFINER, owner del modulo, `search_path` vuoto), più
+`ping`. Gli altri moduli non possono chiamarle (test).
+
+## Deduplicazione e idempotenza
+
+**Quattro problemi distinti:**
+
+| Problema | Misura | Garanzia |
 |---|---|---|
-| **Deduplicazione** | Lo stesso browser vota due volte? | Token casuale in un cookie strettamente funzionale, creato **al voto** |
-| **Protezione da bot** | Uno script vota migliaia di volte? | Tetto di frequenza nel database; Turnstile **solo se approvato** |
-| **Rate limiting** | Troppe richieste in poco tempo? | Tetto per minuto nel database, senza IP; regola al bordo quando ci sarà una zona Cloudflare |
-| **Integrità delle scritture** | Due voti contemporanei rompono i conteggi? | Vincolo unico e funzione transazionale |
-| **Limiti statistici** | Il risultato descrive i milanesi? | No: va detto; soglia minima di 20 voti |
+| 1. Doppio clic, retry, risposta persa | `submission` casuale per pagina, riusata a ogni tentativo; il token deriva da lì sul server; chiave primaria `(poll_id, dedupe_key)` | **forte**: stessa submission → un solo voto, anche con richieste simultanee (test con 6 e 40 richieste parallele) |
+| 2. Più voti dallo stesso browser | cookie `mv_poll` con token casuale; chiave = HMAC(pepper, token) | **debole**: vale finché il cookie esiste |
+| 3. Manipolazione intenzionale | tetto globale di scritture; Turnstile predisposto, non attivo | **nessuna garanzia** senza identificazione: chi cancella i cookie o li falsifica vota di nuovo |
+| 4. Consumo di risorse | limiti di corpo e metodo, una query per richiesta, `CONNECTION LIMIT` del ruolo, timeout | parziale: le letture non hanno un limite globale (sotto) |
 
-Nessuno di questi strumenti impedisce del tutto i voti multipli a chi è determinato.
-L'obiettivo è renderli scomodi senza schedare nessuno.
+**Il primo voto.** Il cookie nasce solo dopo il voto accettato: senza accorgimenti, due
+richieste simultanee senza cookie sembrerebbero due visitatori. Per questo:
 
-## 1. Deduplicazione: token casuale, cookie creato solo al voto
+1. la pagina genera **in memoria** un `submission` (128 bit) al primo invio e lo riusa per
+   ogni tentativo dello stesso voto in quella pagina (nessuno storage del browser);
+2. il server, se manca il cookie, calcola il token come
+   `HMAC(pepper, "mv-poll-token" | sondaggio | submission)` (16 byte), poi la chiave
+   `HMAC(pepper, "mv-poll-dedupe" | sondaggio | token)`;
+3. stessa submission → stesso token → stessa chiave → la chiave primaria lascia passare
+   un solo inserimento; le altre richieste ricevono «accepted» con il voto registrato e lo
+   **stesso cookie**.
 
-**Flusso:**
+**Risposta persa** (il database accetta, il browser non riceve): il messaggio di errore
+lascia il form attivo; il nuovo invio usa la stessa submission e riceve «accepted» con la
+risposta registrata la prima volta (anche se nel frattempo il visitatore ne ha scelta
+un'altra) e il cookie. Verificato in Wrangler interrompendo la prima richiesta.
 
-1. **Lettura del sondaggio** (`GET /api/participation/poll`): **nessun cookie** viene
-   creato. Se il browser ha già `mv_poll`, il backend lo usa per rispondere `hasVoted`;
-   altrimenti `hasVoted: false`.
-2. **Voto** (`POST /api/participation/vote`):
-   - se il cookie manca, il backend genera un token da 128 bit
-     (`crypto.getRandomValues`, base64url) **in quel momento**;
-   - calcola `dedupe_key = HMAC-SHA256(pepper, poll_id ‖ 0x00 ‖ token)`;
-   - chiama `participation.vote(poll_id, choice, dedupe_key)`, che inserisce con
-     `on conflict do nothing` e restituisce i conteggi e se il voto è stato contato;
-   - **solo se il voto è stato accettato o era già presente**, imposta il cookie:
+**Con il cookie** il token è quello del cookie, qualunque sia la submission: un secondo
+voto risponde «already_voted» con la risposta originale. Il voto non si modifica.
 
-     ```
-     Set-Cookie: mv_poll=<token>; HttpOnly; SameSite=Strict; Path=/api/participation; Max-Age=<scadenza>; Secure
-     ```
+**Limiti residui, dichiarati:**
 
-     `Secure` sempre in produzione (HTTPS); in locale (`http://127.0.0.1`) omesso solo con
-     `MV_ENV=development`, mai altrove. Nessun attributo `Domain`: vale solo per l'host
-     del sito.
-3. **Secondo voto con lo stesso cookie:** stessa chiave, voto non contato, risposta «hai
-   già votato» con i risultati aggregati.
+- ricaricare la pagina dopo una risposta persa genera una submission nuova: se il primo
+  voto era arrivato, il secondo conta (raro: serve una risposta persa *e* un ricaricamento);
+- chi cancella i cookie, usa la navigazione privata, un altro browser o dispositivo vota
+  di nuovo;
+- un cookie falsificato ma ben formato è un «visitatore nuovo» (test W5); uno malformato
+  è ignorato;
+- cookie scaduto (90 giorni o chiusura del sondaggio): si può votare di nuovo;
+- nessuna misura identifica una persona: il sondaggio **non** garantisce «un voto per
+  persona», e la nota sotto il sondaggio dice già che non è un'indagine rappresentativa.
 
-**Il token in chiaro non viene mai salvato** né registrato nei log; nel database c'è
-solo l'HMAC.
+## Antiabuso
 
-**Scadenza del cookie:** fino alla chiusura del sondaggio, con un tetto (proposta: **90
-giorni**). Se il sondaggio non ha una data di chiusura, 90 giorni; dopo, un nuovo voto
-dallo stesso browser è possibile. Da confermare all'audit: la durata deve essere
-proporzionata alla finalità.
+- **Tetto globale di scritture nel database:** `max_votes_per_minute` (60 per
+  `riaccendere-2026`), contato in `vote_rate` dentro la stessa transazione del voto; oltre,
+  `rate_limited` (429, `Retry-After: 60`) e nulla scritto. È globale (non dipende dalle
+  istanze del Worker) e non usa IP. 60 al minuto = 86.400 voti al giorno al massimo,
+  sotto la quota gratuita di Hyperdrive.
+- **Rischio del tetto globale:** chi vota in massa (cookie cancellati a ogni richiesta) può
+  saturarlo e far ricevere «riprova tra qualche istante» ai visitatori legittimi per la
+  durata dell'attacco. Compromesso scelto: protegge quota e database; il rimedio
+  all'attacco è Turnstile o una regola al bordo, non un tetto più alto.
+- **Nessun limitatore solo in memoria** del Worker (non sarebbe globale).
+- **Letture** (`/poll`, `/results`): nessun limite globale nell'applicazione. Ogni lettura
+  costa una richiesta Functions e una query. Mitigazioni: regola di rate limiting
+  Cloudflare per IP quando ci sarà una zona sul dominio (l'IP resta a Cloudflare);
+  caricamento differito nella pagina; interruttore `MV_FEATURES`.
+- **Connessioni:** il ruolo ha `CONNECTION LIMIT 6`. Misurato in locale (senza il pool di
+  Hyperdrive): un burst di 40 connessioni simultanee ne vede rifiutate circa 28 con un 503
+  pulito e nessuna scrittura parziale; con 6 alla volta, 440 chiamate in circa 1 secondo,
+  nessun errore, conteggi esatti. **In produzione** il limite di connessioni verso
+  l'origine della configurazione Hyperdrive va tenuto a 5, sotto quello del ruolo.
+- **Turnstile:** predisposto lato server (`PARTICIPATION_BOT_CHECK=turnstile`, verifica
+  server-to-server senza inviare l'IP), testato con una simulazione di `fetch`. **Non
+  attivo**, nessuno script nella pagina pubblicata. In locale `dev` con `?bot=dev` /
+  `?bot=fail` prova i due esiti senza servizi esterni; `dev` è rifiutato fuori da
+  `development`.
 
-**Perché un cookie `HttpOnly` e non `localStorage`:** lo script della pagina non può
-leggerlo, vale solo per `/api/participation`, scade da solo, e non esiste prima che il
-lettore voti. È uno strumento tecnico strettamente necessario a un servizio richiesto
-(votare una volta); va comunque descritto nell'informativa.
+## Prestazioni e consumi
 
-**Limiti accettati:** chi cancella i cookie, usa un'altra app, la navigazione privata o un
-altro dispositivo può votare di nuovo.
+- Nessuna libreria nuova; l'adapter aggiunge circa 3 KB al JavaScript già caricato.
+- **Caricamento differito:** in modalità live lo stato si chiede solo quando la sezione è a
+  meno di 800 px dallo schermo (`IntersectionObserver`). Verificato nel browser: nessuna
+  richiesta all'apertura dell'articolo.
+- Nessuna cache delle query Hyperdrive.
 
-**Scartati:** IP (anche cifrati), fingerprinting, email o account.
-
-### Pepper: gestione e rotazione
-
-- **Cos'è:** 32 byte casuali, **secret** di Cloudflare (`POLL_DEDUPE_PEPPER`) nel solo
-  ambiente Production; mai nel repository, nei log, in chat. In locale, un valore di
-  sviluppo casuale in `.dev.vars`.
-- **Perché:** senza il pepper l'HMAC non si può ricalcolare da un token; chi leggesse il
-  database non potrebbe verificare se un dato browser ha votato.
-- **Validazione:** assente o più corto di 32 byte → il modulo non si accende
-  (fail-closed, come gli altri problemi di configurazione).
-- **Rotazione:** il pepper è legato al sondaggio. Cambiarlo durante un sondaggio
-  renderebbe irriconoscibili i voti già dati (chi ha votato potrebbe votare di nuovo).
-  Quindi:
-  - **per sondaggio:** un pepper nuovo per ogni nuovo sondaggio (o, equivalente, una
-    derivazione `HKDF(pepper, poll_id)`);
-  - **per sospetta esposizione:** si ruota subito, accettando che i voti precedenti non
-    blocchino più i duplicati; i conteggi già fatti restano validi;
-  - **opzionale:** due pepper per un periodo di transizione (`current`, `previous`),
-    controllando entrambi; da introdurre solo se serve.
-- **Dopo la chiusura:** le `dedupe_key` non servono più e si possono cancellare
-  (rimangono i soli conteggi): decisione di retention.
-
-## 2. Protezione da bot e Turnstile
-
-**Senza Turnstile** (proposta di partenza): tetto di frequenza nel database (sotto). Per
-un sondaggio spontaneo di un progetto culturale può bastare, accettando il rischio.
-
-**Turnstile** (da valutare, anche sotto il profilo privacy):
-- widget sul solo invio del voto, verificato dal backend con il secret prima di scrivere;
-- **privacy:** lo script è servito da `challenges.cloudflare.com` (terza parte) ed esegue
-  controlli sul browser e sull'ambiente; Cloudflare dichiara di non usare cookie per
-  tracciare e di trattare i segnali solo per distinguere persone e bot. Resta una
-  richiesta a terzi con dati del dispositivo: va valutato all'audit se rientra tra gli
-  strumenti strettamente necessari senza consenso, e caricato **solo** quando il lettore
-  sta per votare (mai all'apertura della pagina);
-- gratuito (da verificare nelle condizioni attuali);
-- se adottato: scheda propria in
-  [backend-privacy-by-design.md](backend-privacy-by-design.md) e informativa.
-
-## 3. Rate limiting
-
-- **Nel database:** un tetto di voti per sondaggio per minuto (es. 60), nella stessa
-  transazione del voto. Oltre, `rate_limited` (429). Protegge senza sapere chi vota.
-- **Al bordo:** una regola di rate limiting Cloudflare su `POST /api/participation/vote`
-  per IP, applicata da Cloudflare (il nostro database non riceve l'IP). Possibile solo
-  quando il dominio sarà una zona Cloudflare.
-
-## 4. Integrità delle scritture concorrenti
-
-- **Unicità:** indice unico `(poll_id, dedupe_key)`.
-- **`participation.vote(...)`:** SECURITY DEFINER posseduta da `mv_participation_owner`,
-  `search_path` vuoto, nella stessa transazione: sondaggio aperto, scelta valida, tetto di
-  frequenza, `insert … on conflict do nothing`, conteggi.
-- **Conteggi:** aggregazione; se il volume crescesse, tabella di totali aggiornata nella
-  stessa transazione.
-- **Una query per richiesta** (budget Hyperdrive:
-  [backend-hyperdrive-setup.md](backend-hyperdrive-setup.md), passo 9).
-
-## 5. Limiti statistici e risultati
-
-- **Soglia minima: 20 voti.** Sotto, nessuna percentuale né conteggio per scelta: solo
-  «pochi voti finora» (e il numero totale, se si vuole). Evita che le percentuali
-  rivelino il voto delle prime persone.
-- **Solo aggregati:** totale e percentuali, con il numero dei votanti. Nessuna
-  scomposizione per data, ora, dispositivo.
-- **Rappresentatività:** opinioni spontanee di chi visita il sito, non un campione; la
-  nota sotto il sondaggio lo dice.
-
-## Schema dei dati
-
-- **`participation.polls`:** `id`, scelte, apertura, chiusura.
-- **`participation.votes`:** `poll_id`, `choice`, `cast_on` (solo il giorno),
-  `dedupe_key` (32 byte). Nessun IP, user agent, ora, identificativo di sessione, né
-  collegamento con contributi o analytics.
-- **Funzioni** (concesse una per una a `mv_participation_backend`):
-  - `participation.vote(poll, choice, dedupe_key)`;
-  - `participation.results(poll)`: solo aggregati, già con la soglia di 20;
-  - `participation.has_voted(poll, dedupe_key)`.
-
-## API
-
-| Metodo e percorso | Corpo | Risposta | Cookie |
+| Caso | Richieste Functions | Query Hyperdrive | Istruzioni SQL dentro la funzione |
 |---|---|---|---|
-| `GET /api/participation/poll` | — | `{ state, hasVoted, results? }` | **mai creato**; letto se presente |
-| `POST /api/participation/vote` | `{ choice }`, validato contro l'elenco | `{ total, counts?, vote }` aggregati | creato solo qui, se manca e il voto è registrato |
+| Non raggiunge il sondaggio | 0 | 0 | 0 |
+| Raggiunge il sondaggio, non vota | 1 (`GET /poll`) | 1 | lettura del sondaggio |
+| Vota | 2 (`GET /poll` + `POST /vote`) | 2 | sondaggio, chiave, contatore, insert, upsert del contatore, pulizia contatori, aggregazione |
+| Ha già votato e torna | 1 (`GET /poll` con risultati) | 1 | sondaggio, voto della chiave, aggregazione |
+| Riprova dopo un errore | +1 per tentativo | +1 | come «vota»; un ritentativo già registrato non scrive |
 
-Corrisponde a `getPollStatus`, `submitVote` e `getPollResults` di
-`js/participation-service.js`.
+Hyperdrive conta le query inviate (una per richiesta), non le istruzioni interne alla
+funzione. Stima: 1.000 lettori al giorno che raggiungono il sondaggio, 30% che vota:
+circa 1.300 richieste e 1.300 query al giorno (1,3% delle quote gratuite).
 
-## Da decidere prima di implementare
+**Il sito statico non dipende dal sondaggio:** con il database spento il sondaggio dice
+«non disponibile», articolo e `/api/health` restano invariati (test W8, B5).
 
-1. Cookie funzionale al voto (proposta) oppure nessuna deduplica.
-2. Scadenza del cookie (proposta: fino alla chiusura, massimo 90 giorni).
-3. Turnstile sì o no.
-4. Tetto di frequenza per minuto.
-5. Conservazione di voti e `dedupe_key` dopo la chiusura.
+## Conservazione (proposta, da approvare)
+
+Nulla di automatico è stato introdotto.
+
+| Dato | Proposta |
+|---|---|
+| `dedupe_key` | servono solo a sondaggio aperto: **cancellarle alla chiusura**, o al più tardi quando nessun cookie è più valido (90 giorni dopo l'ultimo voto possibile) |
+| Voti individuali (`choice`, `cast_on`) | alla chiusura: **sostituirli con i totali** per risposta (tabella dei risultati finali) e cancellare le righe; oppure tenerli senza chiave, se la ricerca vuole la distribuzione per giorno |
+| Totali finali | conservati come risultato pubblico del progetto |
+| `vote_rate` | già cancellati dopo un'ora |
+| Voti `synthetic` | solo in locale; `npm run poll:reset` li rimuove |
+
+**Interazioni:**
+
+- **Scadenza del cookie** (fino alla chiusura, al massimo 90 giorni): dopo, lo stesso
+  browser può votare di nuovo; cancellare le chiavi prima rende possibile il revoto prima.
+- **Chiusura:** nessun voto nuovo; le chiavi servono solo a dire «hai già risposto» a chi
+  torna (si può rinunciare).
+- **Rotazione del pepper:** cambia tutte le chiavi future. A sondaggio aperto, chi ha già
+  votato potrebbe votare di nuovo; i totali restano validi. Quindi: un pepper per
+  sondaggio; rotazione solo per sospetta esposizione; eventualmente doppio pepper
+  (attuale + precedente) per una transizione.
+
+Operazione proposta alla chiusura (manuale, dopo approvazione): una funzione
+`participation.finalize(poll)` eseguita dall'owner, non dal backend, che scrive i totali e
+cancella chiavi e righe individuali.

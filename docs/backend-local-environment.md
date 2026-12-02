@@ -80,7 +80,12 @@ RAM finché è accesa; non serve per il sito statico né per `npm test`.
 ```bash
 npm test             # test unitari: non servono né VM né Supabase
 npm run test:local   # Supabase locale e Wrangler: richiede db:start
+npm run test:browser # il sondaggio in Chrome (Playwright di render/): richiede db:start
 ```
+
+**Sondaggio:** `npm run poll:dev` (sito + API su http://127.0.0.1:8788, Ctrl+C per
+fermare), `npm run poll:seed -- N`, `npm run poll:reset`, `npm run poll:status`. Guida:
+[backend-poll-testing.md](backend-poll-testing.md).
 
 Equivalenti a mano (dopo `source scripts/local-env/env.sh`): `colima start mv-duomo`,
 `supabase start`, `scripts/local-env/provision-local-roles.sh`; `supabase stop`,

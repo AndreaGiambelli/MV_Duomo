@@ -3,8 +3,10 @@
 Stato al 2 dicembre 2026: **adapter PostgreSQL via Hyperdrive, ruoli dedicati per modulo,
 verificati in locale su Supabase reale e nel runtime Cloudflare.**
 
-- **Endpoint pubblici:** solo `/api/health`.
-- **Moduli:** Participation, Contributions, Research Analytics non implementati e spenti.
+- **Endpoint:** `/api/health`; `/api/participation/{poll,vote,results}` (spenti online:
+  rispondono `disabled`). Contratto: [backend-poll-api.md](backend-poll-api.md).
+- **Moduli:** Participation (sondaggio) **implementato e verificato in locale**, spento
+  online; Contributions e Research Analytics non implementati e spenti.
 - **Database remoto:** nessuno collegato; nessuna migration remota; nessuna
   configurazione Hyperdrive remota.
 - **Autenticazione backend → database:** direzione E approvata (ruoli PostgreSQL dedicati,
@@ -135,7 +137,7 @@ Wrangler con configurazioni valide e non valide e con il database irraggiungibil
 
 | Modulo | Interruttore (`MV_FEATURES`) | Rotte previste | Schema |
 |---|---|---|---|
-| Participation | `participation` | `GET /api/participation/poll`, `POST /api/participation/vote` | `participation` |
+| Participation | `participation` | `GET /api/participation/poll`, `POST /api/participation/vote`, `GET /api/participation/results` (implementate) | `participation` |
 | Contributions | `contributions` | `POST /api/contributions/uploads`, `POST /api/contributions` | `contributions` |
 | Research Analytics | `research_analytics` | `POST /api/analytics/events` | `research_analytics` |
 

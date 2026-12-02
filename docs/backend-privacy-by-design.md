@@ -35,7 +35,7 @@ tecnico e normativo** dell'intero sistema; ciò che segue ne è il materiale di 
 
 | Voce | Esito |
 |---|---|
-| Cookie impostati dal sito | **nessuno** (nessun `Set-Cookie` nelle Functions; nessun `document.cookie` nel codice) |
+| Cookie impostati dal sito | **nessuno** online. In locale, con il sondaggio attivo, solo `mv_poll` dopo un voto (scheda sotto). Nessun `document.cookie` nel codice |
 | `localStorage`, `sessionStorage`, IndexedDB, Cache API, service worker | **nessuno** (ricerca nel codice pubblicato) |
 | Richieste del browser a terze parti | **nessuna**: font, D3 e asset sono serviti da `milanovisibile`/Pages. Gli host esterni nel codice sono solo link cliccabili (LinkedIn, Instagram, Garante privacy, crediti) e namespace (`w3.org`) |
 | Identificativi temporanei o persistenti | **nessuno**. Gli analytics in modalità `dev` tengono un registro **in memoria**, solo in locale; online sono spenti |
@@ -59,21 +59,31 @@ Ogni modulo risponde a queste domande, in questo documento:
 8. **Base dell'esenzione:** perché lo strumento è strettamente necessario al servizio
    richiesto, o perché rientra nelle condizioni di esenzione per gli analytics.
 
-### Participation (sondaggio) — proposta, non implementato
+### Participation (sondaggio) — implementato in locale, spento online
 
-| Voce | Proposta |
+Scheda tecnica, da validare all'audit. Non modifica il testo legale definitivo
+(`informative/privacy.html` resta in bozza).
+
+| Voce | Situazione |
 |---|---|
-| Cookie | `mv_poll`: token casuale da 128 bit. **Creato solo nella risposta al voto** (`POST /api/participation/vote`), mai all'apertura del sito o alla `GET` del sondaggio. `HttpOnly; SameSite=Strict; Path=/api/participation; Secure` in produzione; `Max-Age` fino alla chiusura del sondaggio (al massimo 90 giorni, da confermare). Lo legge solo il backend |
-| Finalità | impedire che lo stesso browser voti due volte: è parte del servizio richiesto (votare una volta). Senza voto, nessun cookie |
-| Memorizzazione locale | nessuna. Lo script della pagina non può leggere il cookie (`HttpOnly`) |
-| Terze parti | nessuna. Turnstile solo se approvato (vedi sotto): sarebbe una richiesta a Cloudflare con segnali del browser |
-| Dati trasmessi | la scelta; il cookie, se c'è già. Al database: scelta, giorno, `HMAC(pepper, sondaggio ‖ token)` |
-| Identificativi | il token: persistente fino alla scadenza del cookie, solo nel browser. Nel database solo l'HMAC, non reversibile senza il pepper |
-| Ricostruzione individuale | no: un voto per token, nessun orario preciso, nessun collegamento con analytics o contributi; l'HMAC non è collegabile ad altro |
-| Alternativa aggregata | i risultati sono già solo aggregati. L'alternativa senza cookie è **nessuna deduplica**: da valutare se l'audit la preferisce |
-| Esenzione | cookie tecnico strettamente necessario al servizio richiesto (provvedimento del Garante dell'8 maggio 2014 e Linee guida cookie del 10 giugno 2021): da confermare all'audit, in particolare per la durata |
+| Cookie | **`mv_poll`**. Valore: token casuale da 128 bit (22 caratteri). Attributi: `HttpOnly; SameSite=Strict; Path=/api/participation; Max-Age=…`, `Secure` su HTTPS e sempre in produzione, nessun `Domain` (host-only) |
+| Momento di creazione | **solo nella risposta a un voto accettato** (`POST /api/participation/vote`) quando il browser non lo aveva. Mai all'apertura dell'articolo, durante lo scroll, alla lettura del sondaggio o dei risultati (verificato nel browser e via HTTP) |
+| Durata | fino alla chiusura del sondaggio, **al massimo 90 giorni** (oggi il sondaggio non ha una data di chiusura: 90 giorni) |
+| Finalità | unica: riconoscere che quel browser ha già votato, per non contare due volte lo stesso voto e mostrargli «Hai già risposto». **Non** usato per analytics, personalizzazione o altro |
+| Chi lo legge | solo il backend del sondaggio (il percorso lo limita a `/api/participation`; `HttpOnly` lo nasconde agli script della pagina) |
+| Cancellazione | scade da solo; il visitatore può cancellarlo dalle impostazioni del browser (i cookie di `milanovisibile.com` o dell'anteprima). Cancellarlo permette di votare di nuovo |
+| Natura del token | trattato **prudenzialmente come identificativo pseudonimo**: identifica un browser (non una persona) per la durata del cookie. Non è collegato ad altri dati, ma non lo definiamo anonimo |
+| Memorizzazione locale | nessuna. Nessun `localStorage`, `sessionStorage`, IndexedDB. L'identificativo della richiesta (`submission`, 128 bit) vive solo in memoria nella pagina aperta e serve solo all'idempotenza |
+| Terze parti | nessuna richiesta dal browser. Turnstile predisposto, **non attivo**, nessuno script nella pagina |
+| Dati trasmessi | browser → backend: la risposta, la `submission`, il cookie se esiste. Backend → database: sondaggio, risposta, `dedupe_key` = HMAC-SHA256(pepper, token) |
+| Dati conservati | per voto: sondaggio, risposta, giorno (UTC), `dedupe_key`. Nessun IP, user agent, ora, fingerprint, email, identificativo analytics, token in chiaro |
+| Ricostruzione di comportamenti individuali | no: un voto per chiave, nessun orario, nessun collegamento con analytics o contributi; senza il pepper la chiave non si ricollega a un token. Con il pepper e il cookie di un browser si può sapere **come ha votato quel browser**: è il caso d'uso di «Hai già risposto» e resta nel perimetro del titolare |
+| Alternative aggregate | i risultati esposti sono solo aggregati, con soglia di 20 voti. L'alternativa senza cookie (nessuna deduplica) resta possibile se l'audit la preferisce |
+| Log | una riga per richiesta: percorso, metodo, stato, durata, codice. Mai la risposta, il cookie, la submission, IP o user agent (test) |
+| Conservazione | proposta in [backend-poll-proposal.md](backend-poll-proposal.md), da approvare |
+| Esenzione dal consenso | cookie tecnico strettamente necessario a un servizio richiesto (votare una volta), creato solo quando il visitatore lo usa: da confermare all'audit, durata compresa |
 
-Dettagli tecnici: [backend-poll-proposal.md](backend-poll-proposal.md).
+Dettagli: [backend-poll-api.md](backend-poll-api.md), [backend-poll-proposal.md](backend-poll-proposal.md).
 
 ### Research Analytics — da compilare prima dell'implementazione
 

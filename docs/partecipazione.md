@@ -41,8 +41,12 @@ sotto un sottopercorso (per esempio `milanovisibile.com/le-luci-in-duomo/`).
   pubblicata `demo` è ignorato e diventa `disabled`.
 - `"disabled"`: pagina pubblica senza backend. Si vedono domanda e testi; invii
   disattivati («aprirà a breve»); nessun risultato.
-- `"live"`: per il backend reale. Finché `createRemoteAdapter()` restituisce `null`,
-  ricade su `disabled`.
+- `"live"`: il sondaggio vero (`createRemoteAdapter()`, API `/api/participation`,
+  [backend-poll-api.md](backend-poll-api.md)). Non impostato: online la pagina resta
+  `disabled` finché il sondaggio non viene acceso. I contributi restano disattivati anche
+  in `live`. **In locale** `?poll=live` attiva il sondaggio vero senza cambiare la
+  configurazione (collaudo: [backend-poll-testing.md](backend-poll-testing.md)); online il
+  parametro è ignorato.
 
 **Locale o pubblicato** (`js/environment.js`). Sono locali una pagina `file://`,
 `localhost` e `*.localhost`, `127.0.0.1`, `[::1]` e gli indirizzi di rete privata
@@ -50,7 +54,7 @@ sotto un sottopercorso (per esempio `milanovisibile.com/le-luci-in-duomo/`).
 resto è pubblicato, comprese le anteprime di Cloudflare Pages (`*.pages.dev`) e
 `milanovisibile.com`. 
 
-**Online i parametri non contano.** `?demo` e `?scenario` funzionano solo in locale: una
+**Online i parametri non contano.** `?demo`, `?scenario`, `?poll=live` e `?bot` funzionano solo in locale: una
 pagina pubblicata li ignora, e nessun indirizzo può accendere la simulazione. Verificato
 da `render/check-modes.mjs`.
 
