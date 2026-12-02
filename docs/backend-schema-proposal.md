@@ -6,6 +6,23 @@ La bozza SQL è in `supabase/proposals/0001_modules_draft.sql`.
 applica. Serve a discutere la struttura. Ogni modulo diventerà una migration propria dopo
 l'approvazione delle decisioni segnate come **DECISIONE**.
 
+## Aggiornamento del 2 dicembre 2026 (verifiche su Supabase locale)
+
+Se verrà approvata l'architettura raccomandata ([backend-security.md](backend-security.md)),
+la bozza va rivista su tre punti, prima di diventare una migration:
+
+1. **Le funzioni stanno nello schema del modulo**, non in `api`. Perché un ruolo possieda
+   una funzione deve avere `CREATE` sul suo schema, e ogni modulo ha il proprio schema,
+   posseduto dal proprio ruolo `NOLOGIN`.
+2. **Il backend si collega con un ruolo `LOGIN` per modulo**, che ha solo `USAGE` sullo
+   schema ed `EXECUTE` sulle funzioni. Nessun `grant … to anon`: il Data API non espone
+   nulla di applicativo.
+3. **Nessuna funzione è posseduta da `postgres`**, che ha `BYPASSRLS`.
+
+Il prototipo verificato di questo schema di privilegi è
+`tests/local/fixtures/privilege-separation.sql`. Per il sondaggio vedi anche
+[backend-poll-proposal.md](backend-poll-proposal.md).
+
 ## Regole comuni
 
 - **Schemi:** uno privato per modulo (`participation`, `contributions`,

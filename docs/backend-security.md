@@ -1,186 +1,281 @@
 # Backend — sicurezza e privacy
 
-Principio: **deny by default**. Ogni cosa è negata finché una configurazione valida o una
-migration esplicita non la concede. Lo stato si riferisce alle fondamenta del 2 dicembre
-2026.
+Principio: **deny by default**. Aggiornato il 2 dicembre 2026, dopo la verifica su un
+Supabase locale reale. La raccomandazione sull'autenticazione è **in attesa di
+approvazione**: l'adapter non è ancora stato cambiato.
 
-## Credenziali
+## Requisito
 
-- **Nessuna credenziale segreta nel frontend, nel repository o nella build.**
-  - I valori stanno solo nelle variabili d'ambiente di Cloudflare: `SUPABASE_KEY` come
-    secret. In locale stanno in `.dev.vars`, ignorato da git.
-  - Un test cerca chiavi `sb_secret_…`, chiavi private e JWT nei file tracciati, e
-    verifica che `.dev.vars`, `.env*` e `.wrangler/` siano ignorati.
-  - La build pubblica solo la sua allowlist e rifiuta `functions/`, `backend/`,
-    `supabase/`, `tests/`, i file nascosti e `package.json`.
-- **Nessuna chiave con privilegi globali.** `config.js` rifiuta ogni chiave che scavalca
-  la RLS:
-  - le chiavi `sb_secret_…`;
-  - i JWT con ruolo diverso da `anon`, compreso `service_role`.
+Tutte le operazioni applicative riservate al backend passano obbligatoriamente dalle
+Cloudflare Pages Functions. Un visitatore non deve poter aggirare validazione, rate
+limiting, autorizzazioni e controlli antiabuso interrogando Supabase direttamente.
 
-  In quel caso la configurazione è invalida e tutto resta spento.
+Non sono barriere di autenticazione:
+- la chiave publishable;
+- il fatto che l'URL di Supabase non sia pubblicato;
+- CORS;
+- l'header `Origin`.
 
-### Alternative valutate per l'accesso al database
+## Cosa dice il database reale (Supabase locale, PostgreSQL 17)
 
-| Opzione | Privilegi | Pro | Contro | Scelta |
-|---|---|---|---|---|
-| Chiave `service_role` / secret nel backend | globali, scavalca la RLS | semplice, serve agli URL firmati di Storage | un errore nel codice o una fuga della chiave espone tutto | **rifiutata** (salvo, eventualmente, Storage, da decidere a parte) |
-| JWT con un ruolo dedicato, firmati dal backend | quelli del ruolo | privilegi su misura | serve il segreto di firma JWT del progetto, che permette di firmare qualunque ruolo (anche `service_role`): stesso rischio di prima | rifiutata |
-| Connessione Postgres diretta con un utente dedicato (pooler) | quelli dell'utente | minimo privilegio reale, nessun Data API | un driver Postgres nel backend (dipendenza), gestione delle connessioni dai Workers, password da custodire | alternativa valida, più complessa |
-| **Chiave publishable + sole funzioni `api.*` concesse ad `anon`** | solo le funzioni concesse una per una | nessuna dipendenza, privilegi stabiliti nelle migration e verificabili, le tabelle restano irraggiungibili | se la chiave trapela si possono chiamare le stesse funzioni (con gli stessi controlli) | **scelta** |
+Misurato da `npm run test:local`, ripetibile:
 
-## Database: privilegi espliciti nelle migration
+1. **Migration:** si applicano da un database pulito e il risultato è identico tra due
+   esecuzioni (schema `api` e privilegi predefiniti confrontati con un hash).
+2. **Tabelle, viste, sequenze:** `anon`, `authenticated` e `PUBLIC` non hanno alcun
+   privilegio nei nostri schemi (`api`, `public`).
+3. **Schemi:** nessuno può creare in `api` o `public`. `anon` ha `USAGE` su `api`,
+   `authenticated` no. `PUBLIC` non ha nulla su `api`.
+4. **Funzioni:** `anon` può eseguire **solo** `api.ping()`. `authenticated` e `PUBLIC`
+   nulla.
+5. **Privilegi predefiniti:** ciò che `postgres` crea in seguito (funzioni in `api` e
+   `public`, tabelle e sequenze in `public`) non è accessibile ad `anon`, `authenticated`
+   e `PUBLIC`. Verificato creando oggetti di prova in una transazione annullata.
+6. **`search_path`:** nessuna funzione di `api` è SECURITY DEFINER senza `search_path`
+   fissato; tutte lo fissano.
+7. **Data API con le credenziali pubbliche** (publishable key e JWT `anon`):
+   - **`api.ping()` risponde a chiunque abbia la chiave.** È il punto debole
+     dell'architettura attuale: ciò che `anon` può eseguire, lo può eseguire un visitatore.
+   - Gli schemi non esposti (`public`, `auth`, `storage`, …) sono rifiutati.
+   - GraphQL non mostra tabelle.
+   - Storage: nessun bucket da vedere né da creare.
+   - Auth: iscrizioni e accessi anonimi rifiutati.
+8. **Separazione dei privilegi con un ruolo dedicato** (fixture di test, rimossa dopo):
+   - un ruolo `LOGIN` del backend esegue **solo** la sua funzione;
+   - lo stesso ruolo non può leggere né scrivere la tabella, eseguire `api.ping()`,
+     creare oggetti, diventare un altro ruolo, né leggere `auth.users` o
+     `storage.objects`;
+   - con le credenziali pubbliche né la funzione né la tabella sono raggiungibili;
+   - con una password sbagliata non si entra.
 
-`supabase/migrations/20261202090000_foundations.sql`:
+**Tre fatti della piattaforma che pesano sul disegno:**
 
-- **Schema `api`:** contiene solo funzioni. `usage` è concesso ad `anon` e nessuna
-  funzione è eseguibile finché non viene concessa.
-- **Privilegi predefiniti revocati:** per tutte le funzioni nuove (`execute` da `public`).
-  In `api` e `public`, nessun privilegio automatico ad `anon` o `authenticated` su
-  tabelle, sequenze e funzioni.
-- **`api.ping()`:** l'unica funzione concessa. Restituisce `'ok'` e non legge nulla.
+- **`postgres` ha l'attributo `BYPASSRLS`.** Una funzione SECURITY DEFINER posseduta da
+  `postgres` scavalca ogni RLS: le funzioni applicative devono appartenere a ruoli
+  dedicati.
+- **I privilegi predefiniti di `supabase_admin`** nello schema `public` concedono ancora
+  tutto ad `anon` e `authenticated` per gli oggetti creati da `supabase_admin`, cioè dalla
+  piattaforma (estensioni installate in `public`). La nostra revoca vale per gli oggetti
+  creati da `postgres`.
+  - **Regola:** nessun dato applicativo in `public`, estensioni nello schema
+    `extensions`.
+  - **Data API:** non espone `public`.
+- **Per assegnare una funzione a un ruolo**, quel ruolo deve avere `CREATE` sullo schema
+  della funzione. Per questo ogni modulo avrà **il proprio schema**, posseduto dal suo
+  ruolo, invece di uno schema `api` condiviso.
 
-**Proposta per i moduli**, non applicata (`supabase/proposals/0001_modules_draft.sql`):
+## Alternative per l'autenticazione backend → database
 
-- uno schema privato per modulo, mai esposto;
-- RLS **abilitata e forzata** su ogni tabella, nessuna policy per `anon` o
-  `authenticated`;
-- funzioni `security definer` con `search_path` vuoto, possedute da un ruolo `NOLOGIN` per
-  modulo che ha solo i privilegi di quel modulo;
-- per i contributi, solo inserimento: l'API non può rileggere un contributo né un
-  recapito.
+| | A. Publishable key + funzioni concesse ad `anon` *(attuale)* | B. Secret key (`service_role`) | C. JWT con un ruolo dedicato, firmato dal backend | D. Ruolo Postgres dedicato, connessione diretta al pooler | **E. Come D, tramite Cloudflare Hyperdrive** |
+|---|---|---|---|---|---|
+| Un visitatore può aggirare il backend? | **Sì**: la chiave è pubblica per costruzione e mappa su `anon` | No (chiave segreta) | No (firma segreta) | No (password segreta, ruolo non raggiungibile dal Data API) | No |
+| Privilegi della credenziale | quelli di `anon` (condivisi con tutti) | **globali**: `BYPASSRLS`, anche Auth e Storage | quelli del ruolo, **ma** chi firma può firmare anche `service_role` | **minimi**: le sole funzioni concesse, per modulo | **minimi** |
+| Data API necessario | sì | sì | sì | **no**: si può non esporre nessuno schema applicativo | no |
+| Dipendenze | nessuna | nessuna | nessuna (firma con WebCrypto) | un driver Postgres (`postgres` o `pg`) e il flag `nodejs_compat` | come D, più un binding Hyperdrive |
+| Compatibilità con Pages Functions | sì | sì | sì | sì, con socket TCP (`nodejs_compat`) | sì: Pages supporta i binding Hyperdrive, con `nodejs_compat` |
+| Latenza | una chiamata HTTP | idem | idem | connessione TCP+TLS al pooler a ogni richiesta | connessioni tenute aperte da Hyperdrive vicino ai dati |
+| Costi | 0 | 0 | 0 | 0 | 0 nel piano gratuito: **100.000 query al giorno**, 10 configurazioni, ~20 connessioni verso l'origine |
+| Rotazione della credenziale | facile (chiavi multiple) | facile: chiavi secret multiple, revocabili una per una | difficile: cambiare il segreto di firma invalida tutto | `ALTER ROLE … PASSWORD` più aggiornamento del secret | `ALTER ROLE … PASSWORD` più `wrangler hyperdrive update`; il backend non conosce la password |
+| Test in locale | sì | sì | sì | sì (porta locale 54322) | sì: `localConnectionString` verso il Postgres locale |
+| Giudizio | **non accettabile** come autenticazione del backend | solo come ultima risorsa: viola il minimo privilegio | **scartata**: il rischio è pari o superiore a B | **valida** | **raccomandata** |
 
-**Supabase Auth.** I visitatori non hanno account. Le iscrizioni vanno disattivate in
-dashboard (vedi le operazioni manuali): altrimenti chiunque abbia la chiave publishable
-potrebbe crearsi un utente `authenticated`. Le migration comunque non concedono nulla ad
-`authenticated`.
+**Note:**
 
-**Data API.** Va esposto solo lo schema `api`; `public` va tolto. Da fare in dashboard, e
-solo quando la migration sarà applicata.
+- **Su A:** le funzioni potrebbero chiedere un segreto come parametro (una «chiave
+  applicativa» confrontata in SQL). Ma `anon` resterebbe autorizzato a eseguirle: la
+  protezione dipenderebbe dal codice di ogni funzione, non dai permessi. Scartato.
+- **Su B:** Supabase consiglia una chiave secret per ogni componente, revocabile
+  singolarmente. Resta il fatto che la chiave apre tutto il progetto.
+- **Su C:** le chiavi legacy `anon` e `service_role` (JWT) sono in dismissione all'inizio
+  del 2027, secondo la documentazione di Supabase.
+
+## Raccomandazione (da approvare)
+
+**E: un ruolo PostgreSQL dedicato per ogni modulo, con le connessioni gestite da
+Hyperdrive. D è la variante di riserva.**
+
+1. **Per ogni modulo:**
+   - uno schema privato (`participation`, `contributions`, `research_analytics`),
+     posseduto da un ruolo `NOLOGIN` (`mv_participation_owner`, …);
+   - tabelle con RLS forzata;
+   - funzioni SECURITY DEFINER possedute da quel ruolo, con `search_path` vuoto.
+2. **Per ogni modulo, un ruolo `LOGIN` del backend** (`mv_participation_backend`, …) con
+   `USAGE` sul suo schema ed `EXECUTE` sulle sue funzioni. **Nessun privilegio su
+   tabelle**, nessun ruolo ereditato (`NOINHERIT`), nessun `BYPASSRLS`. La fixture
+   `tests/local/fixtures/privilege-separation.sql` ne è il prototipo verificato.
+3. **Hyperdrive:**
+   - una configurazione per modulo (3 delle 10 gratuite), che punta al pooler di Supabase
+     con le credenziali di quel ruolo;
+   - le credenziali stanno nella configurazione Hyperdrive, non nelle variabili del
+     progetto Pages né nel codice;
+   - binding in `wrangler.toml` (`[[env.production.hyperdrive]]`);
+   - in Preview **nessun binding verso la produzione** (eventualmente verso uno staging);
+   - in locale `localConnectionString` verso il Supabase locale.
+4. **Data API:** nessuno schema applicativo esposto. La chiave publishable non serve al
+   backend; restano esposti al massimo gli schemi della piattaforma che serviranno (oggi
+   nessuno). Un visitatore che conoscesse URL e chiave publishable non troverebbe nulla
+   da chiamare.
+5. **Adapter:** al posto di `rpc()` via HTTP, una funzione `call(schema, fn, args)` su una
+   connessione del driver, con la stessa allowlist per modulo, gli stessi errori fissi e
+   lo stesso timeout. Va in `backend/shared/`; i moduli non cambiano.
+6. **Rotazione:** una password per ruolo e per modulo. Cambiarla non tocca gli altri
+   moduli.
+
+**Motivi della scelta:**
+- è l'unica opzione in cui la credenziale del backend è segreta **e** ha privilegi
+  minimi;
+- elimina la superficie del Data API per i dati applicativi;
+- rende i moduli indipendenti anche nelle credenziali;
+- si testa per intero in locale.
+
+**Costi:**
+- **Una dipendenza** di produzione: il driver, da fissare con lockfile. Le Functions la
+  includono nel bundle.
+- **Il flag `nodejs_compat`.**
+- **Un limite di 100.000 query al giorno** nel piano gratuito. Superato il limite, le
+  operazioni falliscono fino a mezzanotte UTC: va stimato con gli analytics, che sono il
+  modulo più frequente (lotti di eventi), ed eventualmente gli analytics passeranno per D
+  o per un'altra configurazione.
+
+**Da verificare in un prototipo** (senza modificare l'adapter ufficiale finché non approvi):
+- il driver dentro `wrangler pages dev`, con Hyperdrive in modalità locale;
+- la modalità transazione del pooler di Supabase con le funzioni (nessuno statement
+  preparato tra transazioni).
+
+### Implicazioni per Supabase Storage
+
+Lo Storage non si raggiunge da Postgres: servono le sue API. Le opzioni per i futuri
+upload dei contributi:
+
+| Opzione | Privilegi | Nota |
+|---|---|---|
+| URL firmati creati con la chiave secret | globali (secret key) | la chiave secret nel backend solo per questo: da evitare se possibile |
+| **Chiavi di accesso S3 dello Storage** | «accesso completo a tutte le operazioni S3 su tutti i bucket, scavalcando la RLS», ma solo lo Storage | il backend firma (SigV4) un URL di caricamento a tempo; con un solo bucket privato, `contributions`, è quasi il minimo privilegio, separato dal database |
+| JWT con ruolo dedicato e policy su `storage.objects` | minimi | richiede di firmare JWT: stesso problema dell'opzione C |
+
+Da decidere con il modulo Contributions. Inclinazione: chiavi S3, bucket unico e privato,
+URL firmati di breve durata con tipo e dimensione dichiarati.
+
+## Ambienti separati: codice e infrastruttura
+
+| Ambiente | Database ammesso | Nel codice (`config.js`) | Nell'infrastruttura |
+|---|---|---|---|
+| Local | solo Supabase locale | `development` accetta solo `http://127.0.0.1`/`localhost`; un progetto ospitato è rifiutato | `.dev.vars` sul Mac; chiavi locali |
+| Preview | **nessuno** in questa fase | `preview` accetta solo progetti in `STAGING_SUPABASE_REFS`, che è **vuoto** | nessuna variabile o binding Supabase in Preview |
+| Staging (futuro) | un progetto separato, dati sintetici | il suo ref andrebbe in `STAGING_SUPABASE_REFS` | credenziali proprie, solo in Preview |
+| Production | `le-luci-in-duomo` | `production` accetta solo progetti in `PRODUCTION_SUPABASE_REFS`, **vuoto**: oggi nemmeno la produzione si collega | credenziali solo nell'ambiente Production |
+
+- **Fail-closed:** qualunque configurazione incompleta o incoerente spegne **tutte** le
+  funzionalità. I test lo verificano su 15 casi, tra cui:
+  - funzionalità senza ambiente;
+  - ambiente sconosciuto o scritto in maiuscolo;
+  - funzionalità sconosciuta accanto a una nota;
+  - URL senza chiave e chiave senza URL;
+  - URL con percorso o host simile ma falso;
+  - `http` verso un progetto ospitato;
+  - chiavi `sb_secret_`, `service_role` o altri ruoli privilegiati;
+  - chiave non riconosciuta.
+
+  Un progetto elencato sia come staging sia come produzione blocca il caricamento del
+  modulo.
+- **Gli elenchi non bastano da soli.** Sono una protezione **in più**, non sostituiscono
+  la separazione delle credenziali: le credenziali di produzione non devono esistere
+  nell'ambiente Preview.
+- **Le anteprime sono oggi pubbliche** (Access non è configurato) e le funzionalità
+  applicative vi restano spente: `MV_FEATURES` è assente e nessun database è ammesso.
 
 ## Richieste
 
-- **Validazione lato server.** Ogni corpo viene validato con uno schema esplicito
-  (`validate.js`):
-  - tipi, liste chiuse, lunghezze massime, caratteri di controllo rifiutati;
-  - **campi sconosciuti rifiutati**.
-
-  Le funzioni SQL e i vincoli delle tabelle ricontrollano. L'autorizzazione non dipende
-  mai dal JavaScript del browser.
+- **Validazione server-side** con schemi espliciti: campi sconosciuti rifiutati,
+  lunghezze, liste chiuse, caratteri di controllo. Le funzioni SQL e i vincoli
+  ricontrollano.
 - **Limiti espliciti:**
-  - corpo JSON al massimo 16 KB, sia come `Content-Length` annunciato sia mentre viene
-    letto (il flusso si interrompe oltre il limite);
-  - `Content-Type: application/json` obbligatorio;
+  - JSON al massimo 16 KB, controllato sia prima sia durante la lettura;
+  - `Content-Type` obbligatorio;
   - metodi consentiti per rotta;
-  - timeout di 5 secondi verso Supabase.
-
-  Gli upload dei file avranno limiti propri, decisi con il modulo.
+  - timeout di 5 secondi verso il database;
+  - nessun redirect seguito.
 - **Nessun CORS:**
-  - `OPTIONS` (preflight) è rifiutato e nessuna risposta ha `Access-Control-Allow-*`;
-  - le richieste di scrittura con `Origin` di un altro sito, `Origin: null` o
-    `Sec-Fetch-Site` diverso da `same-origin`/`none` ricevono 403.
+  - il preflight è rifiutato;
+  - le scritture dalle pagine di altri siti sono rifiutate (`Origin`, `Sec-Fetch-Site`).
 
-  Il sito chiama solo la propria API, quindi non serve altro.
-- **Errori:**
-  - messaggi fissi e codici;
-  - mai stack trace, messaggi di eccezione, errori di Supabase o configurazione (test
-    dedicati);
-  - un `requestId` casuale per ritrovare la riga di log, non collegato a nulla.
-- **Header su ogni risposta:** `Cache-Control: no-store`, `X-Content-Type-Options:
-  nosniff`, `Referrer-Policy: no-referrer`, `Content-Security-Policy: default-src 'none';
-  frame-ancestors 'none'`, `Cross-Origin-Resource-Policy: same-origin`.
-- **Nessun endpoint diagnostico.**
-  - `/api/health` risponde in modo identico qualunque sia la configurazione.
-  - Non esiste una verifica pubblica della connessione al database: la si fa con i test
-    locali o con un controllo dalla dashboard.
+  È una protezione per i browser, **non** autenticazione.
+- **Errori a messaggio fisso**, senza stack, eccezioni, errori di Supabase o
+  configurazione.
+- **Header di sicurezza** su ogni risposta.
+- **Nessun endpoint diagnostico.** `/api/health` non tocca il database e risponde in modo
+  identico con qualunque configurazione, anche con il database irraggiungibile (verificato
+  in Wrangler).
+- **Abusi:** predisposti il codice `rate_limited` e le opzioni descritte in
+  [backend-poll-proposal.md](backend-poll-proposal.md).
 
-## Protezione dagli abusi (predisposta, non attiva)
+## Log: quattro cose diverse
 
-C'è già il codice d'errore `rate_limited` (429). Opzioni, da decidere insieme ai moduli:
+1. **Log applicativi (i nostri).** Una riga JSON per richiesta con campi fissi:
+   `requestId`, `route`, `method`, `status`, `ms`, `code`, `upstreamStatus`. Mai IP, user
+   agent, query, corpo, header, configurazione o chiavi (test dedicato). Cloudflare li
+   mostra nei log in tempo reale del deployment; noi non li conserviamo.
+2. **Metadati infrastrutturali.** Cloudflare tratta comunque, per ogni richiesta, IP,
+   header, TLS e orari, per consegnarla e proteggerla (rete, DDoS, WAF, Access), e
+   Supabase le connessioni del backend. **Spegnere Workers Logs e Logpush non elimina
+   questo trattamento**: decide solo se i log delle Functions restano conservati presso
+   Cloudflare. Il browser non contatta mai Supabase, quindi Supabase vede gli indirizzi di
+   Cloudflare, non quelli dei visitatori.
+3. **Conservazione presso i fornitori:**
+   - **Cloudflare:** Workers Logs e Logpush sono spenti; le statistiche aggregate della
+     dashboard (richieste, errori, CPU) sono conservate secondo le sue condizioni.
+   - **Supabase:** conserva i log di API e Postgres per una durata che dipende dal piano
+     (da verificare nelle condizioni attuali del piano Free).
 
-1. **Regole di rate limiting di Cloudflare:** si applicano a una zona, quindi al dominio
-   personalizzato quando `milanovisibile.com` sarà su Cloudflare. Non funzionano su
-   `*.pages.dev`.
-2. **Turnstile** (Cloudflare) sui soli invii: sondaggio e contributi.
-3. **Un contatore in Postgres** per finestra di tempo, senza IP, legato a ciò che si
-   protegge (per esempio i voti per sondaggio al minuto).
-
-## Logging
-
-Una riga per richiesta, con campi fissi: `requestId`, `route` (ripulita e troncata),
-`method`, `status`, `ms`, `code`, ed eventualmente `upstreamStatus`.
-
-- **Mai:** IP, user agent, query string, corpo, header, valori di configurazione o chiavi.
-  Un test manda un'email nella query, un IP e un user agent nelle intestazioni, e
-  verifica che non compaiano.
-- **Conservazione:** Cloudflare mostra queste righe nei log in tempo reale del
-  deployment. Non è attivata nessuna conservazione dei log (Workers Logs).
-
-## Ambienti separati
-
-- **Valori per ambiente:** `MV_ENV` e le altre variabili sono separate tra Production e
-  Preview su Cloudflare, e in `.dev.vars` in locale.
-- **Anteprime e dati reali:** le anteprime non devono mai raggiungere il database con dati
-  reali.
-  - Oggi non hanno nessuna variabile Supabase.
-  - In futuro, `PRODUCTION_SUPABASE_REFS` in `config.js` impedirà a `development` e
-    `preview` di usare il progetto di produzione anche per errore di configurazione (test
-    dedicato).
-- **Anteprime pubbliche:** oggi lo sono. Raccomandazione: Cloudflare Access sulle
-  anteprime (vedi le operazioni manuali). Anche senza, le funzionalità sono spente perché
-  `MV_FEATURES` è vuota.
-- **Configurazione richiesta:** senza una configurazione esplicita e valida (`MV_ENV`
-  noto, funzionalità elencate, Supabase valido e non privilegiato) ogni funzionalità
-  risponde «disabled».
+   Tutto va descritto nell'informativa.
+4. **Metriche aggregate future.** Disponibilità, errori e latenza: dalle metriche
+   aggregate di Pages Functions e da Cloudflare Web Analytics, se approvato. Al più,
+   contatori nostri per codice d'errore e per giorno, senza dati personali.
 
 ## Privacy
 
-La privacy è un requisito architetturale.
+- **Mai raccolti né conservati nei dati applicativi:**
+  - IP, user agent;
+  - fingerprint;
+  - identificativi di visitatore o di sessione;
+  - tracciamento tra siti;
+  - collegamenti tra voti, contributi ed eventi.
+- **Dati raccolti di proposito** (quando i moduli esisteranno):
+  - per il sondaggio, scelte e giorno, ed eventualmente una chiave di deduplica non
+    reversibile ([proposta](backend-poll-proposal.md));
+  - il materiale e, a parte, i recapiti facoltativi dei contributori;
+  - gli eventi della tassonomia 1.0.
+- **Dati trattati dai fornitori:** i metadati infrastrutturali sopra, che non entrano nel
+  nostro database.
+- **Nessun servizio esterno aggiuntivo senza approvazione.** Turnstile, Web Analytics e
+  Hyperdrive sono tutti da approvare.
 
-**Dati raccolti di proposito dall'applicazione** (quando i moduli esisteranno):
+## Backup ed esportazione (strategia futura, indipendente dal fornitore)
 
-- **Participation:**
-  - la scelta e il giorno del voto (non l'ora);
-  - se approvata, una chiave di deduplica non reversibile, valida per quel solo
-    sondaggio.
-- **Contributions:**
-  - il materiale e le sue informazioni;
-  - il consenso e la versione dell'informativa;
-  - **a parte**, i recapiti facoltativi (nome, email), con conservazione propria;
-  - i file in un bucket privato.
-- **Research Analytics:** gli eventi della tassonomia 1.0, già senza dati personali (vedi
-  [analytics.md](analytics.md)), arrotondati al minuto.
+**Database**
+- **Schema:** è nel repository (`supabase/migrations/`); il database si ricrea da lì.
+- **Dati:** esportazione logica periodica con `pg_dump`.
+  - Va fatta da un ruolo di sola lettura dedicato al backup, non `postgres`, sugli schemi
+    applicativi.
+  - Formato custom o SQL, cifrato prima di uscire dal Mac (per esempio con `age`).
+  - Conservazione in due posti indipendenti da Supabase.
+- **Ripristino:** provato periodicamente sul Supabase locale (`supabase db reset` più
+  import).
+- **Piano Free:** non offre backup scaricabili né PITR. La responsabilità resta nostra.
 
-**Mai raccolto né conservato:**
-- indirizzi IP;
-- user agent;
-- fingerprint;
-- identificativi di visitatore o di sessione;
-- cookie di tracciamento;
-- collegamenti tra voti, contributi ed eventi: nessuna chiave in comune.
+**File dello Storage**
+- **Esportazione separata** dal database, tramite il protocollo S3 dello Storage (per
+  esempio con `rclone`) e chiavi di sola lettura se disponibili.
+- **Manifesto con checksum**, cifrato come il database.
 
-**Metadati trattati dai fornitori, non dall'applicazione:**
-
-- **Cloudflare:** vede l'IP e le intestazioni di ogni richiesta per consegnarla e
-  proteggerla (log di rete, sicurezza). Questi dati restano nei sistemi di Cloudflare
-  secondo le sue condizioni, non nel nostro database. Cloudflare Web Analytics, se
-  attivato, non usa cookie.
-- **Supabase:** vede le chiamate del backend, quindi l'IP dei server di Cloudflare,
-  **non** quello del visitatore. Il browser non parla mai con Supabase.
-
-Queste voci vanno descritte nell'informativa privacy («Dove sono conservati», «Statistiche
-di visita»).
-
-**Controllo dei dati:**
-- tutto sta nel progetto Supabase dell'organizzazione Milano Visibile (regione Europa);
-- l'esportazione si fa con `pg_dump` o con l'esportazione della dashboard;
-- la cancellazione per richiesta dell'interessato è possibile, perché i recapiti stanno
-  in una tabella a parte, collegata al solo contributo.
-
-**Decisioni da approvare prima di implementare** (non ancora prese):
-- identificativi temporanei;
-- prevenzione dei voti multipli;
-- tempi di conservazione di voti, recapiti ed eventi.
+**Regole comuni**
+- **Coerenza:** ogni esportazione del database riporta l'elenco degli oggetti Storage
+  collegati, così si può verificare l'allineamento.
+- **Conservazione dei backup:** coerente con quella dei dati. Una cancellazione richiesta
+  da un contributore va propagata alle copie entro un periodo dichiarato
+  nell'informativa.
+- **Dati personali separati:** i recapiti, tenuti in una tabella a parte, permettono di
+  esportare il materiale storico senza dati personali.
 
 ## Rischi residui
 

@@ -1,127 +1,194 @@
-# Backend Foundations — report (2 dicembre 2026)
+# Backend — Security Review & Local Integration: report (2 dicembre 2026)
 
-Fase: fondamenta del backend. Commit **locali** su `duomo-2026`, **non pushati**.
+Commit **locali** su `duomo-2026`, **non pushati**. Nessun modulo applicativo
+implementato.
 
-## Cosa è stato fatto
+La fase precedente (fondamenta) è descritta in
+[backend-architecture.md](backend-architecture.md).
 
-- **Audit:** letti repository, documentazione (partecipazione, analytics, pubblicazione)
-  e adapter. I punti di aggancio sono:
-  - `createRemoteAdapter()` in `js/participation-service.js`, oggi vuoto;
-  - un futuro adapter di `js/analytics.js`;
-  - `js/environment.js`, da mantenere.
+## 1. Strumenti locali ed eventuali interventi richiesti
 
-  Il frontend **non è stato modificato**.
-- **Struttura:**
-  - Cloudflare Pages Functions in `functions/api/` (middleware, `/api/health`, 404 JSON
-    per il resto);
-  - codice comune in `backend/shared/` (risposte ed errori uniformi, limiti, validazione,
-    configurazione validata, adapter Supabase, log minimo);
-  - tre moduli indipendenti in `backend/modules/`, solo manifesti e README, spenti;
-  - migration versionate in `supabase/migrations/` (solo le fondamenta) e proposta di
-    schema in `supabase/proposals/`.
-- **Sviluppo locale senza installare nulla:** `npm test` (test runner di Node) e
-  `npm run dev:api` (server che imita le Pages Functions). `package.json` non ha
-  dipendenze.
-- **Documenti:** [architettura](backend-architecture.md), [sicurezza e
-  privacy](backend-security.md), [proposta di schema](backend-schema-proposal.md),
-  [operazioni manuali](backend-manual-operations.md), questo report. Le variabili
-  d'ambiente sono in architettura, «Configurazione e variabili d'ambiente».
+**Macchina:** Apple M1 Pro (arm64), 10 core, 32 GB, 369 GB liberi, macOS 26.5.2. Prima di
+questa fase non c'erano runtime per container né Homebrew.
 
-## Test (eseguiti in locale)
+| Strumento | Versione | Installato in |
+|---|---|---|
+| Wrangler (workerd 1.20261127.1) | 4.169.1 | `devtools/` (npm, dipendenza di sviluppo) |
+| Supabase CLI | 3.4.0 | `devtools/` |
+| Colima (runtime container) | 0.10.3 | `.tools/` (binari verificati SHA-256) |
+| Lima | 2.3.0 | `.tools/` |
+| Docker CLI | 29.10.1 | `.tools/` |
+| Docker Engine nella VM | 29.5.2 | VM Colima `mv-duomo` (4 CPU, 6 GB) |
 
-`npm test`: **37 test, 36 superati, 1 saltato, 0 falliti.**
+- **Scelta del runtime:** Colima. È gratuito e open source, non richiede privilegi né
+  `sudo`, e le versioni sono fissate. Docker Desktop e OrbStack sono licenze o
+  installazioni con componenti privilegiati.
+- **Cosa non è stato installato:**
+  - nulla globalmente, nessuna modifica privilegiata, nessun servizio a pagamento;
+  - nessuna dipendenza aggiunta al frontend o alla radice.
+- **Installazioni a carico tuo: nessuna.**
+- **Riproduzione:** comandi in
+  [backend-local-environment.md](backend-local-environment.md).
 
-| Ambito | Cosa verifica |
-|---|---|
-| Configurazione | tutto spento senza configurazione; ambienti e funzionalità sconosciuti invalidano tutto; le funzionalità richiedono Supabase; chiavi privilegiate rifiutate (`sb_secret_`, JWT `service_role`); `http` e host non Supabase solo in sviluppo; sviluppo e anteprima bloccati verso un progetto di produzione; nessun valore nei messaggi; configurazione immutabile |
-| HTTP e validazione | limite di 16 KB (annunciato, letto, flusso senza lunghezza); `Content-Type`; JSON malformato o non oggetto; controllo dell'origine; errori a messaggio fisso senza dettagli; schemi che rifiutano campi sconosciuti e caratteri di controllo |
-| API | `/api/health` (GET, HEAD, 405 con `Allow`, header di sicurezza, nessuna CORS); risposta identica con qualunque configurazione; preflight rifiutato; scrittura da altro sito rifiutata; 404 JSON per ogni altro `/api/*`; log con soli campi ammessi (niente email, token, IP, user agent) |
-| Adapter Supabase | contro un finto Data API locale: endpoint, chiave, schema `api`, bearer solo per le chiavi JWT; solo funzioni dichiarate; errori, timeout, risposte malformate e chiave errata diventano `upstream_unavailable` senza riportare il testo di Supabase |
-| Struttura | moduli che importano solo `backend/shared`; manifesti vuoti; solo Web API nel backend; nomi e regole delle migration; nessun segreto nei file tracciati e file locali ignorati da git; la build statica, su una copia, passa i controlli e non contiene file del backend |
-| Server locale | `/api/health` via HTTP reale; sito statico servito; percorsi fuori da `dist/` rifiutati |
-| **Saltato** | `supabase-local.test.js`: richiede un Supabase locale reale (Docker con la CLI), non disponibile |
+## 2. Confronto delle alternative di autenticazione backend → database
 
-Ho anche controllato che la build statica e il comportamento del sito siano invariati:
-`dist/` è identica e la build esclude il backend.
+Il confronto completo è in [backend-security.md](backend-security.md). In sintesi:
 
-## Decisioni prese
+| | Aggirabile da un visitatore? | Privilegi | Dipendenze | Giudizio |
+|---|---|---|---|---|
+| A. Publishable key + funzioni concesse ad `anon` (attuale) | **sì** (verificato) | quelli di `anon` | 0 | non accettabile |
+| B. Secret key (`service_role`) | no | globali, `BYPASSRLS` | 0 | ultima risorsa |
+| C. JWT con ruolo dedicato firmato dal backend | no | ma chi firma può firmare `service_role` | 0 | scartata |
+| D. Ruolo Postgres dedicato via pooler | no | minimi, per modulo | driver Postgres, `nodejs_compat` | valida |
+| **E. Come D, via Cloudflare Hyperdrive** | no | minimi, per modulo | come D, più binding | **raccomandata** |
 
-1. **Accesso al database:** solo funzioni RPC nello schema `api`, con la chiave
-   **publishable**; nessuna chiave `service_role` o secret, e `config.js` le rifiuta.
-   Il confronto con le alternative è in [backend-security.md](backend-security.md).
-2. **Deny by default su tre livelli:**
-   - **configurazione:** qualunque problema spegne tutto;
-   - **API:** metodi, origine, dimensione, validazione;
-   - **database:** privilegi revocati, RLS forzata, grant uno per uno.
-3. **Nessun CORS:** l'API serve solo il sito stesso.
-4. **`/api/health` senza informazioni** e nessun endpoint diagnostico. La connettività al
-   database si verifica solo con i test locali.
-5. **Moduli indipendenti:** schema, funzioni, interruttore e manifest propri; nessun
-   import incrociato, nessuna chiave comune.
-6. **Anteprime senza database.** Più avanti, `PRODUCTION_SUPABASE_REFS` impedirà
-   comunque ad anteprime e sviluppo di usare il progetto di produzione.
-7. **Nessuna nuova dipendenza.** Solo Web API e test runner di Node. wrangler, Supabase
-   CLI e PGlite restano da approvare.
-8. **Formato delle migration:** quello della Supabase CLI. La proposta di schema sta fuori
-   dalle migration.
+## 3. Architettura raccomandata (da approvare)
 
-## Compromessi
+- **Ruoli per modulo:**
+  - uno schema privato per modulo, posseduto da un ruolo `NOLOGIN`;
+  - funzioni SECURITY DEFINER possedute da quel ruolo, mai da `postgres` (che ha
+    `BYPASSRLS`), con `search_path` vuoto;
+  - un ruolo `LOGIN` del backend per modulo, con solo `USAGE` sullo schema ed `EXECUTE`
+    sulle sue funzioni.
+- **Connessioni:** tramite una configurazione Hyperdrive per modulo. Le credenziali stanno
+  in Hyperdrive, non nelle variabili Pages né nel codice.
+- **Nessuno schema applicativo esposto dal Data API.** La chiave publishable non serve al
+  backend.
+- **Storage:** probabilmente chiavi S3 con un unico bucket privato e URL firmati brevi,
+  da decidere con i contributi.
 
-- **Server locale su Node invece che su workerd.** Imita le Pages Functions abbastanza per
-  sviluppare e testare. Il codice usa solo Web API, ma differenze sottili del runtime
-  Cloudflare non sarebbero rilevate. La verifica autorevole sarà `wrangler pages dev`, se
-  approvato, o il primo deployment di anteprima.
-- **Data API simulato nei test.** L'adapter è verificato contro un finto PostgREST che
-  risponde come quello vero per le chiamate RPC, non contro Supabase.
-- **Chiave publishable invece di un utente Postgres dedicato.** È più semplice e non
-  richiede dipendenze né gestione delle connessioni. In cambio la chiave, se trapelasse,
-  permetterebbe di chiamare le funzioni `api.*` concesse (non le tabelle). L'alternativa
-  con utente dedicato resta possibile più avanti.
-- **`package.json` alla radice** (`"type": "module"`, necessario per eseguire le
-  Functions nei test). Cloudflare potrebbe eseguire `npm install` prima della build: senza
-  dipendenze è un'operazione vuota.
+**Perché:**
+- è l'unica opzione con una credenziale segreta **e** a privilegi minimi;
+- toglie di mezzo il Data API per i dati applicativi;
+- isola i moduli anche nelle credenziali;
+- è testabile per intero in locale.
 
-## Rischi residui
+Il prototipo dei privilegi è verificato su Supabase locale reale (fixture, test 4).
 
-1. **Migration mai eseguite.** `20261202090000_foundations.sql` e la bozza dei moduli non
-   sono state eseguite su nessun PostgreSQL (manca un database locale). Errori di sintassi
-   o di permessi sono possibili. Esempi:
-   - le `alter default privileges` per schema;
-   - la proprietà delle funzioni assegnata a ruoli `NOLOGIN`, che richiede che il ruolo
-     della migration ne sia membro.
+**Costi:**
+- un driver come dipendenza di produzione;
+- il flag `nodejs_compat`;
+- il limite di Hyperdrive Free (100.000 query al giorno), da stimare sugli analytics.
 
-   Vanno eseguite e testate in locale prima di qualunque uso remoto.
-2. **Anteprime pubbliche.** Dopo il push, `/api/health` sarà raggiungibile da chiunque
-   conosca l'URL di un'anteprima, finché Access non è attivo. Non espone nulla, ma rende
-   visibile che esiste un'API.
-3. **Nessuna limitazione di frequenza attiva.** Oggi non c'è nulla da abusare (nessun
-   modulo acceso), ma va decisa prima di accendere sondaggio o contributi. Le regole di
-   Cloudflare richiedono il dominio personalizzato.
-4. **Iscrizioni Supabase Auth aperte**, se non sono già state chiuse in dashboard: vedi le
-   operazioni manuali.
-5. **Riconoscimento delle chiavi.** `config.js` riconosce le chiavi dal prefisso o dal
-   ruolo dentro il JWT. Un formato futuro di Supabase verrebbe rifiutato
-   («unrecognized»): sicuro, ma da aggiornare.
-6. **Commenti con nomi interni.** I commenti nei file pubblicati citano nomi di documenti
-   interni. È un rischio minimo, già segnalato.
+**L'adapter non è stato modificato**, come richiesto; serve la tua approvazione.
 
-## Da approvare prima della prossima fase
+## 4. Test effettivamente eseguiti
 
-Il dettaglio è in [backend-architecture.md](backend-architecture.md), «Decisioni da
-approvare»:
+**`npm test` (unitari, Node): 36 superati, 0 falliti.** Coprono:
+- configurazione fail-closed (15 casi incoerenti);
+- database ammessi per ambiente;
+- limiti, origine, errori fissi, validazione;
+- API e log;
+- adapter contro un finto Data API (compreso un redirect non seguito);
+- moduli indipendenti;
+- nessun segreto nei file tracciati;
+- build statica senza file del backend.
 
-1. prevenzione dei voti multipli e identificativi temporanei;
-2. tempi di conservazione di voti, recapiti ed eventi;
-3. meccanismo di upload: URL firmati, che richiedono una chiave Storage privilegiata,
-   oppure una policy Storage limitata;
-4. strumenti locali: wrangler; Docker con la Supabase CLI; oppure PGlite;
-5. protezione dagli abusi: rate limiting, Turnstile, contatori in Postgres;
-6. attivazione di Cloudflare Web Analytics e aggiornamento dell'informativa;
-7. Cloudflare Access sulle anteprime, raccomandato prima del push.
+**`npm run test:local` (Supabase locale reale + Wrangler): 15 superati, 0 falliti.**
 
-## Prossimo passo
+| # | Verifica | Esito |
+|---|---|---|
+| 1 | Migration da database pulito, due volte, schema e privilegi predefiniti identici | ✔ |
+| 2a | Nessun privilegio di `anon`/`authenticated`/`PUBLIC` su tabelle, viste, sequenze nostre | ✔ |
+| 2b | Nessun `CREATE` su `api`/`public`; `USAGE` su `api` solo ad `anon` | ✔ |
+| 2c | `anon` esegue solo `api.ping()`; `authenticated` e `PUBLIC` nulla | ✔ |
+| 2d | Privilegi predefiniti: oggetti creati dopo da `postgres` chiusi ad `anon`, `authenticated`, `PUBLIC` | ✔ |
+| 2e | Nessuna SECURITY DEFINER senza `search_path` in `api` | ✔ |
+| 3a | Data API con publishable key e JWT `anon`: raggiungibile **solo** `api.ping()`. **È la prova che l'architettura A è aggirabile** | ✔ (vulnerabilità documentata) |
+| 3b | Schemi non esposti (`public`, `auth`, `storage`, privati) rifiutati | ✔ |
+| 3c | Iscrizione e accesso anonimo rifiutati | ✔ |
+| 3d | Storage: nessun bucket visibile o creabile con la chiave pubblica | ✔ |
+| 3e | GraphQL non rivela tabelle | ✔ |
+| 4 | Ruolo backend dedicato: esegue solo la sua funzione. Negati: tabella, scrittura, `api.ping`, creare oggetti, `SET ROLE` (owner, anon, postgres), `auth.users`, `storage.objects`. Owner senza login; password sbagliata rifiutata; `anon` e `authenticated` (SQL e Data API) non raggiungono né funzione né dati | ✔ |
+| W1 | Wrangler (workerd) + Supabase locale: `/api/health`, adapter end-to-end (`api.ping()` → `ok`), 404 JSON, sito statico; Wrangler non stampa la chiave | ✔ |
+| W2 | Wrangler: secret key e `service_role` rifiutate → tutto spento, health invariato, chiavi non stampate | ✔ |
+| W3 | Wrangler: `/api/health` invariato con il database irraggiungibile | ✔ |
 
-Esamina questo report e i documenti. Se va bene:
+**Altre verifiche:**
+- **Bundle:** le Functions compilano con Wrangler (23,7 KB).
+- **Credenziali:** nessuna delle 7 credenziali locali compare nei file del repository
+  (controllo in memoria).
 
-1. fai le operazioni manuali di Cloudflare (`MV_ENV`, compatibility date, Access);
-2. poi il push di `duomo-2026`, che resta fermo finché non lo autorizzi.
+**Correzioni fatte grazie a questi test:**
+1. **`redirect` dell'adapter.** Nel runtime Cloudflare `fetch(..., { redirect: "error" })`
+   fa fallire ogni chiamata. Ora l'adapter usa `"manual"` e tratta ogni 3xx come errore;
+   aggiunto un test.
+2. **Database per ambiente nel codice:**
+   - `development` solo locale;
+   - `preview` solo staging, `production` solo produzione, con elenchi vuoti: oggi nessun
+     database ospitato è raggiungibile da alcun ambiente.
+
+## 5. Test non eseguiti e blocker
+
+- **Hyperdrive e driver Postgres:** non provati. Richiedono l'approvazione della
+  raccomandazione: una dipendenza nuova e un prototipo.
+- **Runtime Cloudflare remoto:** deployment di anteprima e scheda Functions non verificati.
+  Il blocker è il push, che non è autorizzato.
+- **Comportamento di `wrangler.toml` su Pages** (campi in sola lettura, valori di
+  Preview): da verificare al primo deployment.
+- **Pooler di Supabase in modalità transazione:** non disponibile in locale nello stesso
+  modo.
+- **Cloudflare Access e rate limiting al bordo:** non configurati; il secondo richiede il
+  dominio.
+- **Turnstile:** non approvato.
+
+## 6. Rischi residui
+
+1. **Architettura attuale aggirabile.** Oggi solo `api.ping()`, innocua; ma nessun modulo
+   va acceso su questa architettura (A).
+2. **Anteprime pubbliche senza Access.** `/api/health` sarà visibile a chi conosce l'URL.
+   Non rivela nulla e tutto è spento.
+3. **Privilegi predefiniti della piattaforma in `public`** (oggetti di `supabase_admin`
+   aperti ad `anon`/`authenticated`). Regola: nulla di nostro in `public`, e `public` non
+   esposto.
+4. **Limite giornaliero di Hyperdrive Free.** Se superato, le operazioni falliscono fino a
+   mezzanotte UTC. Va stimato prima di instradare gli analytics.
+5. **`wrangler.toml` come fonte di verità** cambia il comportamento della dashboard per le
+   anteprime. Il branch `production` resta sulla dashboard: due fonti di verità finché il
+   file non vi arriva.
+6. **Server Node leggero** (`scripts/dev-api.mjs`): resta per i test unitari, ma non è il
+   runtime Cloudflare. La verifica autorevole è Wrangler, ora disponibile.
+7. **Hash del client Docker** registrato al primo download (download.docker.com non
+   pubblica checksum).
+8. **Versioni fissate degli strumenti** (Wrangler, Supabase CLI) da aggiornare di
+   proposito. La CLI segnala già la 3.5.0.
+
+## 7. Proposta tecnica per il sondaggio
+
+Dettaglio in [backend-poll-proposal.md](backend-poll-proposal.md). In breve:
+
+- **Deduplicazione:** un token casuale in un cookie strettamente funzionale (`HttpOnly`,
+  `SameSite=Strict`, solo `/api/participation`, scade con il sondaggio). Nel database va
+  solo un HMAC con un pepper segreto, mai il token in chiaro. Limite accettato: chi
+  cancella i cookie può rivotare.
+- **Esclusi:** IP, fingerprint, account.
+- **Bot:** Turnstile sul voto, se approvato.
+- **Rate limiting:** regola Cloudflare quando ci sarà il dominio; tetto di voti al minuto
+  nel database, senza IP.
+- **Integrità:** indice unico `(sondaggio, chiave)`, `on conflict do nothing`, conteggi
+  aggregati nella stessa transazione.
+- **Statistica:** campione spontaneo, non rappresentativo. Percentuali solo oltre una
+  soglia minima, nessuna scomposizione.
+- **Dati:** `votes(poll_id, choice, cast_on giorno, dedupe_key)`; risultati
+  esclusivamente aggregati.
+
+## 8. Operazioni manuali ancora necessarie
+
+Dettaglio in [backend-manual-operations.md](backend-manual-operations.md).
+
+**Cloudflare:**
+- **Production:** compatibility date `2026-11-27` e `MV_ENV=production` nella dashboard,
+  per il branch `production` che non ha `wrangler.toml`.
+- **Cloudflare Access** sulle anteprime prima del push (raccomandato).
+- **Dopo il push:** controlli su `/api/health` e sulla scheda Functions.
+
+**Supabase:**
+- nessuna modifica ora;
+- esposizione degli schemi da decidere insieme all'autenticazione;
+- leggere la nota di Supabase sui ripristini oltre 90 giorni.
+
+**Decisioni da prendere:**
+- autenticazione (E o D);
+- sondaggio: deduplica, Turnstile, soglia;
+- Access, Web Analytics;
+- strategia di backup.
