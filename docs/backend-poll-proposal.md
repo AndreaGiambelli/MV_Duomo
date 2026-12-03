@@ -89,8 +89,8 @@ voto risponde «already_voted» con la risposta originale. Il voto non si modifi
   richiesta e una query), ritentativi, richieste non valide che arrivano alle Functions e
   gli altri moduli quando saranno attivi. Il tetto **non garantisce** il rispetto della
   quota; serve un limite al bordo (sotto).
-- **Saturazione, lato visitatore:** messaggio «In questo momento arrivano molte risposte.
-  Riprova tra un minuto: la tua scelta è ancora selezionata.»; la risposta scelta resta
+- **Saturazione, lato visitatore:** messaggio «Stiamo ricevendo molte risposte. Riprova
+  tra un minuto.»; la risposta scelta resta
   selezionata, il pulsante resta attivo, nessun cookie e nessuna conferma; il nuovo invio
   usa la stessa `submission` ed è idempotente (test nel browser B7).
 - **Rischio del tetto globale:** chi vota in massa (cookie cancellati a ogni richiesta) può

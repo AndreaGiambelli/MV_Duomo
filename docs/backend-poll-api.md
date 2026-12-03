@@ -136,6 +136,17 @@ Qualunque valore mancante o incoerente: il solo modulo risponde `disabled`; nei 
 ## Frontend
 
 `js/participation-service.js`, `createRemoteAdapter()`: le stesse cinque operazioni degli
-altri adapter. Si attiva con `PARTICIPATION_CONFIG.mode = "live"` (non impostato) oppure,
-**solo su un indirizzo locale**, con `?poll=live`. Online i parametri non contano
-(verificato da `render/check-modes.mjs`, 20 combinazioni).
+altri adapter. Si attiva solo con `PARTICIPATION_CONFIG.mode = "live"`, che scrive il
+**build** (`MV_POLL_MODE=live python3 scripts/build.py`; rifiutato sul branch
+`production`). Nessun parametro URL lo attiva (`?poll=live` non esiste più). La verifica
+anti-bot chiede un token nuovo a ogni tentativo (`getVerification`), come servirà con
+Turnstile.
+
+## Ambiente e interruttore
+
+Ogni chiamata al database porta `MV_ENV` come primo argomento; la funzione SQL lo
+confronta con il marcatore protetto del database (`participation.settings`) prima di
+leggere o scrivere qualunque dato. Se manca, è diverso, o l'interruttore amministrativo
+è spento, l'API risponde `503 disabled` (nei log `participation_blocked` con il codice
+`environment_missing`, `environment_mismatch` o `suspended`), senza cookie né risultati.
+Dettagli: [backend-staging-guide.md](backend-staging-guide.md), § 3.

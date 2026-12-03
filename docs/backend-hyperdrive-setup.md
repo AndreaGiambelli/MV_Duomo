@@ -139,6 +139,11 @@ cronologia della shell): *Storage & Databases → Hyperdrive → Create configur
 | **Caching** | **disattivato** | **disattivato** | **disattivato** |
 | Origin connection limit (se disponibile) | 5 | 3 | 3 |
 
+Il limite di connessioni di Hyperdrive verso l'origine è **soft** (la documentazione
+avverte che può essere superato occasionalmente). Il limite duro è il `CONNECTION LIMIT`
+del ruolo in PostgreSQL (6 per Participation): oltre, la connessione è rifiutata e il
+backend risponde 503, senza scritture parziali.
+
 **In alternativa, da Wrangler** (`devtools/node_modules/.bin/wrangler`, dopo
 `wrangler login`): `wrangler hyperdrive create mv-participation --caching-disabled
 --origin-host … --origin-port 5432 --database postgres --origin-user …

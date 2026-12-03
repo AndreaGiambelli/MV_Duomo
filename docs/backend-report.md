@@ -1,5 +1,67 @@
 # Backend — report
 
+## Staging Isolation & Readiness (4 dicembre 2026)
+
+Commit **locali** su `duomo-2026`, **non pushati**. Nessuna operazione remota, nessuna
+dashboard toccata, `production` e `master` invariati.
+
+### Fatto
+
+| # | Richiesta | Implementazione | Verifica |
+|---|---|---|---|
+| 1 | Marcatore d'ambiente protetto | migration `20261204090000_participation_environment.sql`: tabella `participation.settings` (una riga, nessun default, tre valori, solo l'owner scrive); `poll_state`/`cast_vote` ricevono l'ambiente atteso e lo controllano **per primo**; vecchie funzioni eliminate; una query per richiesta | E1–E3, E6 (database), W10 (HTTP, nei due sensi), unitari |
+| 2 | Dati sintetici | trigger su `votes` e `daily_totals`: sintetici forzati in development/staging, rifiutati in production; aggregati con il flag | E5, R4 |
+| 3 | Interruttore amministrativo | `operations_enabled` nel database, controllato a ogni query (anche connessioni già aperte); il backend non può riattivarlo; distinto da `polls.closed`; `migrate.sh --enable/--disable` | E4, W11, M5 |
+| 4 | Credenziali | `scripts/remote/migrate.sh`: prompt nascosto, `PGPASSWORD` passato per nome, nessuna stringa di connessione, nessun `supabase link`, controllo dell'identità (ref, ambiente dichiarato, conferma), una transazione per migration, marcatore dichiarato con interruttore spento, `\password` per il solo ruolo Participation; produzione rifiutata | M1–M7 (solo in locale) |
+| 5 | Hyperdrive | documentati il limite soft (5) e quello duro (6 nel ruolo), la verifica TLS (`pg_stat_ssl`), il test remoto moderato | — (remoto) |
+| 6 | Pages | anteprime senza database per default; staging solo con un commit e impostazioni esplicite; modalità live **solo dal build** (`MV_POLL_MODE=live`, rifiutata su `production`), `?poll=live` eliminato; branch control; Access su entrambi gli URL; fail closed per l'API | build-mode (4 test), B4 |
+| 7 | Wrangler 3.114.17 | installato in `.tools/wrangler3` (ignorato da git); build con entrambe le versioni; **il bundle di Wrangler 3 eseguito in workerd** contro il database locale | guida staging § 8 |
+| 8 | Testi | modificati sotto soglia, saturazione e verifica fallita; il form resta intatto e il nuovo tentativo chiede un token nuovo (compatibile con Turnstile) | B5 (`?bot=flaky`), B7 |
+
+**Interpretazione da confermare:** per «Risultati sotto soglia» ho sostituito solo la
+seconda frase e mantenuto «La raccolta delle risposte è iniziata.», che soddisfa il
+requisito originale di comunicare l'avvio della raccolta. Se intendevi l'intero messaggio,
+basta togliere la prima frase.
+
+### Wrangler 3 contro 4 (sintesi)
+
+Wrangler 3.114.17 **senza** `nodejs_compat` fallisce esattamente come il deployment
+`6b9d75e`; con il flag produce 328 KB e lascia al runtime più moduli Node nativi
+(`crypto`, `net`, `util`) rispetto ai 304 KB del 4. Il bundle di Wrangler 3 in workerd
+locale: stato, voto, cookie, retry idempotente, «already_voted», risultati, sintetici,
+nessun errore. Resta da vedere solo il runtime remoto.
+
+### Test
+
+| Suite | Esito |
+|---|---|
+| `npm test` | **69/69** (marcatore e staging lato API, build-mode) |
+| `npm run test:local` | **63/63** (E1–E6, W10–W11, M1–M7 nuovi) |
+| `npm run test:browser` | **7/7** |
+| `render/check-modes.mjs` | ok, 20 combinazioni pubbliche |
+
+### Rischi residui
+
+1. **Runtime remoto non ancora provato:** il bundle di Wrangler 3 è verificato in workerd
+   locale, non sul runtime di Cloudflare con Hyperdrive vero (TLS, pool, IPv6).
+2. **Il marcatore non sostituisce le credenziali:** chi avesse le credenziali di un ruolo
+   di produzione e un Worker configurato `production` raggiungerebbe la produzione. La
+   separazione vera resta nei progetti, nelle password e nei binding separati.
+3. **Un solo ambiente Preview:** i binding di staging, una volta attivati, valgono per ogni
+   anteprima; mitigato dal branch control (solo `duomo-2026`) e da Access.
+4. **Vecchie anteprime:** restano raggiungibili con la loro configurazione; l'interruttore
+   nel database le blocca, ma vanno eliminate quando non servono.
+5. **Connessioni già aperte:** `NOLOGIN` e cambio password non le chiudono; servono
+   l'interruttore, la revoca dei privilegi o `pg_terminate_backend` (guida § 10).
+6. **Il limite di Hyperdrive è soft:** il limite duro è nel ruolo PostgreSQL (6): oltre,
+   503 puliti, senza scritture parziali.
+7. **Quote condivise** tra staging e produzione; fail closed per l'API.
+8. **`.remote-projects`** deve restare fuori da git (verificato: ignorato).
+9. I file `render/.tmp-*.mjs` non tracciati, di provenienza incerta, sono lasciati dove
+   sono, come richiesto.
+
+---
+
 ## Deployment checkpoint (3 dicembre 2026)
 
 **Fase A.** Revisione dei 6 commit non pubblicati superata: nessuna credenziale nella

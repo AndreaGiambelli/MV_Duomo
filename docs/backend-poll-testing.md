@@ -25,13 +25,16 @@ ignorato da git).
 
 | Che cosa | URL |
 |---|---|
-| **Articolo con il sondaggio vero** | http://127.0.0.1:8788/le-luci-in-duomo/?poll=live#riaccendere |
+| **Articolo con il sondaggio vero** (build live di `poll:dev`) | http://127.0.0.1:8788/le-luci-in-duomo/#riaccendere |
 | Articolo in modalità demo (simulata, come prima) | http://127.0.0.1:8788/le-luci-in-duomo/ |
-| Verifica anti-bot simulata, esito positivo | http://127.0.0.1:8788/le-luci-in-duomo/?poll=live&bot=dev (richiede `PARTICIPATION_BOT_CHECK=dev` in `.dev.vars`) |
-| Stesso, esito negativo | `…?poll=live&bot=fail` |
+| Verifica anti-bot simulata, esito positivo | http://127.0.0.1:8788/le-luci-in-duomo/?bot=dev (richiede `PARTICIPATION_BOT_CHECK=dev` in `.dev.vars`) |
+| Stesso, esito negativo | `…/?bot=fail` |
+| Fallisce una volta, poi riesce (prova del nuovo tentativo) | `…/?bot=flaky` |
+| Modalità demo (simulata) | un altro server, sui sorgenti (nessun build, `dist/` di `poll:dev` resta live): `python3 serve.py`, poi http://127.0.0.1:8743/articolo.html |
 | Da telefono sulla rete di casa | `http://<IP del Mac>:8788/…` non funziona: `poll:dev` ascolta solo su 127.0.0.1. Per il telefono usare la vista mobile del browser |
 
-`?poll=live` e `?bot=` funzionano solo su indirizzi locali: online sono ignorati.
+La modalità live la decide il build (`MV_POLL_MODE=live`, impostato da `poll:dev`), non
+l'URL. `?bot=` funziona solo su indirizzi locali: online è ignorato.
 
 ## Dati di prova
 
@@ -53,7 +56,7 @@ Cookies → 127.0.0.1) o usare una finestra privata.
 
 ## Percorso consigliato
 
-1. `npm run poll:reset`, poi apri l'articolo con `?poll=live` e scorri fino al sondaggio.
+1. `npm run poll:reset`, poi apri l'articolo e scorri fino al sondaggio.
    - Strumenti per sviluppatori, scheda **Network**: nessuna richiesta a `/api/…` finché
      non ti avvicini alla sezione; poi una sola `GET /api/participation/poll`.
    - **Application → Cookies**: nessun cookie.
@@ -77,7 +80,7 @@ Cookies → 127.0.0.1) o usare una finestra privata.
    - **sondaggio chiuso**: `docker exec -i supabase_db_mv-duomo psql -U postgres -c "update participation.polls set closed = true where id = 'riaccendere-2026';"` (dopo `source scripts/local-env/env.sh`), ricarica: «Il sondaggio è chiuso.» con i risultati se ci sono; riaprilo con `closed = false`;
    - **funzionalità spenta**: in `.dev.vars` togli `participation` da `MV_FEATURES`,
      riavvia `poll:dev`: «Il sondaggio aprirà a breve.»
-7. Modalità demo (senza `?poll=live`): scenari come prima (`?scenario=gia-votato`, …), con
+7. Modalità demo (build normale, server separato): scenari come prima (`?scenario=gia-votato`, …), con
    il badge «Prototipo»; nessuna richiesta all'API.
 
 ## Spegnimento
@@ -102,13 +105,13 @@ introduzione, domanda, risposte, pulsanti, nota e design sono invariati.
 |---|---|---|
 | Conferma del voto (titolo) | «Grazie per aver risposto.» | esistente |
 | Conferma sotto soglia | «La tua risposta: <risposta>» | nuovo |
-| Risultati sotto soglia | «La raccolta delle risposte è iniziata. I risultati saranno visibili dopo le prime 20 risposte.» | nuovo, riformulato senza «persone» |
+| Risultati sotto soglia | «La raccolta delle risposte è iniziata. I risultati saranno visibili dopo aver raccolto almeno 20 risposte.» | **modificato il 4 dicembre** (mantenuta la prima frase) |
 | Già partecipato (titolo) | «Hai già espresso la tua opinione.» | **modificato** (era «Hai già risposto a questo sondaggio.») |
 | Totale | «N risposte raccolte.» / «1 risposta raccolta.» | **modificato** (era «Hanno risposto N persone.») |
 | Errore temporaneo | «Non è stato possibile registrare la risposta in questo momento. Riprova tra qualche istante.» | nuovo |
-| Saturazione (rate limiting) | «In questo momento arrivano molte risposte. Riprova tra un minuto: la tua scelta è ancora selezionata.» | nuovo |
+| Saturazione (rate limiting) | «Stiamo ricevendo molte risposte. Riprova tra un minuto.» | **modificato il 4 dicembre** |
 | Sondaggio chiuso | «Il sondaggio è chiuso.» | nuovo |
-| Verifica fallita | «Non è stato possibile verificare l’invio. Ricarica la pagina e riprova.» | nuovo |
+| Verifica fallita | «Non è stato possibile verificare l’invio. Riprova.» (il form resta com'era; il nuovo tentativo chiede un token nuovo) | **modificato il 4 dicembre** |
 | Non ancora aperto / spento | «Il sondaggio aprirà a breve.» | esistente |
 | Servizio non disponibile | «Il servizio non è disponibile in questo momento. Riprova più tardi.» | esistente |
 | Rete | «Non è stato possibile inviare. Controlla la connessione e riprova.» | esistente |
