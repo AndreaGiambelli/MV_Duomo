@@ -26,6 +26,14 @@ Then it checks that every local address used by the page, the scripts and
 the SVG exists in dist/, and that nothing private slipped in.
 
 To try it locally:  python3 scripts/preview.py dist
+
+The poll's mode is a build setting, never a URL parameter:
+    MV_POLL_MODE=live python3 scripts/build.py
+writes mode "live" into the published js/participation-config.js (the real
+poll API). Unset: the file is copied as is ("auto": demo locally, disabled
+online). Refused on Cloudflare Pages' production branch, and on any Pages
+build that doesn't say which branch it is: production can't turn live by
+accident (docs/backend-staging-guide.md).
 """
 
 import hashlib
@@ -106,8 +114,23 @@ def files_to_publish():
     return pairs
 
 
-def asset_version(pairs):
+POLL_MODES = ("", "live")
+
+
+def poll_mode():
+    mode = os.environ.get("MV_POLL_MODE", "")
+    if mode not in POLL_MODES:
+        sys.exit(f"MV_POLL_MODE: unknown value {mode!r} (allowed: live, or unset)")
+    if mode == "live" and os.environ.get("CF_PAGES") == "1":
+        branch = os.environ.get("CF_PAGES_BRANCH", "")
+        if branch in ("", "production"):
+            sys.exit("MV_POLL_MODE=live is refused on the production branch (or an unknown one)")
+    return mode
+
+
+def asset_version(pairs, mode=""):
     h = hashlib.sha256()
+    h.update(f"poll-mode:{mode}".encode())
     for src, _ in pairs:
         h.update(src.encode())
         h.update(open(os.path.join(ROOT, src), "rb").read())
@@ -132,7 +155,8 @@ def main():
     for src, _ in pairs:
         if not os.path.isfile(os.path.join(ROOT, src)):
             sys.exit(f"missing: {src}")
-    version = asset_version(pairs)
+    mode = poll_mode()
+    version = asset_version(pairs, mode)
 
     if os.path.isdir(DIST):
         shutil.rmtree(DIST)
@@ -163,6 +187,15 @@ def main():
         path = os.path.join(OUT, "informative", name)
         text = open(path, encoding="utf-8").read().replace('href="../articolo.html"', 'href="../"')
         open(path, "w", encoding="utf-8").write(text)
+
+    # the poll's mode, decided here and only here
+    if mode == "live":
+        config = os.path.join(OUT, "js/participation-config.js")
+        text = open(config, encoding="utf-8").read()
+        if text.count('  mode: "auto",') != 1:
+            sys.exit('js/participation-config.js: mode: "auto" not found exactly once')
+        open(config, "w", encoding="utf-8").write(text.replace('  mode: "auto",', '  mode: "live", // MV_POLL_MODE=live at build time', 1))
+        print("poll: live (real API)")
 
     write_root_files()
     check(version)

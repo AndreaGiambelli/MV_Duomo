@@ -231,7 +231,10 @@
     };
   }
 
-  function createRemoteAdapter(config, { verification } = {}) {
+  // getVerification: called before every attempt to vote, for a fresh
+  // bot-check token (Turnstile tokens are single-use: a retry needs a new
+  // one). None by default: the check is off.
+  function createRemoteAdapter(config, { getVerification } = {}) {
     const base = (config && config.endpoint) || "/api/participation";
     let submission = null; // one per page, for every retry of the vote
     let known = null; // results already received, to save a request
@@ -291,6 +294,7 @@
         if (!CHOICES.includes(choice)) throw new ParticipationError("rejected", "Risposta non valida.");
         submission = submission || randomId();
         const body = { choice, submission };
+        const verification = getVerification ? await getVerification() : undefined;
         if (verification) body.verification = verification;
         const data = await call(
           "/vote",
@@ -319,10 +323,12 @@
   // is "disabled" unless the config says "live": no URL parameter, and not
   // even mode: "demo" in the config, can turn the simulation on there.
   //
-  // Locally, ?poll=live talks to the real local backend (wrangler pages dev,
-  // docs/backend-poll-testing.md) instead of the demo; with it, ?bot=dev or
-  // ?bot=fail send the local stand-in of the bot check. Published pages
-  // never see these parameters (LuciEnv.params is empty there).
+  // "live" comes only from the configuration, which the build writes
+  // (MV_POLL_MODE=live, scripts/build.py): no URL parameter turns the real
+  // poll on. On a local address only, with the live build, ?bot=dev,
+  // ?bot=fail or ?bot=flaky (fails once, then passes) send the local
+  // stand-in of the bot check; published pages never see URL parameters
+  // (LuciEnv.params is empty there).
   const env = window.LuciEnv || { local: false, params: new URLSearchParams() };
 
   function resolveMode(config) {
@@ -331,8 +337,17 @@
       if (mode === "demo") console.warn("[partecipazione] la modalità demo esiste solo in locale: invii disattivati");
       return mode === "live" ? "live" : "disabled";
     }
-    if (env.params.get("poll") === "live") return "live";
     return mode === "auto" ? "demo" : mode;
+  }
+
+  function localBotStandIn(bot) {
+    if (bot === "dev") return async () => "dev-pass";
+    if (bot === "fail") return async () => "dev-fail";
+    if (bot === "flaky") {
+      let attempts = 0;
+      return async () => (attempts++ === 0 ? "dev-fail" : "dev-pass");
+    }
+    return undefined;
   }
 
   function createService(config) {
@@ -342,9 +357,7 @@
       return createMockAdapter(scenario);
     }
     if (mode === "live") {
-      const bot = env.local ? env.params.get("bot") : null;
-      const verification = bot === "dev" ? "dev-pass" : bot === "fail" ? "dev-fail" : undefined;
-      return createRemoteAdapter(config, { verification });
+      return createRemoteAdapter(config, { getVerification: localBotStandIn(env.local ? env.params.get("bot") : null) });
     }
     return createDisabledAdapter();
   }

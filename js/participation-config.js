@@ -18,9 +18,10 @@
 //   "disabled" -- public page without a backend: the sections are there,
 //                 sending is off, no results are shown.
 //   "live"     -- the real poll API (/api/participation, or endpoint).
-//                 Not set anywhere yet: the published page stays
-//                 "disabled" until the poll is switched on. Locally,
-//                 ?poll=live gives the same without changing this file.
+//                 Never written here by hand: the build sets it
+//                 (MV_POLL_MODE=live python3 scripts/build.py), and
+//                 refuses to on the production branch. No URL parameter
+//                 can turn it on.
 window.PARTICIPATION_CONFIG = {
   mode: "auto",
   // the "Prototipo · scenario" switcher at the bottom left, in demo mode only

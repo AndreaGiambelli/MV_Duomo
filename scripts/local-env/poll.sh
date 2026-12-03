@@ -49,10 +49,11 @@ case "${1:-}" in
     scripts/local-env/provision-local-roles.sh
     # shellcheck disable=SC1091
     source .env.hyperdrive.local
-    python3 scripts/build.py | tail -1
+    # the real poll: decided by the build, not by the URL
+    MV_POLL_MODE=live python3 scripts/build.py | tail -2
     echo
-    echo "  article, real local poll:  http://127.0.0.1:${PORT}/le-luci-in-duomo/?poll=live"
-    echo "  article, demo (simulated): http://127.0.0.1:${PORT}/le-luci-in-duomo/"
+    echo "  article with the real local poll: http://127.0.0.1:${PORT}/le-luci-in-duomo/#riaccendere"
+    echo "  (the demo: python3 scripts/build.py && python3 serve.py, a separate server)"
     echo "  stop: Ctrl+C"
     echo
     exec wrangler pages dev dist --port "$PORT" --ip 127.0.0.1

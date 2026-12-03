@@ -31,12 +31,15 @@ export const connectionEnv = (passwords, { port = 54322 } = {}) =>
     ])
   );
 
-// vars: written to the copy's .dev.vars; withSite: the built site in dist/
-export async function startWrangler(vars, hyperdriveEnv, { withSite = false } = {}) {
+// vars: written to the copy's .dev.vars; withSite: the built site in dist/;
+// siteDir: another built site instead
+export async function startWrangler(vars, hyperdriveEnv, { withSite = false, siteDir = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "mv-poll-"));
   dirs.push(dir);
   for (const part of ["functions", "backend", "wrangler.toml", "package.json", "node_modules"]) cpSync(join(ROOT, part), join(dir, part), { recursive: true });
-  if (withSite) {
+  if (siteDir) {
+    cpSync(siteDir, join(dir, "dist"), { recursive: true });
+  } else if (withSite) {
     if (!existsSync(join(ROOT, "dist/le-luci-in-duomo/index.html"))) throw new Error("build the site first: python3 scripts/build.py");
     cpSync(join(ROOT, "dist"), join(dir, "dist"), { recursive: true });
   } else {

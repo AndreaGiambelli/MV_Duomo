@@ -25,11 +25,11 @@
     rejected: "Qualcosa non va nei dati inviati. Controlla e riprova.",
     // the live poll (texts to approve: docs/backend-poll-testing.md)
     temporary: "Non è stato possibile registrare la risposta in questo momento. Riprova tra qualche istante.",
-    busy: "In questo momento arrivano molte risposte. Riprova tra un minuto: la tua scelta è ancora selezionata.",
+    busy: "Stiamo ricevendo molte risposte. Riprova tra un minuto.",
     closed: "Il sondaggio è chiuso.",
-    verification: "Non è stato possibile verificare l’invio. Ricarica la pagina e riprova.",
+    verification: "Non è stato possibile verificare l’invio. Riprova.",
   };
-  const BELOW_THRESHOLD = "La raccolta delle risposte è iniziata. I risultati saranno visibili dopo le prime 20 risposte.";
+  const BELOW_THRESHOLD = "La raccolta delle risposte è iniziata. I risultati saranno visibili dopo aver raccolto almeno 20 risposte.";
   // responses collected, not people: the same browser may answer again
   // once its cookie has expired (docs/backend-poll-proposal.md)
   const ALREADY_ANSWERED = "Hai già espresso la tua opinione.";

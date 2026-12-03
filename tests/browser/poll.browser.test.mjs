@@ -10,7 +10,9 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, cpSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { chromium } from "../../render/node_modules/playwright/index.mjs";
 import { ROOT, localStatus, sql, dockerAvailable } from "../local/helpers.js";
@@ -23,7 +25,7 @@ const POLL = "mv-test-browser";
 const PASSWORDS = Object.fromEntries(Object.keys(MODULE_DATABASE).map((m) => [m, randomBytes(18).toString("base64url")]));
 const VARS = { MV_ENV: "development", MV_FEATURES: "participation", PARTICIPATION_PEPPER: randomBytes(32).toString("hex"), PARTICIPATION_POLL_ID: POLL };
 const SHOTS = process.env.POLL_SCREENSHOTS || null; // a folder, to keep screenshots
-let w, browser;
+let w, browser, demoSite;
 const requests = [];
 
 before(async () => {
@@ -31,6 +33,16 @@ before(async () => {
   for (const [m, { role }] of Object.entries(MODULE_DATABASE)) sql(`alter role ${role} password '${PASSWORDS[m]}';`);
   sql(`delete from participation.polls where id = '${POLL}';
        insert into participation.polls (id, choices) values ('${POLL}', array['permanente','occasioni','no','indeciso']);`);
+  sql(`set role mv_participation_owner;
+       insert into participation.settings (singleton, environment, operations_enabled) values (true, 'development', true)
+       on conflict (singleton) do update set environment = 'development', operations_enabled = true;`);
+  // two builds: the demo (as committed) and the live one (MV_POLL_MODE=live)
+  const plain = spawnSync("python3", ["scripts/build.py"], { cwd: ROOT, encoding: "utf8", env: { ...process.env, MV_POLL_MODE: "" } });
+  assert.equal(plain.status, 0, plain.stderr);
+  demoSite = mkdtempSync(join(tmpdir(), "mv-demo-site-"));
+  cpSync(join(ROOT, "dist"), demoSite, { recursive: true });
+  const live = spawnSync("python3", ["scripts/build.py"], { cwd: ROOT, encoding: "utf8", env: { ...process.env, MV_POLL_MODE: "live" } });
+  assert.equal(live.status, 0, live.stderr);
   w = await startWrangler(VARS, connectionEnv(PASSWORDS), { withSite: true });
   browser = await chromium.launch({ channel: process.env.PW_CHANNEL ?? "chrome" });
   if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -39,6 +51,7 @@ after(async () => {
   if (browser) await browser.close();
   if (w) await w.stop();
   if (status) sql(`delete from participation.polls where id = '${POLL}';`, { allowError: true });
+  if (demoSite) rmSync(demoSite, { recursive: true, force: true });
   cleanup();
 });
 
@@ -66,7 +79,7 @@ const results = (page) => page.locator("#poll-results");
 const shot = async (page, name) => SHOTS && page.locator("#riaccendere").screenshot({ path: join(SHOTS, `${name}.png`) });
 
 test("B1. desktop: nothing before the poll; vote; confirmation; cookie; come back", { skip, timeout: 120000 }, async () => {
-  const { context, page, api } = await open(w.base, "?poll=live");
+  const { context, page, api } = await open(w.base, "");
   await page.waitForTimeout(1500);
   assert.deepEqual(api, [], "no request to the poll before the reader gets near it");
   assert.deepEqual(await context.cookies(), [], "no cookie on opening the article");
@@ -82,7 +95,7 @@ test("B1. desktop: nothing before the poll; vote; confirmation; cookie; come bac
   await results(page).waitFor({ state: "visible" });
   assert.equal(await page.locator("#poll-results-title").textContent(), "Grazie per aver risposto.");
   const text = await results(page).textContent();
-  assert.match(text, /La raccolta delle risposte è iniziata\. I risultati saranno visibili dopo le prime 20 risposte\./);
+  assert.match(text, /La raccolta delle risposte è iniziata\. I risultati saranno visibili dopo aver raccolto almeno 20 risposte\./);
   assert.match(text, /La tua risposta: Sì, in occasioni speciali\./);
   assert.ok(!/%/.test(text), "no percentages below 20 votes");
   await shot(page, "1-desktop-below-threshold");
@@ -117,7 +130,7 @@ test("B2. phone: above the threshold, percentages and total; no horizontal scrol
        select '${POLL}', decode(md5(random()::text || i) || md5(random()::text || -i), 'hex'),
               (array['permanente','occasioni','no','indeciso'])[1 + (i % 4)], true
          from generate_series(1, 25) i;`);
-  const { context, page } = await open(w.base, "?poll=live", PHONE);
+  const { context, page } = await open(w.base, "", PHONE);
   await reachPoll(page);
   const expected = Number(sql(`select count(*) from participation.votes where poll_id = '${POLL}';`).out) + 1;
   await page.locator('label.poll__option:has(input[value="no"])').click();
@@ -139,7 +152,7 @@ test("B2. phone: above the threshold, percentages and total; no horizontal scrol
 test("B3. closed poll: no form, the results; the vote button gone", { skip, timeout: 120000 }, async () => {
   sql(`update participation.polls set closed = true where id = '${POLL}';`);
   try {
-    const { context, page } = await open(w.base, "?poll=live");
+    const { context, page } = await open(w.base, "");
     await reachPoll(page);
     await results(page).waitFor({ state: "visible" });
     assert.equal(await page.locator("#poll-results-title").textContent(), "Il sondaggio è chiuso.");
@@ -151,26 +164,34 @@ test("B3. closed poll: no form, the results; the vote button gone", { skip, time
   }
 });
 
-test("B4. the demo stays the default locally, and never touches the API", { skip, timeout: 120000 }, async () => {
-  const { context, page, api } = await open(w.base, "");
-  await reachPoll(page, { expectApi: false });
-  await page.waitForTimeout(800);
-  assert.ok((await page.locator("[data-demo-only]:visible").count()) > 0, "demo badge");
-  assert.deepEqual(api, []);
-  await context.close();
+test("B4. the build as committed is the demo locally, never touches the API, and no URL turns it live", { skip, timeout: 120000 }, async () => {
+  const x = await startWrangler(VARS, connectionEnv(PASSWORDS), { siteDir: demoSite });
+  try {
+    for (const query of ["", "?poll=live", "?poll=live&bot=dev", "?mode=live"]) {
+      const { context, page, api } = await open(x.base, query);
+      await reachPoll(page, { expectApi: false });
+      await page.waitForTimeout(800);
+      assert.ok((await page.locator("[data-demo-only]:visible").count()) > 0, `demo badge ${query}`);
+      assert.deepEqual(api, [], query);
+      await context.close();
+    }
+  } finally {
+    await x.stop();
+  }
 });
 
 test("B5. feature off, service down, bot check failing: the right message, never a success", { skip, timeout: 240000 }, async () => {
   const cases = [
     [{ ...VARS, MV_FEATURES: "" }, connectionEnv(PASSWORDS), "", "Il sondaggio aprirà a breve.", null],
     [VARS, connectionEnv(PASSWORDS, { port: 59999 }), "", "Il servizio non è disponibile in questo momento. Riprova più tardi.", null],
-    [{ ...VARS, PARTICIPATION_BOT_CHECK: "dev" }, connectionEnv(PASSWORDS), "&bot=fail", null, "Non è stato possibile verificare l’invio. Ricarica la pagina e riprova."],
-    [{ ...VARS, PARTICIPATION_BOT_CHECK: "dev" }, connectionEnv(PASSWORDS), "&bot=dev", null, "ok"],
+    [{ ...VARS, PARTICIPATION_BOT_CHECK: "dev" }, connectionEnv(PASSWORDS), "?bot=fail", null, "Non è stato possibile verificare l’invio. Riprova."],
+    [{ ...VARS, PARTICIPATION_BOT_CHECK: "dev" }, connectionEnv(PASSWORDS), "?bot=dev", null, "ok"],
+    [{ ...VARS, PARTICIPATION_BOT_CHECK: "dev" }, connectionEnv(PASSWORDS), "?bot=flaky", null, "retry"],
   ];
   for (const [vars, env, extra, closedText, submitText] of cases) {
     const x = await startWrangler(vars, env, { withSite: true });
     try {
-      const { context, page } = await open(x.base, `?poll=live${extra}`);
+      const { context, page } = await open(x.base, extra);
       await reachPoll(page);
       if (closedText) {
         await page.waitForFunction((t) => document.getElementById("poll-hint").textContent === t, closedText);
@@ -181,6 +202,16 @@ test("B5. feature off, service down, bot check failing: the right message, never
         await page.locator("#poll-form button[type=submit]").click();
         if (submitText === "ok") {
           await results(page).waitFor({ state: "visible" });
+        } else if (submitText === "retry") {
+          // the check fails once: the form stays as it was, the answer
+          // selected; the same button again asks for a new token and passes
+          await page.locator("#poll-message").waitFor({ state: "visible" });
+          assert.equal(await page.locator("#poll-message").textContent(), "Non è stato possibile verificare l’invio. Riprova.");
+          assert.equal(await page.locator('input[value="permanente"]').isChecked(), true);
+          assert.equal(await fieldsetDisabled(page), false);
+          await page.locator("#poll-form button[type=submit]").click();
+          await results(page).waitFor({ state: "visible" });
+          assert.equal(await page.locator("#poll-results-title").textContent(), "Grazie per aver risposto.");
         } else {
           await page.locator("#poll-message").waitFor({ state: "visible" });
           assert.equal(await page.locator("#poll-message").textContent(), submitText);
@@ -204,7 +235,7 @@ test("B7. write cap reached: a clear message, the answer still selected, a safe 
        insert into participation.vote_rate (poll_id, minute, votes) values ('${POLL}', date_trunc('minute', now()) + interval '1 minute', 60)
        on conflict (poll_id, minute) do update set votes = 60;`);
   const before = rows();
-  const { context, page, api } = await open(w.base, "?poll=live", PHONE);
+  const { context, page, api } = await open(w.base, "", PHONE);
   const submissions = [];
   page.on("request", (r) => r.method() === "POST" && r.url().endsWith("/api/participation/vote") && submissions.push(JSON.parse(r.postData()).submission));
   try {
@@ -212,7 +243,7 @@ test("B7. write cap reached: a clear message, the answer still selected, a safe 
     await page.locator('label.poll__option:has(input[value="indeciso"])').click();
     await page.locator("#poll-form button[type=submit]").click();
     await page.locator("#poll-message").waitFor({ state: "visible" });
-    assert.equal(await page.locator("#poll-message").textContent(), "In questo momento arrivano molte risposte. Riprova tra un minuto: la tua scelta è ancora selezionata.");
+    assert.equal(await page.locator("#poll-message").textContent(), "Stiamo ricevendo molte risposte. Riprova tra un minuto.");
     assert.equal(await page.locator('input[value="indeciso"]').isChecked(), true, "the answer is not lost");
     assert.equal(await fieldsetDisabled(page), false);
     assert.equal(await page.locator("#poll-form button[type=submit]").isEnabled(), true);
