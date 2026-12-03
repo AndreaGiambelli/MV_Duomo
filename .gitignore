@@ -20,3 +20,5 @@ node_modules/
 
 # remote project refs for scripts/remote/migrate.sh (not secret, kept local)
 .remote-projects
+# the staging project's CA certificate (public, per project)
+.remote-certs/

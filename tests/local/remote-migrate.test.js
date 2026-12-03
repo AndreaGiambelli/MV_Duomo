@@ -1,11 +1,13 @@
-// scripts/remote/migrate.sh, exercised against the local container only:
-// atomic and idempotent application, refusals, the identity checks. No
-// test here connects to anything remote: the staging cases stop before.
+// scripts/remote/migrate.sh, exercised against the local container (M*):
+// atomic and idempotent application, refusals, the identity checks; and its
+// remote path against a stand-in for the Docker CLI (R*): what reaches
+// docker and psql, in which order, with which arguments. No test here
+// connects to anything remote.
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, readFileSync, readdirSync, chmodSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ROOT, localStatus, sql, dockerAvailable } from "./helpers.js";
@@ -16,7 +18,9 @@ const SCRIPT = join(ROOT, "scripts/remote/migrate.sh");
 let dir;
 
 const run = (args, { env = {}, input = "" } = {}) => {
-  const r = spawnSync(SCRIPT, args, { env: { ...process.env, PGPASSWORD: "", ...env }, input, encoding: "utf8" });
+  const base = { ...process.env };
+  delete base.PGPASSWORD;
+  const r = spawnSync(SCRIPT, args, { env: { ...base, ...env }, input, encoding: "utf8" });
   return { status: r.status, out: (r.stdout || "") + (r.stderr || "") };
 };
 const marker = (environment) =>
@@ -92,19 +96,23 @@ test("M5. the switch from the script: off blocks, on restores", { skip }, () => 
   assert.equal(sql("select operations_enabled from participation.settings;").out, "t");
 });
 
-test("M6. staging: refused without a refs file, with equal refs, with bad values, with no password; production always", { skip }, () => {
+test("M6. staging: refused without a refs file, with equal refs, bad values, no certificate, no password; production always", { skip }, () => {
+  const pem = join(dir, "m6-ca.crt");
+  writeFileSync(pem, "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n");
   const cfg = (text) => {
     const f = join(dir, `refs-${Math.random()}`);
     writeFileSync(f, text);
     return { MV_REMOTE_PROJECTS: f };
   };
+  const good = `staging_pooler_host=aws-1-eu-central-1.pooler.supabase.com\nstaging_ca_cert=${pem}\n`;
   const cases = [
     [{ MV_REMOTE_PROJECTS: join(dir, "missing") }, /is missing/],
-    [cfg("staging_ref=abcdefghijklmnopqrst\nstaging_region=eu-central-1\nproduction_ref=abcdefghijklmnopqrst\n"), /staging ref is the production ref/],
-    [cfg("staging_ref=short\nstaging_region=eu-central-1\nproduction_ref=abcdefghijklmnopqrst\n"), /not a project ref/],
-    [cfg("staging_ref=abcdefghijklmnopqrst\nstaging_region=moon\nproduction_ref=tsrqponmlkjihgfedcba\n"), /not a region/],
-    // valid refs, empty password typed: stops before any connection
-    [cfg("staging_ref=abcdefghijklmnopqrst\nstaging_region=eu-central-1\nproduction_ref=tsrqponmlkjihgfedcba\n"), /empty password/],
+    [cfg(`staging_ref=abcdefghijklmnopqrst\nproduction_ref=abcdefghijklmnopqrst\n${good}`), /staging ref is the production ref/],
+    [cfg(`staging_ref=short\nproduction_ref=abcdefghijklmnopqrst\n${good}`), /not a project ref/],
+    [cfg(`staging_ref=abcdefghijklmnopqrst\nproduction_ref=tsrqponmlkjihgfedcba\nstaging_ca_cert=${pem}\n`), /not a Supabase pooler host/],
+    [cfg(`staging_ref=abcdefghijklmnopqrst\nproduction_ref=tsrqponmlkjihgfedcba\nstaging_pooler_host=aws-1-eu-central-1.pooler.supabase.com\n`), /staging_ca_cert .* is missing/],
+    // valid configuration, empty password typed: stops before any connection
+    [cfg(`staging_ref=abcdefghijklmnopqrst\nproduction_ref=tsrqponmlkjihgfedcba\n${good}`), /empty password/],
   ];
   for (const [env, why] of cases) {
     const r = run(["staging", "--check"], { env, input: "\n" });
@@ -115,9 +123,205 @@ test("M6. staging: refused without a refs file, with equal refs, with bad values
   assert.match(run(["production", "--apply"]).out, /production is not in this phase/);
 });
 
-test("M7. the password never travels as an argument", () => {
-  const src = readFileSync(SCRIPT, "utf8");
-  assert.match(src, /IFS= read -rs PGPASSWORD/);
-  assert.match(src, /-e PGPASSWORD /, "passed to docker by name only");
-  assert.ok(!/PGPASSWORD=\$|--password|postgresql:\/\//.test(src.replace(/^#.*$/gm, "")), "no password value or connection string on a command line");
+test("M7. the password never travels as an argument nor in the docker CLI's environment", () => {
+  const src = readFileSync(SCRIPT, "utf8").replace(/^\s*#.*$/gm, "");
+  assert.match(src, /IFS= read -rs pw/);
+  assert.ok(!/-e PGPASSWORD|export [^\n;]*\bpw\b|PGPASSWORD=\$|--password|postgresql:\/\//.test(src), "no password value, variable export or connection string on a command line");
+  assert.match(src, /PGSSLMODE=verify-full/);
+  assert.ok(!/sslmode=require|PGSSLMODE=require/i.test(src));
+});
+
+test("M8. --enable/--disable without a marker row fail, and change nothing", { skip }, () => {
+  sql("set role mv_participation_owner; delete from participation.settings;");
+  try {
+    for (const action of ["--enable", "--disable"]) {
+      const r = run(["local", action]);
+      assert.notEqual(r.status, 0, action);
+      assert.match(r.out, /no environment marker/);
+      assert.ok(!/operations_enabled =/.test(r.out));
+    }
+    assert.equal(sql("select count(*) from participation.settings;").out, "0");
+  } finally {
+    sql("set role mv_participation_owner; insert into participation.settings (singleton, environment, operations_enabled) values (true, 'development', true);");
+  }
+});
+
+// ------------------------------------------------ the remote path, simulated
+// A stand-in for the Docker CLI: logs each call (arguments, the PG* variables
+// it received, whether PGPASSWORD was among them, its standard input) and
+// answers the script's queries from a state file, like psql would.
+const FAKE_DOCKER = `#!/usr/bin/env node
+const fs = require("fs");
+const state = JSON.parse(fs.readFileSync(process.env.FAKE_DOCKER_STATE, "utf8"));
+const argv = process.argv.slice(2);
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("PG")));
+const interactive = argv.includes("-it");
+const stdin = argv[0] === "run" && !interactive ? fs.readFileSync(0, "utf8") : "";
+fs.appendFileSync(process.env.FAKE_DOCKER_LOG, JSON.stringify({ argv, env, stdin }) + "\\n");
+if (argv[0] === "inspect") { process.stdout.write("fake/supabase-postgres:17\\n"); process.exit(0); }
+if (argv[0] !== "run" || interactive) process.exit(0);
+const sql = stdin.slice(stdin.indexOf("\\n") + 1);
+const answer = [
+  ["current_user", "postgres.abcdefghijklmnopqrst @ postgres, PostgreSQL 17.6, TLS true"],
+  ["to_regclass('participation.settings')", state.settings ? "t" : "f"],
+  ["'undeclared')", state.marker ?? "undeclared"],
+  ["to_regclass('supabase_migrations.schema_migrations')", state.history ? "t" : "f"],
+  ["string_agg(version", state.applied ?? ""],
+  ["with u as (update", String(state.updated ?? 1)],
+  ["count(*) from participation.settings", String(state.markerRows ?? 0)],
+].find(([k]) => sql.includes(k));
+if (answer) process.stdout.write(answer[1] + "\\n");
+`;
+const REF = "abcdefghijklmnopqrst";
+const PASSWORD = "Fake pässword; not real $HOME";
+const IMAGE = "fake/supabase-postgres:17";
+const MIGRATIONS = existsSync(join(ROOT, "supabase/migrations")) ? readdirSync(join(ROOT, "supabase/migrations")).filter((f) => f.endsWith(".sql")) : [];
+
+function remote(action, { state = {}, input, host = "aws-1-eu-central-1.pooler.supabase.com", cert = true, env = {} } = {}) {
+  const d = mkdtempSync(join(dir, "fake-"));
+  const docker = join(d, "docker");
+  writeFileSync(docker, FAKE_DOCKER);
+  chmodSync(docker, 0o755);
+  const pem = join(d, "ca.crt");
+  writeFileSync(pem, cert ? "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" : "not a certificate\n");
+  writeFileSync(join(d, "refs"), `staging_ref=${REF}\nproduction_ref=tsrqponmlkjihgfedcba\nstaging_pooler_host=${host}\nstaging_ca_cert=${pem}\n`);
+  writeFileSync(join(d, "state.json"), JSON.stringify(state));
+  const r = run(["staging", action], {
+    input: input ?? `${PASSWORD}\n${REF}\n`,
+    env: { MV_DOCKER: docker, MV_REMOTE_PROJECTS: join(d, "refs"), FAKE_DOCKER_STATE: join(d, "state.json"), FAKE_DOCKER_LOG: join(d, "log"), ...env },
+  });
+  const calls = existsSync(join(d, "log")) ? readFileSync(join(d, "log"), "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
+  const runs = calls.filter((c) => c.argv[0] === "run");
+  const sqlOf = (c) => c.stdin.slice(c.stdin.indexOf("\n") + 1);
+  return { ...r, runs, sqlOf, pem };
+}
+const DDL = /\b(create|insert|update|delete|drop|alter|grant|revoke|truncate)\b/i;
+
+test("R1. --check on an empty database is read-only: no DDL, nothing created, every session read-only", () => {
+  const r = remote("--check", { state: {} });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /migration history table: absent/);
+  assert.match(r.out, /migrations applied: none/);
+  for (const m of MIGRATIONS) assert.ok(r.out.includes(m), m);
+  assert.ok(r.runs.length >= 3);
+  for (const c of r.runs) {
+    const sql = r.sqlOf(c);
+    assert.match(sql, /^set session characteristics as transaction read only;/);
+    assert.ok(!DDL.test(sql), sql);
+  }
+  assert.ok(!r.runs.some((c) => r.sqlOf(c).includes("string_agg")), "no read of a table that does not exist");
+});
+
+test("R2. docker gets docker's options, psql gets psql's: nothing of psql before the image", () => {
+  const r = remote("--check", { state: { settings: true, marker: "staging (disabled)", history: true } });
+  assert.equal(r.status, 0, r.out);
+  for (const c of r.runs) {
+    const i = c.argv.indexOf(IMAGE);
+    assert.ok(i > 0, "image present");
+    const before = c.argv.slice(0, i);
+    const after = c.argv.slice(i + 1);
+    for (const psqlOnly of ["-q", "-At", "-v", "-c", "-X", "ON_ERROR_STOP=1"]) assert.ok(!before.includes(psqlOnly), `${psqlOnly} given to docker`);
+    assert.deepEqual(before.slice(0, 4), ["run", "-i", "--rm", "--pull"]);
+    assert.equal(before[before.indexOf("--entrypoint") + 1], "sh");
+    assert.ok(before.includes(`${r.pem}:/mv/ca.crt:ro`) && before[before.indexOf(`${r.pem}:/mv/ca.crt:ro`) - 1] === "--volume");
+    assert.deepEqual(after.slice(0, 3), ["-c", after[1], "sh"]);
+    assert.match(after[1], /read -r PGPASSWORD.*exec psql "\$@"/);
+    assert.deepEqual(after.slice(3, 8), ["-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"]);
+  }
+});
+
+test("R3. the password: first line of stdin only; never in arguments, in docker's environment or as -e", () => {
+  const r = remote("--check", { state: { settings: true, marker: "staging (disabled)", history: true } });
+  assert.equal(r.status, 0, r.out);
+  assert.ok(!r.out.includes(PASSWORD), "not printed");
+  for (const c of r.runs) {
+    assert.equal(c.stdin.split("\n")[0], PASSWORD);
+    assert.ok(!c.argv.some((a) => a.includes(PASSWORD)), "not an argument");
+    assert.ok(!("PGPASSWORD" in c.env), "not in docker's environment");
+    assert.ok(!c.argv.includes("PGPASSWORD"));
+  }
+  // a password already in the environment is refused, not used
+  const pre = remote("--check", { env: { PGPASSWORD: "x" } });
+  assert.notEqual(pre.status, 0);
+  assert.match(pre.out, /PGPASSWORD is set/);
+  assert.equal(pre.runs.length, 0);
+});
+
+test("R4. TLS verify-full with the project's certificate, the dashboard's host as given", () => {
+  for (const host of ["aws-0-eu-central-1.pooler.supabase.com", "aws-1-eu-central-1.pooler.supabase.com", "gcp-0-europe-west3.pooler.supabase.com"]) {
+    const r = remote("--check", { host, state: {} });
+    assert.equal(r.status, 0, `${host}: ${r.out}`);
+    for (const c of r.runs) {
+      assert.equal(c.env.PGHOST, host);
+      assert.equal(c.env.PGSSLMODE, "verify-full");
+      assert.equal(c.env.PGSSLROOTCERT, "/mv/ca.crt");
+      assert.equal(c.env.PGUSER, `postgres.${REF}`);
+      assert.equal(c.env.PGPORT, "5432");
+    }
+  }
+  for (const host of ["db.abcdefghijklmnopqrst.supabase.co", "aws-0-eu-central-1.pooler.supabase.com.example.org", "eu-central-1.pooler.supabase.com", "aws-0-eu-central-1.pooler.supabase.com:6543", "example.org"]) {
+    const r = remote("--check", { host });
+    assert.notEqual(r.status, 0, host);
+    assert.match(r.out, /not a Supabase pooler host/);
+    assert.equal(r.runs.length, 0);
+  }
+  const bad = remote("--check", { cert: false });
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.out, /not a PEM certificate/);
+  assert.equal(bad.runs.length, 0);
+});
+
+test("R5. --apply: a wrong ref typed stops with no DDL; the right one creates the history, then each migration in one transaction, then the marker OFF", () => {
+  const wrong = remote("--apply", { state: {}, input: `${PASSWORD}\nzzzzzzzzzzzzzzzzzzzz\n` });
+  assert.notEqual(wrong.status, 0);
+  assert.match(wrong.out, /does not match/);
+  for (const c of wrong.runs) assert.ok(!DDL.test(wrong.sqlOf(c)), wrong.sqlOf(c));
+
+  const ok = remote("--apply", { state: { settings: true, markerRows: 0 } });
+  assert.equal(ok.status, 0, ok.out);
+  const writes = ok.runs.map((c) => ok.sqlOf(c)).filter((s) => !s.startsWith("set session characteristics"));
+  assert.match(writes[0], /create table if not exists supabase_migrations\.schema_migrations/);
+  const migrations = writes.filter((s) => s.includes("insert into supabase_migrations.schema_migrations"));
+  assert.equal(migrations.length, MIGRATIONS.length);
+  for (const s of migrations) {
+    assert.match(s, /^begin;\n/);
+    assert.match(s, /\ncommit;\n$/);
+    assert.equal(s.match(/^(begin|commit);$/gm).length, 2, "the file's own begin/commit removed");
+  }
+  assert.ok(writes.some((s) => /insert into participation\.settings .* values \(true, 'staging', false\)/.test(s)), "marker declared, switch off");
+});
+
+test("R6. --enable/--disable: refused without a marker; failing when no row is updated; ok on exactly one", () => {
+  const none = remote("--enable", { state: { settings: true } });
+  assert.notEqual(none.status, 0);
+  assert.match(none.out, /no environment marker/);
+  assert.ok(!none.runs.some((c) => /update/i.test(none.sqlOf(c))), "nothing sent");
+
+  const zero = remote("--disable", { state: { settings: true, marker: "staging (enabled)", history: true, updated: 0 } });
+  assert.notEqual(zero.status, 0);
+  assert.match(zero.out, /no marker row .* \(0 rows\): nothing changed/);
+  assert.ok(!/operations_enabled =/.test(zero.out));
+
+  const one = remote("--disable", { state: { settings: true, marker: "staging (enabled)", history: true, updated: 1 } });
+  assert.equal(one.status, 0, one.out);
+  assert.match(one.out, /operations_enabled = false/);
+
+  const other = remote("--enable", { state: { settings: true, marker: "production (enabled)" } });
+  assert.notEqual(other.status, 0);
+  assert.match(other.out, /declares 'production', not 'staging'/);
+});
+
+test("R7. --set-backend-password: an interactive psql, \\password given to psql, no password on stdin or in the environment", () => {
+  const r = remote("--set-backend-password", { state: { settings: true, marker: "staging (disabled)", history: true } });
+  assert.equal(r.status, 0, r.out);
+  const tty = r.runs.filter((c) => c.argv.includes("-it"));
+  assert.equal(tty.length, 1);
+  const { argv, env, stdin } = tty[0];
+  const i = argv.indexOf(IMAGE);
+  assert.equal(argv[argv.indexOf("--entrypoint") + 1], "psql");
+  assert.ok(argv.indexOf("-it") < i);
+  assert.deepEqual(argv.slice(i + 1), ["-X", "-c", "\\password mv_participation_backend"]);
+  assert.equal(env.PGSSLMODE, "verify-full");
+  assert.ok(!("PGPASSWORD" in env));
+  assert.equal(stdin, "");
 });

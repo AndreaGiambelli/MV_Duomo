@@ -121,7 +121,7 @@ Gli owner restano `NOLOGIN` e senza password.
 | Tipo | Host e porta | Utente | Quando |
 |---|---|---|---|
 | **Diretta** (consigliata da Cloudflare) | `db.<ref>.supabase.co:5432` | `mv_x_backend` | se Hyperdrive la raggiunge: sul piano Free di Supabase è **solo IPv6** (l'indirizzo IPv4 è un add-on a pagamento, escluso). Il supporto IPv6 dell'origine in Hyperdrive va **verificato al momento**: se la creazione fallisce con un errore di connessione, passare alla riga sotto |
-| **Session pooler** (riserva) | `aws-0-<regione>.pooler.supabase.com:5432` | `mv_x_backend.<ref>` | IPv4; una connessione del pooler per ogni connessione di Hyperdrive, nessun doppio pooling di transazione. Il codice accetta questa forma dell'utente (test dedicato) |
+| **Session pooler** (riserva) | host copiato da *Connect → Session pooler* (`<provider>-<indice>-<regione>.pooler.supabase.com`, l'indice non si deduce), porta 5432 | `mv_x_backend.<ref>` | IPv4; una connessione del pooler per ogni connessione di Hyperdrive, nessun doppio pooling di transazione. Il codice accetta questa forma dell'utente (test dedicato) |
 | Transaction pooler | `…:6543` | — | **mai**: Hyperdrive fa già il pooling; due pooler in modalità transazione si sovrappongono e rompono le istruzioni preparate |
 
 TLS: Hyperdrive si collega all'origine con TLS; Supabase lo accetta su entrambe le strade.

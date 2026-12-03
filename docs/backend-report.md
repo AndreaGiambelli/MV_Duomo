@@ -1,5 +1,23 @@
 # Backend — report
 
+## Correzioni a `migrate.sh` prima della prima esecuzione remota
+
+Revisione dell'utente dopo la creazione di `mv-duomo-staging`. Commit **locale**, non
+pushato; nessuna connessione remota.
+
+| # | Problema | Correzione | Verifica |
+|---|---|---|---|
+| 1 | `--check` creava schema e tabella delle migration prima della conferma, con `\|\| true` | `--check` rigorosamente in sola lettura (ogni sessione prima della conferma è `transaction read only`); tabella assente gestita senza crearla; ogni DDL dopo la conferma; errori non più ignorati | R1 (database vuoto, nessun DDL), R5 (ref sbagliato: nessun DDL); prova reale: `create table` rifiutato dalla sessione read-only |
+| 2 | In `run_psql()` le opzioni di `psql` (`-q`, `-At`, `-v`, `-c`) finivano a `docker run` prima dell'immagine (`-v` sarebbe diventato un volume) | opzioni Docker e opzioni `psql` separate (`DOCKER_OPTS` prima dell'immagine, `PSQL_BATCH` dopo); `\password` in un `psql` interattivo con `-it` | R2, R7, con un Docker simulato (`MV_DOCKER`) |
+| 3 | TLS solo `require` | `PGSSLMODE=verify-full` con il certificato CA del progetto (`staging_ca_cert`, montato in sola lettura) | R4, M6 |
+| 4 | Host `aws-0-<regione>` composto | `staging_pooler_host` copiato dalla dashboard e validato (`<provider>-<indice>-<regione>.pooler.supabase.com`) | R4 (aws-0, aws-1, gcp accettati; porta, altri domini, host diretto rifiutati) |
+| 5 | `PGPASSWORD` nell'ambiente del container (visibile con `docker inspect`) | password in una variabile non esportata, consegnata come prima riga di stdin; fuori da argomenti, ambiente del client Docker e configurazione del container. Rischio residuo documentato: l'ambiente di `psql` nel container durante l'esecuzione | R3, M7; prova reale con l'immagine Supabase |
+| 6 | `--enable`/`--disable` dichiaravano successo con zero righe | rifiuto se il marcatore manca; errore se l'aggiornamento non tocca esattamente una riga | M8 (locale), R6 |
+| 7 | Testo sotto soglia | solo «I risultati saranno visibili dopo aver raccolto almeno 20 risposte.» | B1 |
+
+Il primo `--check` remoto resta la prova che il certificato CA scaricato verifica anche
+l'host del pooler (la documentazione Supabase lo mostra negli esempi, senza affermarlo).
+
 ## Staging Isolation & Readiness (4 dicembre 2026)
 
 Commit **locali** su `duomo-2026`, **non pushati**. Nessuna operazione remota, nessuna
@@ -12,16 +30,14 @@ dashboard toccata, `production` e `master` invariati.
 | 1 | Marcatore d'ambiente protetto | migration `20261204090000_participation_environment.sql`: tabella `participation.settings` (una riga, nessun default, tre valori, solo l'owner scrive); `poll_state`/`cast_vote` ricevono l'ambiente atteso e lo controllano **per primo**; vecchie funzioni eliminate; una query per richiesta | E1–E3, E6 (database), W10 (HTTP, nei due sensi), unitari |
 | 2 | Dati sintetici | trigger su `votes` e `daily_totals`: sintetici forzati in development/staging, rifiutati in production; aggregati con il flag | E5, R4 |
 | 3 | Interruttore amministrativo | `operations_enabled` nel database, controllato a ogni query (anche connessioni già aperte); il backend non può riattivarlo; distinto da `polls.closed`; `migrate.sh --enable/--disable` | E4, W11, M5 |
-| 4 | Credenziali | `scripts/remote/migrate.sh`: prompt nascosto, `PGPASSWORD` passato per nome, nessuna stringa di connessione, nessun `supabase link`, controllo dell'identità (ref, ambiente dichiarato, conferma), una transazione per migration, marcatore dichiarato con interruttore spento, `\password` per il solo ruolo Participation; produzione rifiutata | M1–M7 (solo in locale) |
+| 4 | Credenziali | `scripts/remote/migrate.sh`: prompt nascosto, password come prima riga di stdin (non esportata), TLS `verify-full`, host del pooler dalla dashboard, nessuna stringa di connessione, nessun `supabase link`, controllo dell'identità (ref, ambiente dichiarato, conferma), una transazione per migration, marcatore dichiarato con interruttore spento, `\password` per il solo ruolo Participation; produzione rifiutata | M1–M8 in locale, R1–R7 con Docker simulato |
 | 5 | Hyperdrive | documentati il limite soft (5) e quello duro (6 nel ruolo), la verifica TLS (`pg_stat_ssl`), il test remoto moderato | — (remoto) |
 | 6 | Pages | anteprime senza database per default; staging solo con un commit e impostazioni esplicite; modalità live **solo dal build** (`MV_POLL_MODE=live`, rifiutata su `production`), `?poll=live` eliminato; branch control; Access su entrambi gli URL; fail closed per l'API | build-mode (4 test), B4 |
 | 7 | Wrangler 3.114.17 | installato in `.tools/wrangler3` (ignorato da git); build con entrambe le versioni; **il bundle di Wrangler 3 eseguito in workerd** contro il database locale | guida staging § 8 |
 | 8 | Testi | modificati sotto soglia, saturazione e verifica fallita; il form resta intatto e il nuovo tentativo chiede un token nuovo (compatibile con Turnstile) | B5 (`?bot=flaky`), B7 |
 
-**Interpretazione da confermare:** per «Risultati sotto soglia» ho sostituito solo la
-seconda frase e mantenuto «La raccolta delle risposte è iniziata.», che soddisfa il
-requisito originale di comunicare l'avvio della raccolta. Se intendevi l'intero messaggio,
-basta togliere la prima frase.
+**Confermato:** «Risultati sotto soglia» è la sola frase «I risultati saranno visibili
+dopo aver raccolto almeno 20 risposte.» (la frase iniziale è stata tolta).
 
 ### Wrangler 3 contro 4 (sintesi)
 

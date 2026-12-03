@@ -3,7 +3,8 @@
 # project, without ever putting a password or a full connection string in
 # the shell history, a process's arguments, a log, a file or the chat.
 #
-#   scripts/remote/migrate.sh staging --check     who is the target, what is pending
+#   scripts/remote/migrate.sh staging --check     who is the target, what is pending;
+#                                                 strictly read-only, also on an empty database
 #   scripts/remote/migrate.sh staging --apply     apply what is pending, then declare
 #                                                 the environment marker (switch OFF)
 #   scripts/remote/migrate.sh staging --enable    participation.settings.operations_enabled = true
@@ -16,22 +17,37 @@
 #
 # Production is refused in this phase.
 #
-# Target identity: .remote-projects (ignored by git; project refs are not
-# secret) says which ref is staging and which is production:
+# Target: .remote-projects (ignored by git; nothing in it is secret), values
+# copied from the Supabase dashboard, never composed:
 #     staging_ref=<20 lowercase letters>
-#     staging_region=<e.g. eu-central-1>
+#     staging_pooler_host=<Connect > Session pooler: e.g. aws-1-eu-central-1.pooler.supabase.com>
+#     staging_ca_cert=<Database Settings > SSL Configuration > Download certificate:
+#                      path of the saved file, absolute or relative to the repository>
 #     production_ref=<20 lowercase letters>
-# The script refuses a missing file, a staging ref equal to production's,
-# and a database whose environment marker says otherwise; before changing
-# anything it shows what it reached and asks you to type the ref again.
-# The connection goes through the session pooler (user postgres.<ref>: the
-# pooler can only reach that project), TLS required.
+# The script refuses a missing or malformed value, a staging ref equal to
+# production's, and a database whose environment marker says otherwise;
+# before changing anything it shows what it reached and asks you to type the
+# ref again. The connection goes through the session pooler (port 5432, user
+# postgres.<ref>: the pooler only reaches that project) with
+# sslmode=verify-full against the project's CA certificate: the server's
+# certificate chain AND its host name are verified, not just encryption.
 #
-# Credentials: the password is typed at a hidden prompt (read -s), kept in
-# this script's environment only, and handed to psql as the PGPASSWORD
-# variable by name (docker run -e PGPASSWORD), never as an argument. psql
-# runs from the Supabase image already on this Mac (no download, no
-# install, nothing linked: no "supabase link", no .temp files).
+# Nothing runs before the confirmation except reads: --check (and the checks
+# of every other action) run in read-only transactions and create nothing,
+# not even the migration history table; DDL happens only after the ref is
+# typed again.
+#
+# Credentials: the password is typed at a hidden prompt (read -s) into a
+# variable of this script that is NOT exported, so no child process of the
+# Mac (docker CLI included) carries it in its environment or arguments. It
+# reaches the container as the first line of psql's standard input, where a
+# shell reads it and hands it to psql; it is not part of the container's
+# configuration (docker inspect does not show it). Residual exposure,
+# while psql runs: psql's process environment inside the container, readable
+# by whoever controls the Docker socket or Colima's VM (that is: this macOS
+# user, who already holds the password). See docs/backend-staging-guide.md.
+# psql runs from the Supabase image already on this Mac (--pull never: no
+# download, no install, nothing linked: no "supabase link", no .temp files).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -40,6 +56,10 @@ source "$ROOT/scripts/local-env/env.sh"
 MIGRATIONS="${MV_MIGRATIONS_DIR:-$ROOT/supabase/migrations}"
 PROJECTS="${MV_REMOTE_PROJECTS:-$ROOT/.remote-projects}"
 LOCAL_CONTAINER=supabase_db_mv-duomo
+# the Docker CLI; tests put a stand-in here (tests/local/remote-migrate.test.js)
+DOCKER="${MV_DOCKER:-docker}"
+# psql's options: given to psql, after the image name, never to docker
+PSQL_BATCH=(-X -q -At -v ON_ERROR_STOP=1)
 
 die() { echo "refused: $*" >&2; exit 1; }
 target="${1:-}"
@@ -54,78 +74,111 @@ case "$action" in --check | --apply | --enable | --disable | --set-backend-passw
 
 # ------------------------------------------------------------- connection
 if [ "$target" = local ]; then
-  docker inspect "$LOCAL_CONTAINER" >/dev/null 2>&1 || die "local Supabase is not running (npm run db:start)"
-  q() { docker exec -i "$LOCAL_CONTAINER" psql -X -q -At -v ON_ERROR_STOP=1 -U postgres -d postgres "$@"; }
+  "$DOCKER" inspect "$LOCAL_CONTAINER" >/dev/null 2>&1 || die "local Supabase is not running (npm run db:start)"
+  q() { "$DOCKER" exec -i "$LOCAL_CONTAINER" psql -U postgres -d postgres "${PSQL_BATCH[@]}" "$@"; }
   qtty() { die "--set-backend-password is for remote projects (locally: scripts/local-env/provision-local-roles.sh)"; }
   label="local container $LOCAL_CONTAINER"
   ref="local"
 else
-  [ -f "$PROJECTS" ] || die "$PROJECTS is missing (staging_ref, staging_region, production_ref)"
-  get() { sed -n "s/^$1=\\([a-z0-9-]*\\)\$/\\1/p" "$PROJECTS" | head -1; }
+  [ -z "${PGPASSWORD:-}" ] || die "PGPASSWORD is set in this shell's environment: unset it, the script asks for the password itself"
+  [ -f "$PROJECTS" ] || die "$PROJECTS is missing (staging_ref, staging_pooler_host, staging_ca_cert, production_ref)"
+  get() { sed -n "s/^$1=//p" "$PROJECTS" | head -1; }
   ref="$(get staging_ref)"
-  region="$(get staging_region)"
   prod="$(get production_ref)"
+  host="$(get staging_pooler_host)"
+  cert="$(get staging_ca_cert)"
   [[ "$ref" =~ ^[a-z]{20}$ ]] || die "staging_ref in $PROJECTS is not a project ref"
   [[ "$prod" =~ ^[a-z]{20}$ ]] || die "production_ref in $PROJECTS is not a project ref"
-  [[ "$region" =~ ^[a-z]{2}-[a-z]+-[0-9]$ ]] || die "staging_region in $PROJECTS is not a region"
   [ "$ref" != "$prod" ] || die "the staging ref is the production ref"
-  image="$(docker inspect -f '{{.Config.Image}}' "$LOCAL_CONTAINER" 2>/dev/null || true)"
+  # the host as the dashboard shows it (<provider>-<cluster index>-<region>):
+  # the index is not derived from the region, so it is copied, not composed
+  [[ "$host" =~ ^[a-z]+-[0-9]+-[a-z0-9]+(-[a-z0-9]+)*\.pooler\.supabase\.com$ ]] ||
+    die "staging_pooler_host in $PROJECTS is not a Supabase pooler host (copy it from Connect > Session pooler)"
+  [ -n "$cert" ] || die "staging_ca_cert in $PROJECTS is missing (Database Settings > SSL Configuration > Download certificate)"
+  case "$cert" in /*) ;; *) cert="$ROOT/$cert" ;; esac
+  [[ "$cert" != *[:,]* ]] || die "staging_ca_cert: the path can't contain ':' or ','"
+  [ -f "$cert" ] && grep -q -- '-----BEGIN CERTIFICATE-----' "$cert" || die "staging_ca_cert: $cert is not a PEM certificate"
+  image="$("$DOCKER" inspect -f '{{.Config.Image}}' "$LOCAL_CONTAINER" 2>/dev/null)" || image=""
   [ -n "$image" ] || die "the local Supabase image (for psql) is not available: npm run db:start once"
-  export PGHOST="aws-0-${region}.pooler.supabase.com" PGPORT=5432 PGDATABASE=postgres PGUSER="postgres.${ref}" PGSSLMODE=require PGCONNECT_TIMEOUT=10
-  if [ -z "${PGPASSWORD:-}" ]; then
-    printf 'password of postgres on the STAGING project %s (hidden): ' "$ref" >&2
-    IFS= read -rs PGPASSWORD
-    echo >&2
-    [ -n "$PGPASSWORD" ] || die "empty password"
-    export PGPASSWORD
-  fi
-  run_psql() { docker run --rm --pull never "$@" -e PGHOST -e PGPORT -e PGDATABASE -e PGUSER -e PGSSLMODE -e PGCONNECT_TIMEOUT -e PGPASSWORD --entrypoint psql "$image" -X; }
-  q() { run_psql -i -q -At -v ON_ERROR_STOP=1 "$@"; }
-  qtty() { run_psql -it "$@"; }
-  label="Supabase project $ref (session pooler, $region, TLS)"
+  export PGHOST="$host" PGPORT=5432 PGDATABASE=postgres PGUSER="postgres.${ref}" PGSSLMODE=verify-full PGSSLROOTCERT=/mv/ca.crt PGCONNECT_TIMEOUT=10
+  # docker's own options (these are the only ones before the image name)
+  DOCKER_OPTS=(--rm --pull never -e PGHOST -e PGPORT -e PGDATABASE -e PGUSER -e PGSSLMODE -e PGSSLROOTCERT -e PGCONNECT_TIMEOUT --volume "$cert:/mv/ca.crt:ro")
+  printf 'password of postgres on the STAGING project %s (hidden): ' "$ref" >&2
+  IFS= read -rs pw || pw=""
+  echo >&2
+  [ -n "$pw" ] || die "empty password"
+  # batch: stdin = the password line, then the SQL. The shell in the
+  # container takes the first line and execs psql with the rest of stdin.
+  PASS_THEN_PSQL='IFS= read -r PGPASSWORD || exit 2; export PGPASSWORD; exec psql "$@"'
+  q() {
+    { printf '%s\n' "$pw"; cat; } |
+      "$DOCKER" run -i "${DOCKER_OPTS[@]}" --entrypoint sh "$image" -c "$PASS_THEN_PSQL" sh "${PSQL_BATCH[@]}" "$@"
+  }
+  # interactive (\password): a terminal, no stdin to carry the password, so
+  # psql asks for the connection password itself, on the terminal
+  qtty() { "$DOCKER" run -it "${DOCKER_OPTS[@]}" --entrypoint psql "$image" -X "$@"; }
+  label="Supabase project $ref (session pooler $host, TLS verify-full)"
 fi
+# reads before the confirmation: in a read-only transaction, whatever they say
+qr() { { echo "set session characteristics as transaction read only;"; cat; } | q; }
 
 # ----------------------------------------------------------- identity
 echo "target: $label"
-who="$(echo "select current_user || ' @ ' || current_database() || ', PostgreSQL ' || current_setting('server_version') || ', TLS ' || coalesce((select ssl::text from pg_stat_ssl where pid = pg_backend_pid()), 'n/a');" | q)" || die "could not connect"
+who="$(echo "select current_user || ' @ ' || current_database() || ', PostgreSQL ' || current_setting('server_version') || ', TLS ' || coalesce((select ssl::text from pg_stat_ssl where pid = pg_backend_pid()), 'n/a');" | qr)" || die "could not connect"
 echo "connected as: $who"
-has_settings="$(echo "select to_regclass('participation.settings') is not null;" | q)"
+has_settings="$(echo "select to_regclass('participation.settings') is not null;" | qr)" || die "could not read the database"
 marker="none"
 if [ "$has_settings" = t ]; then
-  marker="$(echo "select coalesce((select environment || case when operations_enabled then ' (enabled)' else ' (disabled)' end from participation.settings), 'undeclared');" | q)"
+  marker="$(echo "select coalesce((select environment || case when operations_enabled then ' (enabled)' else ' (disabled)' end from participation.settings), 'undeclared');" | qr)" || die "could not read the environment marker"
 fi
 echo "environment marker: $marker"
 if [ "$marker" != none ] && [ "$marker" != undeclared ] && [ "${marker%% *}" != "$expected_env" ]; then
   die "this database declares '${marker%% *}', not '$expected_env'"
 fi
 
-echo "create schema if not exists supabase_migrations; create table if not exists supabase_migrations.schema_migrations (version text primary key, statements text[], name text);" | q >/dev/null 2>&1 || true
-applied="$(echo "select coalesce(string_agg(version, ' ' order by version), '') from supabase_migrations.schema_migrations;" | q)"
+# the history table may not exist yet (empty database): then nothing is applied
+has_history="$(echo "select to_regclass('supabase_migrations.schema_migrations') is not null;" | qr)" || die "could not read the database"
+applied=""
+if [ "$has_history" = t ]; then
+  applied="$(echo "select coalesce(string_agg(version, ' ' order by version), '') from supabase_migrations.schema_migrations;" | qr)" || die "could not read the migration history"
+fi
 pending=()
 for f in "$MIGRATIONS"/*.sql; do
   v="$(basename "$f" | cut -d_ -f1)"
   [[ " $applied " == *" $v "* ]] || pending+=("$f")
 done
+echo "migration history table: $([ "$has_history" = t ] && echo present || echo 'absent (created by --apply)')"
 echo "migrations applied: ${applied:-none}"
 echo "migrations pending: $( [ ${#pending[@]} -eq 0 ] && echo none || for f in ${pending[@]+"${pending[@]}"}; do printf '%s ' "$(basename "$f")"; done)"
 
 [ "$action" = --check ] && exit 0
 
+case "$action" in
+  --enable | --disable)
+    case "$marker" in none | undeclared) die "no environment marker on this database (--apply declares it): nothing to switch" ;; esac ;;
+esac
+
 # ------------------------------------------------------- confirmation
 if [ "$target" != local ]; then
   printf 'type the project ref again to go on: ' >&2
-  IFS= read -r again
+  IFS= read -r again || again=""
   [ "$again" = "$ref" ] || die "the ref typed does not match"
 fi
 
 case "$action" in
   --apply)
+    if [ ${#pending[@]} -gt 0 ] && [ "$has_history" != t ]; then
+      echo "create schema if not exists supabase_migrations; create table if not exists supabase_migrations.schema_migrations (version text primary key, statements text[], name text);" | q >/dev/null ||
+        die "could not create the migration history table"
+      echo "created: supabase_migrations.schema_migrations"
+    fi
     # ${pending[@]+...}: an empty array is "unbound" for macOS's bash 3.2
     for f in ${pending[@]+"${pending[@]}"}; do
       name="$(basename "$f" .sql)"
       v="${name%%_*}"
       # one transaction per migration, its tracking row included: the file's
-      # own begin; / commit; (exactly one each) become the outer ones
+      # own begin; / commit; (exactly one each) become the outer ones. A
+      # version applied meanwhile by someone else fails on the primary key.
       [ "$(grep -cx 'begin;' "$f")" = 1 ] && [ "$(grep -cx 'commit;' "$f")" = 1 ] || die "$name: needs exactly one 'begin;' and one 'commit;' line"
       {
         echo "begin;"
@@ -138,18 +191,22 @@ case "$action" in
     # the marker: declared explicitly, with the switch OFF
     if [ "$(echo "select to_regclass('participation.settings') is not null;" | q)" = t ] &&
        [ "$(echo "select count(*) from participation.settings;" | q)" = 0 ]; then
-      echo "set role mv_participation_owner; insert into participation.settings (singleton, environment, operations_enabled) values (true, '$expected_env', false);" | q >/dev/null
+      echo "set role mv_participation_owner; insert into participation.settings (singleton, environment, operations_enabled) values (true, '$expected_env', false);" | q >/dev/null ||
+        die "could not declare the environment marker"
       echo "environment marker declared: $expected_env (operations disabled: --enable when ready)"
     fi
     ;;
   --enable | --disable)
     value=$([ "$action" = --enable ] && echo true || echo false)
-    echo "set role mv_participation_owner; update participation.settings set operations_enabled = $value where environment = '$expected_env';" | q >/dev/null
+    updated="$(echo "set role mv_participation_owner; with u as (update participation.settings set operations_enabled = $value where environment = '$expected_env' returning 1) select count(*) from u;" | q)" ||
+      die "the update failed: nothing changed"
+    [ "$updated" = 1 ] || die "no marker row for '$expected_env' was updated (${updated:-?} rows): nothing changed"
     echo "operations_enabled = $value"
     echo "note: open connections see it at their next query; nothing else is needed"
     ;;
   --set-backend-password)
-    echo "psql will ask for the new password twice; it is hashed here (SCRAM) and only the hash is sent"
+    echo "psql asks for the postgres password again (connection), then the new one twice;"
+    echo "the new one is hashed here (SCRAM) and only the hash is sent"
     qtty -c '\password mv_participation_backend'
     ;;
 esac

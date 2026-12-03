@@ -95,7 +95,8 @@ test("B1. desktop: nothing before the poll; vote; confirmation; cookie; come bac
   await results(page).waitFor({ state: "visible" });
   assert.equal(await page.locator("#poll-results-title").textContent(), "Grazie per aver risposto.");
   const text = await results(page).textContent();
-  assert.match(text, /La raccolta delle risposte è iniziata\. I risultati saranno visibili dopo aver raccolto almeno 20 risposte\./);
+  assert.match(text, /I risultati saranno visibili dopo aver raccolto almeno 20 risposte\./);
+  assert.ok(!/La raccolta delle risposte è iniziata/.test(text), "only the one sentence");
   assert.match(text, /La tua risposta: Sì, in occasioni speciali\./);
   assert.ok(!/%/.test(text), "no percentages below 20 votes");
   await shot(page, "1-desktop-below-threshold");

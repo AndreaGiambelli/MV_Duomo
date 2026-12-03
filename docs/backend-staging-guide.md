@@ -78,13 +78,23 @@ Collegati: [backend-hyperdrive-setup.md](backend-hyperdrive-setup.md),
 3. Auth: iscrizioni, accessi anonimi e provider disattivati. Data API: automatic grants
    disattivato, automatic RLS attivo, **nessuno schema applicativo esposto**. Storage:
    nessun bucket.
-4. In locale, file **ignorato da git** `.remote-projects` (i ref non sono segreti):
+4. Certificato CA del progetto: *Database Settings → SSL Configuration → Download
+   certificate*. Salvarlo in locale, per esempio in `.remote-certs/` (ignorata da git; il
+   certificato non è segreto, ma è del singolo progetto e non va nel repository).
+5. In locale, file **ignorato da git** `.remote-projects` (nessun valore segreto), con i
+   valori **copiati dalla dashboard**, mai composti a mano:
 
    ```
    staging_ref=<ref di staging>
-   staging_region=<regione, es. eu-central-1>
+   staging_pooler_host=<Connect → Session pooler: l'host, es. aws-1-eu-central-1.pooler.supabase.com>
+   staging_ca_cert=<percorso del certificato, es. .remote-certs/mv-duomo-staging.crt>
    production_ref=<ref di le-luci-in-duomo>
    ```
+
+   L'host non si deduce dalla regione: il numero dopo il provider (`aws-0`, `aws-1`, …)
+   è l'indice del cluster del pooler, assegnato da Supabase. Lo script controlla la forma
+   (`<provider>-<indice>-<regione>.pooler.supabase.com`, niente porta, niente altri
+   domini) e rifiuta il resto.
 
 ## 5. Migration remote senza esporre credenziali
 
@@ -101,19 +111,49 @@ Serve solo per avere sul Mac l'immagine con `psql`: nessun download.
 scripts/remote/migrate.sh staging --check
 ```
 
-- **Password:** richiesta da un prompt nascosto (`read -s`); resta nell'ambiente dello
-  script e arriva a `psql` come variabile `PGPASSWORD` passata **per nome** (`docker run
-  -e PGPASSWORD`): mai negli argomenti di un processo, nella cronologia, in un file o nei
-  log. Nessuna stringa di connessione completa viene composta.
+- **Solo lettura, in senso stretto:** `--check` non crea nulla, nemmeno su un database
+  vuoto. Ogni sessione prima della conferma apre con `set session characteristics as
+  transaction read only`, quindi anche un errore dello script non potrebbe scrivere. Se
+  la tabella delle migration non esiste, lo dice («absent») e considera tutto in
+  sospeso. Gli errori di lettura fermano lo script, non vengono ignorati.
+- **TLS verificato:** `PGSSLMODE=verify-full` con il certificato CA del progetto
+  (`PGSSLROOTCERT`, montato in sola lettura nel container), come indica la documentazione
+  Supabase: sono verificati la catena del certificato **e** il nome dell'host, non solo la
+  cifratura (`require` non protegge da un intermediario). La documentazione usa lo stesso
+  certificato anche con gli host `*.pooler.supabase.com`, ma non lo afferma in una frase:
+  il primo `--check` lo conferma. Se fallisse per il certificato, ci si ferma: **non** si
+  ripiega su `require`.
 - **Identità del bersaglio, prima di cambiare qualunque cosa:**
-  - utente `postgres.<ref>` sul session pooler (il pooler raggiunge solo quel progetto);
-  - TLS obbligatorio (`PGSSLMODE=require`), mostrato nell'output;
+  - utente `postgres.<ref>` sul session pooler, porta 5432 (il pooler raggiunge solo quel
+    progetto), host esattamente quello della dashboard;
+  - utente, versione e TLS mostrati nell'output;
   - rifiuto se il ref di staging coincide con quello di produzione;
   - rifiuto se il database dichiara già un altro ambiente;
   - elenco delle migration già applicate e di quelle in sospeso;
-  - con `--apply`, conferma digitando di nuovo il ref.
+  - per ogni azione che cambia qualcosa, conferma digitando di nuovo il ref; **ogni DDL
+    viene dopo la conferma** (anche la creazione della tabella delle migration).
 - **Nessun collegamento permanente:** niente `supabase link`, niente file `.temp`.
 - **Produzione:** rifiutata dallo script in questa fase.
+
+**Password: dove passa e cosa resta esposto.**
+
+- Digitata in un prompt nascosto (`read -s`) in una variabile dello script **non
+  esportata**: nessun processo del Mac (nemmeno il client `docker`) la riceve
+  nell'ambiente o negli argomenti. Lo script rifiuta di partire se `PGPASSWORD` è già
+  nell'ambiente della shell.
+- Arriva al container come **prima riga dello standard input**: una shell nel container
+  la legge e avvia `psql` con il resto dell'input (le query). Non fa parte della
+  configurazione del container: `docker inspect` non la mostra, e il container è
+  eliminato a fine esecuzione (`--rm`).
+- **Rischio residuo:** mentre `psql` è in esecuzione, la password è nell'ambiente del
+  suo processo dentro il container (`/proc/1/environ`). Può leggerla chi controlla il
+  socket Docker o la VM di Colima, cioè questo utente macOS (o un amministratore), che
+  già può leggere la memoria dei propri processi e digita la password. È lo stesso
+  livello di esposizione di un `psql` nativo, senza dipendenze nuove. Un'alternativa con
+  zero esposizione in ambiente sarebbe il prompt di `psql` sul terminale, che però non si
+  presta alle query in batch; lo usa solo `--set-backend-password` (vedi sotto).
+- Mai negli argomenti di un processo, nella cronologia, in un file, nei log o nella chat;
+  nessuna stringa di connessione completa viene composta.
 
 ```bash
 scripts/remote/migrate.sh staging --apply
@@ -123,13 +163,18 @@ scripts/remote/migrate.sh staging --apply
   (`supabase_migrations.schema_migrations`, lo stesso formato della CLI): se fallisce, non
   resta nulla. Rieseguire è sicuro (applica solo ciò che manca).
 - Al termine dichiara il marcatore `staging` con l'interruttore **spento**.
+- `--enable` e `--disable` falliscono esplicitamente se il marcatore non c'è (rifiuto prima
+  della conferma) o se l'aggiornamento non tocca **esattamente una** riga: nessun
+  «successo» dopo zero righe.
 
 ```bash
 scripts/remote/migrate.sh staging --set-backend-password
 ```
 
-Usa il `\password` di `psql`: la nuova password è digitata due volte, calcolata come hash
-SCRAM sul Mac, ed è inviato solo l'hash. **Solo** `mv_participation_backend`: i ruoli di
+Usa il `\password` di `psql` in un container interattivo (`docker run -it`): qui la
+password di `postgres` **non** passa dallo script, la chiede `psql` stesso sul terminale
+(quindi va digitata una seconda volta). La nuova password è digitata due volte, calcolata
+come hash SCRAM sul Mac, ed è inviato solo l'hash. **Solo** `mv_participation_backend`: i ruoli di
 Contributions e Research Analytics restano senza password (nessun login possibile).
 
 Verifiche nell'editor SQL dello staging dopo l'applicazione: le query del passo 2 della
@@ -141,7 +186,7 @@ guida Hyperdrive, più `select count(*) from pg_extension where extname in ('dbl
 | Campo | Valore |
 |---|---|
 | Nome | `mv-staging-participation` |
-| Origine | prima la **diretta** `db.<ref>.supabase.co:5432` (raccomandata da Cloudflare); se non raggiungibile (IPv6), il **session pooler** `aws-0-<regione>.pooler.supabase.com:5432`, utente `mv_participation_backend.<ref>` (il codice lo accetta). **Mai** il transaction pooler |
+| Origine | prima la **diretta** `db.<ref>.supabase.co:5432` (raccomandata da Cloudflare); se non raggiungibile (IPv6), il **session pooler** con l'host della dashboard (*Connect → Session pooler*, es. `aws-1-<regione>.pooler.supabase.com`), porta 5432, utente `mv_participation_backend.<ref>` (il codice lo accetta). **Mai** il transaction pooler |
 | Password | quella impostata al passo 5, digitata nel modulo |
 | Caching | **disattivato** |
 | Limite di connessioni verso l'origine | **5**: è un limite **soft** di Hyperdrive, che può essere superato occasionalmente; il limite duro resta il `CONNECTION LIMIT 6` del ruolo in PostgreSQL, che rifiuta le connessioni in eccesso (503 pulito, verificato in locale) |

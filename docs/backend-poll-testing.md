@@ -61,7 +61,7 @@ Cookies → 127.0.0.1) o usare una finestra privata.
      non ti avvicini alla sezione; poi una sola `GET /api/participation/poll`.
    - **Application → Cookies**: nessun cookie.
 2. Scegli una risposta e invia: «Invio in corso…», poi **«Grazie per aver risposto.»**,
-   il messaggio neutro («La raccolta delle risposte è iniziata…») e «La tua risposta: …».
+   il messaggio neutro («I risultati saranno visibili dopo aver raccolto almeno 20 risposte.») e «La tua risposta: …».
    Nessuna percentuale.
    - Ora c'è il cookie `mv_poll`: HttpOnly, SameSite Strict, percorso `/api/participation`,
      scadenza a 90 giorni.
@@ -105,7 +105,7 @@ introduzione, domanda, risposte, pulsanti, nota e design sono invariati.
 |---|---|---|
 | Conferma del voto (titolo) | «Grazie per aver risposto.» | esistente |
 | Conferma sotto soglia | «La tua risposta: <risposta>» | nuovo |
-| Risultati sotto soglia | «La raccolta delle risposte è iniziata. I risultati saranno visibili dopo aver raccolto almeno 20 risposte.» | **modificato il 4 dicembre** (mantenuta la prima frase) |
+| Risultati sotto soglia | «I risultati saranno visibili dopo aver raccolto almeno 20 risposte.» | **modificato il 4 dicembre**, confermato senza la frase iniziale |
 | Già partecipato (titolo) | «Hai già espresso la tua opinione.» | **modificato** (era «Hai già risposto a questo sondaggio.») |
 | Totale | «N risposte raccolte.» / «1 risposta raccolta.» | **modificato** (era «Hanno risposto N persone.») |
 | Errore temporaneo | «Non è stato possibile registrare la risposta in questo momento. Riprova tra qualche istante.» | nuovo |

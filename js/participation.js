@@ -29,7 +29,7 @@
     closed: "Il sondaggio è chiuso.",
     verification: "Non è stato possibile verificare l’invio. Riprova.",
   };
-  const BELOW_THRESHOLD = "La raccolta delle risposte è iniziata. I risultati saranno visibili dopo aver raccolto almeno 20 risposte.";
+  const BELOW_THRESHOLD = "I risultati saranno visibili dopo aver raccolto almeno 20 risposte.";
   // responses collected, not people: the same browser may answer again
   // once its cookie has expired (docs/backend-poll-proposal.md)
   const ALREADY_ANSWERED = "Hai già espresso la tua opinione.";
