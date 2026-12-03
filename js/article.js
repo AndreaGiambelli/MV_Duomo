@@ -308,6 +308,19 @@ function signYears(logo) {
 // half the gap between two cells of a category, the room between a
 // category's tube and its cells, and the gap between two categories
 const LEAF_GAP = 1.5;
+
+// The treemap's glow, [CSS blur radius, opacity] as the CSS rules had it,
+// as SVG filters (glowing in the colour of what they're under, like the
+// tubes and cells, drawn in their category's colour; the names, white,
+// glow in it at 70%): see "Glow and dimming as SVG filters" in
+// js/duomoLights.js. One definition per tube (its region fitted to it), one
+// for every cell (all the same size), one per colour for the names; made
+// once, their regions updated when the treemap is laid out again.
+const TREEMAP_GLOW = {
+  tube: [[2, 1], [9, 1]],
+  leaf: [[1, 1], [4, 1]],
+  name: [[5, 0.7]],
+};
 const TUBE_MARGIN = 4;
 const CATEGORY_GAP = 10;
 
@@ -502,7 +515,29 @@ function drawTreemap(logos) {
       .attr("y", (d) => d.y0)
       .attr("width", (d) => d.x1 - d.x0)
       .attr("height", (d) => d.y1 - d.y0)
-      .attr("rx", 10);
+      .attr("rx", 10)
+      .each(function (d, i) {
+        // the stroke (2.5) reaches a little past the rectangle
+        const reach = glowReach(TREEMAP_GLOW.tube) + 2;
+        const url = svgFilter(`tm-tube-${i}`, (f) => appendShadows(f, TREEMAP_GLOW.tube, null), {
+          x: d.x0 - reach,
+          y: d.y0 - reach,
+          width: d.x1 - d.x0 + 2 * reach,
+          height: d.y1 - d.y0 + 2 * reach,
+        });
+        setSvgFilter(this, url);
+      });
+
+    // every cell is the same square: one region, in fractions of it
+    const leafSide = Math.max(1, cell - 2 * LEAF_GAP);
+    const leafReach = (glowReach(TREEMAP_GLOW.leaf) + 1) / leafSide;
+    const leafGlow = svgFilter("tm-leaf", (f) => appendShadows(f, TREEMAP_GLOW.leaf, null), {
+      units: "box",
+      x: -leafReach,
+      y: -leafReach,
+      width: 1 + 2 * leafReach,
+      height: 1 + 2 * leafReach,
+    });
 
     cats
       .selectAll("rect.tm-leaf")
@@ -517,6 +552,9 @@ function drawTreemap(logos) {
       .attr("width", Math.max(0, cell - 2 * LEAF_GAP))
       .attr("height", Math.max(0, cell - 2 * LEAF_GAP))
       .attr("rx", 3)
+      .each(function () {
+        setSvgFilter(this, leafGlow);
+      })
       .on("mousemove", (event, d) => {
         tooltip.innerHTML =
           `<strong>${signLabel(d.logo)}</strong><br>` + `${categoryLabel(d.category.cat)} · ${signYears(d.logo)}`;
@@ -534,7 +572,19 @@ function drawTreemap(logos) {
       .attr("class", "tm-name")
       .attr("x", (d) => d.x0 + 14)
       .attr("y", (d) => d.y0 + (small ? 27 : 32))
-      .text((d) => categoryLabel(d.cat));
+      .text((d) => categoryLabel(d.cat))
+      .each(function (d) {
+        // a word, ~20-30 units tall and 60 or more wide: room for the glow
+        // (16 units) in fractions of it
+        const url = svgFilter(`tm-name-${d.color.replace("#", "")}`, (f) => appendShadows(f, TREEMAP_GLOW.name, d.color), {
+          units: "box",
+          x: -0.3,
+          y: -0.8,
+          width: 1.6,
+          height: 2.6,
+        });
+        setSvgFilter(this, url);
+      });
     labelled
       .append("text")
       .attr("class", "tm-count")

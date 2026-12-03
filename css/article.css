@@ -1416,14 +1416,14 @@ body.show-dock .dock {
   fill: color-mix(in srgb, var(--c) 7%, transparent);
   stroke: var(--c);
   stroke-width: 2.5;
-  filter: drop-shadow(0 0 2px var(--c)) drop-shadow(0 0 9px var(--c));
+  /* glow: an SVG filter set by js/article.js (TREEMAP_GLOW.tube) */
 }
 
 .tm-cat rect.tm-leaf {
   fill: color-mix(in srgb, var(--lc) 16%, transparent);
   stroke: var(--lc);
   stroke-width: 1.5;
-  filter: drop-shadow(0 0 1px var(--lc)) drop-shadow(0 0 4px var(--lc));
+  /* glow: an SVG filter set by js/article.js (TREEMAP_GLOW.leaf) */
   transition: fill 0.15s ease;
 }
 
@@ -1457,7 +1457,7 @@ body.show-dock .dock {
 .tm-cat .tm-name {
   font-family: var(--f-display);
   font-size: 26px;
-  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--c) 70%, transparent));
+  /* glow: an SVG filter set by js/article.js (TREEMAP_GLOW.name) */
 }
 
 @media (max-width: 600px) {
