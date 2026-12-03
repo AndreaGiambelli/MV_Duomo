@@ -106,12 +106,13 @@ test("the static build contains no backend file and still passes its checks", ()
   }
 });
 
-test("wrangler.toml: one date, no flags, no database or feature online", () => {
+test("wrangler.toml: one date, nodejs_compat only, no database or feature online", () => {
   const toml = readFileSync(join(ROOT, "wrangler.toml"), "utf8");
   const code = toml.replace(/#[^\n]*/g, "");
   assert.match(code, /^compatibility_date = "2026-12-01"$/m);
   assert.match(code, /^pages_build_output_dir = "dist"$/m);
-  assert.ok(!/compatibility_flags|MV_FEATURES/.test(code), "flags or features in wrangler.toml");
+  assert.match(code, /^compatibility_flags = \["nodejs_compat"\]$/m);
+  assert.ok(!/MV_FEATURES/.test(code), "features in wrangler.toml");
   // remote environments: no binding, their own MV_ENV
   assert.match(code, /\[env\.preview\]\s*\nhyperdrive = \[\]/);
   assert.match(code, /\[env\.production\]\s*\nhyperdrive = \[\]/);

@@ -16,10 +16,15 @@ pages_build_output_dir = "dist"
 
 # The same date locally, in Preview and in Production, changed only in a
 # commit. From 2026-08-04 nodejs_compat (which node-postgres needs) is on by
-# default, so no compatibility_flags. The local runtime pinned in devtools/
+# default at runtime; the flag below makes it explicit for the build too. The local runtime pinned in devtools/
 # (workerd 1.20261129.1) supports dates up to 2026-11-29 and runs this one
 # as 2026-11-29 (docs/backend-local-environment.md).
 compatibility_date = "2026-12-01"
+# Explicit, although the date already implies it: Cloudflare's docs require
+# nodejs_compat for Pages Functions with Hyperdrive bindings, and the Pages
+# build bundles node-postgres (pg) only when the flag is passed to it (the
+# preview of 6b9d75e failed to build without it).
+compatibility_flags = ["nodejs_compat"]
 
 # Local development (wrangler pages dev). The three Hyperdrive bindings,
 # one per module; the ids are placeholders, the connection strings never

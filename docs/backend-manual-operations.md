@@ -10,7 +10,7 @@ menu possono cambiare: se non corrispondono, cerca la voce tra parentesi.
 | Operazione | Stato |
 |---|---|
 | `MV_ENV` in Production (`production`) e Preview (`preview`) | ✔ fatto |
-| Compatibility date **2026-12-01** in Production e Preview, nessun flag | ✔ fatto |
+| Compatibility date **2026-12-01** in Production e Preview | ✔ fatto. Il flag `nodejs_compat` è ora in `wrangler.toml` (anteprime); in Production (dashboard) andrà aggiunto quando il branch `production` riceverà le Functions |
 | **Cloudflare Access** sulle anteprime, policy limitata al tuo indirizzo email | ✔ attivo |
 | Prova di autenticazione in finestra privata | ✔ superata |
 | Iscrizioni pubbliche Supabase disattivate | ✔ fatto |

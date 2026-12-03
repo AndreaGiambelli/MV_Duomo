@@ -96,9 +96,12 @@ Codici d'errore: `bad_request` (400), `forbidden_origin` (403), `not_found` (404
   SQLSTATE a cinque caratteri, mai messaggi, valori, host o utenti.
 - **Timeout:** 5 s di connessione e di query lato client; `statement_timeout` del ruolo 5 s
   (3 s per gli analytics); `idle_in_transaction_session_timeout` 10 s.
-- **Workerd:** `pg` usa i socket TCP di `nodejs_compat`, attivo di default dalla
-  compatibility date 2026-08-04. Con 2026-12-01 non serve alcun flag (test: con
-  2026-08-03 il bundle non si costruisce).
+- **Workerd:** `pg` usa i socket TCP di `nodejs_compat`. A runtime è attivo di default
+  dalla compatibility date 2026-08-04, ma **il build di Cloudflare Pages lo richiede
+  esplicitamente**: il deployment dell'anteprima `6b9d75e` (il primo con `pg` nel bundle)
+  è fallito senza il flag. Da allora `wrangler.toml` dichiara
+  `compatibility_flags = ["nodejs_compat"]`, come chiede la documentazione di Pages per
+  Hyperdrive.
 
 Il vecchio adapter Data API (`backend/shared/supabase.js`) è stato rimosso; la sua storia
 resta in git (commit `3e2244a`, `7023bb3`).
@@ -183,7 +186,10 @@ abbiano; la separazione locale/remoto è garantita dalla configurazione, non dal
   compatibility date `2026-12-01`, identici al file.
 - **Restano sempre in dashboard:** comando di build, secret.
 - I blocchi `vars` e `hyperdrive` **non si ereditano**: ogni ambiente li ripete.
-- **Compatibility date:** `2026-12-01` ovunque, nessun flag. Il runtime locale fissato
+- **Compatibility date:** `2026-12-01` ovunque, con il flag `nodejs_compat`. **Il branch
+  `production`**, che non ha `wrangler.toml`, usa la dashboard: quando vi arriveranno le
+  Functions con `pg`, il flag va aggiunto anche lì (*Settings → Runtime → Compatibility
+  flags*, Production). Il runtime locale fissato
   (Wrangler 4.170.0, workerd 1.20261129.1) supporta date fino al 2026-11-29 e usa quella:
   scarto noto, nessuna differenza rilevante per il nostro codice tra le due date.
 

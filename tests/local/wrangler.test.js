@@ -73,12 +73,14 @@ const freePort = () =>
   });
 
 // a temporary project with the fixture route
-function project({ compatibilityDate } = {}) {
+function project({ compatibilityDate, dropFlags } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "mv-wrangler-"));
   dirs.push(dir);
   for (const part of ["functions", "backend", "wrangler.toml", "package.json", "node_modules"]) cpSync(join(ROOT, part), join(dir, part), { recursive: true });
-  if (compatibilityDate) {
-    const toml = readFileSync(join(dir, "wrangler.toml"), "utf8").replace(/^compatibility_date = ".*"$/m, `compatibility_date = "${compatibilityDate}"`);
+  if (compatibilityDate || dropFlags) {
+    let toml = readFileSync(join(dir, "wrangler.toml"), "utf8");
+    if (compatibilityDate) toml = toml.replace(/^compatibility_date = ".*"$/m, `compatibility_date = "${compatibilityDate}"`);
+    if (dropFlags) toml = toml.replace(/^compatibility_flags = .*$/m, "");
     writeFileSync(join(dir, "wrangler.toml"), toml);
   }
   mkdirSync(join(dir, "functions/api/__fixture"), { recursive: true });
@@ -233,20 +235,20 @@ test("Wrangler: previews refuse any binding; production can't tell local from re
   }
 });
 
-test("nodejs_compat: needed by pg, on by default from 2026-08-04, so no flag", { skip, timeout: 180000 }, async () => {
-  // the day before the default: pg's Node modules can't be resolved
-  const old = await wranglerWith({ MV_ENV: "development" }, hyperdriveEnv(), { compatibilityDate: "2026-08-03" });
+test("nodejs_compat: pg needs it; without it (and without a recent date) the bundle can't build", { skip, timeout: 180000 }, async () => {
+  // the day before the runtime default, and the flag removed: pg's Node
+  // modules can't be resolved
+  const old = await wranglerWith({ MV_ENV: "development" }, hyperdriveEnv(), { compatibilityDate: "2026-08-03", dropFlags: true });
   try {
     assert.equal(old.up, false, "started without nodejs_compat: the flag would not be needed at all");
     assert.match(old.output(), /nodejs_compat|Could not resolve|No such module/i);
   } finally {
     await old.stop();
   }
-  // the configured date (2026-12-01, run locally as 2026-11-29): works,
-  // shown by the tests above; here just that wrangler.toml sets no flag
+  // wrangler.toml declares it explicitly (the Pages build needs it)
   const toml = readFileSync(join(ROOT, "wrangler.toml"), "utf8");
   assert.match(toml, /^compatibility_date = "2026-12-01"$/m);
-  assert.ok(!/^compatibility_flags/m.test(toml));
+  assert.match(toml, /^compatibility_flags = \["nodejs_compat"\]$/m);
 });
 
 test("the built Functions bundle contains no credential", { skip, timeout: 180000 }, () => {
