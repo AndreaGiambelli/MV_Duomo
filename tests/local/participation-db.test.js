@@ -6,7 +6,8 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { localStatus, sql, dockerAvailable } from "./helpers.js";
+import { spawn } from "node:child_process";
+import { localStatus, sql, dockerAvailable, DB_CONTAINER } from "./helpers.js";
 import { createModuleDatabase } from "../../backend/shared/postgres.js";
 import { MODULE_DATABASE } from "../../backend/shared/config.js";
 
@@ -40,18 +41,34 @@ before(() => {
   for (const m of MODULES) sql(`alter role ${MODULE_DATABASE[m].role} password '${PASSWORDS[m]}';`);
 });
 after(() => {
-  if (status) sql("delete from participation.polls where id like 'mv-test-%';", { allowError: true });
+  if (status) {
+    sql("drop trigger if exists mv_test_fail on participation.daily_totals; drop function if exists participation.mv_test_fail();", { allowError: true });
+    sql("delete from participation.polls where id like 'mv-test-%';", { allowError: true });
+  }
 });
+
+// votes cast `daysAgo` days ago (UTC), inserted directly as for an old poll
+function oldVotes(id, daysAgo, choices, { synthetic = false } = {}) {
+  const values = choices
+    .map((c) => `('${id}', '\\x${randomBytes(32).toString("hex")}', '${c}', ((now() at time zone 'utc')::date - ${daysAgo}), ${synthetic})`)
+    .join(",");
+  sql(`insert into participation.votes (poll_id, dedupe_key, choice, cast_on, synthetic) values ${values};`);
+}
+// the administrative operation, as the module's owner
+const aggregate = (id, keep = "") =>
+  sql(`set role mv_participation_owner; select participation.aggregate_expired('${id}'${keep ? `, ${keep}` : ""});`, { allowError: true });
+const individual = (id) => Number(sql(`select count(*) from participation.votes where poll_id = '${id}';`).out);
+const daily = (id) => sql(`select coalesce(string_agg(format('%s:%s:%s', (now() at time zone 'utc')::date - day, choice, votes), ',' order by day desc, choice), '') from participation.daily_totals where poll_id = '${id}';`).out;
 
 test("P1. schema: tables owned by the module, RLS forced, nothing granted on them", { skip }, () => {
   const t = sql(`select string_agg(format('%s %s %s %s', c.relname, pg_get_userbyid(c.relowner), c.relrowsecurity, c.relforcerowsecurity), ',' order by c.relname)
                  from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'participation' and c.relkind = 'r';`).out;
-  assert.equal(t, "polls mv_participation_owner t t,vote_rate mv_participation_owner t t,votes mv_participation_owner t t");
+  assert.equal(t, "daily_totals mv_participation_owner t t,polls mv_participation_owner t t,vote_rate mv_participation_owner t t,votes mv_participation_owner t t");
   // what a vote row holds: nothing more
   const cols = sql(`select string_agg(column_name, ',' order by ordinal_position) from information_schema.columns where table_schema = 'participation' and table_name = 'votes';`).out;
   assert.equal(cols, "poll_id,dedupe_key,choice,cast_on,synthetic");
   for (const role of [...MODULES.map((m) => MODULE_DATABASE[m].role), "anon", "authenticated", "service_role", "authenticator"]) {
-    for (const table of ["polls", "votes", "vote_rate"]) {
+    for (const table of ["polls", "votes", "vote_rate", "daily_totals"]) {
       const p = sql(`select has_table_privilege('${role}', 'participation.${table}', 'SELECT') or has_table_privilege('${role}', 'participation.${table}', 'INSERT') or has_table_privilege('${role}', 'participation.${table}', 'UPDATE') or has_table_privilege('${role}', 'participation.${table}', 'DELETE');`).out;
       assert.equal(p, "f", `${role} on ${table}`);
     }
@@ -59,7 +76,14 @@ test("P1. schema: tables owned by the module, RLS forced, nothing granted on the
 });
 
 test("P2. functions: two for the poll's backend role, nothing for anyone else", { skip }, () => {
-  const fns = { poll_state: "participation.poll_state(text, bytea, boolean)", cast_vote: "participation.cast_vote(text, text, bytea)", results_of: "participation.results_of(text, text[])", state_of: "participation.state_of(participation.polls)" };
+  const fns = {
+    poll_state: "participation.poll_state(text, bytea, boolean)",
+    cast_vote: "participation.cast_vote(text, text, bytea)",
+    results_of: "participation.results_of(text, text[])",
+    state_of: "participation.state_of(participation.polls)",
+    counts_of: "participation.counts_of(text)",
+    aggregate_expired: "participation.aggregate_expired(text, integer)",
+  };
   for (const role of [...MODULES.map((m) => MODULE_DATABASE[m].role), "anon", "authenticated", "service_role", "authenticator", "public"]) {
     for (const [name, sig] of Object.entries(fns)) {
       const can = role === "public"
@@ -245,3 +269,152 @@ test("P11. the article's poll exists, open, with the four answers", { skip }, as
   const r = await db().call("poll_state", ["riaccendere-2026", null, false]);
   assert.deepEqual([r.found, r.state, r.choices], [true, "open", CHOICES]);
 });
+
+test("R1. aggregation: only keys past the cookie's life go; results identical; recent + aggregated both counted", { skip }, async () => {
+  const id = newPoll("mv-test-retention");
+  oldVotes(id, 200, ["no", "no", "permanente"]);
+  oldVotes(id, 93, ["occasioni"]);
+  oldVotes(id, 92, ["indeciso", "indeciso"]); // on the cutoff day: goes
+  oldVotes(id, 91, ["no"]); // the cookie may still be alive: stays
+  oldVotes(id, 3, ["permanente", "occasioni"]);
+  for (let i = 0; i < 12; i++) await db().call("cast_vote", [id, CHOICES[i % 4], key()]);
+  const before = await db().call("poll_state", [id, null, true]);
+  assert.equal(before.results.total, 21);
+
+  const r = aggregate(id);
+  assert.ok(r.ok, r.err);
+  const report = JSON.parse(r.out);
+  assert.equal(report.votes_aggregated, 6);
+  assert.equal(report.days_touched, 3);
+  assert.equal(report.results_unchanged, true);
+  assert.equal(individual(id), 15, "91 days ago, 3 days ago and today stay individual");
+  assert.equal(daily(id), "92:indeciso:2,93:occasioni:1,200:no:2,200:permanente:1");
+  const after = await db().call("poll_state", [id, null, true]);
+  assert.deepEqual(after.results, before.results, "the same results, from recent rows + daily totals");
+  // a key of 91 days ago still answers "already voted"; an aggregated one can't
+  assert.equal(sql(`select count(*) from participation.votes where poll_id = '${id}' and cast_on = (now() at time zone 'utc')::date - 91;`).out, "1");
+});
+
+test("R2. the operation refuses to drop keys too early, and unknown polls", { skip }, () => {
+  const id = newPoll("mv-test-retention-early");
+  oldVotes(id, 91, ["no"]);
+  for (const keep of ["90", "0", "-5", "null"]) {
+    const r = aggregate(id, keep);
+    assert.equal(r.ok, false, keep);
+    assert.match(r.err, /at least 91/);
+  }
+  assert.equal(individual(id), 1);
+  // 91 is the strict minimum (no margin): the 91-day-old vote goes then
+  assert.ok(aggregate(id, "91").ok);
+  assert.equal(individual(id), 0);
+  assert.match(aggregate("mv-test-nope").err, /no such poll/);
+});
+
+test("R3. idempotent: running it again changes nothing", { skip }, async () => {
+  const id = newPoll("mv-test-retention-again");
+  oldVotes(id, 120, ["no", "occasioni", "occasioni"]);
+  const first = JSON.parse(aggregate(id).out);
+  const snapshot = [daily(id), individual(id)];
+  for (let i = 0; i < 3; i++) {
+    const again = JSON.parse(aggregate(id).out);
+    assert.equal(again.votes_aggregated, 0);
+    assert.deepEqual(again.counts, first.counts);
+  }
+  assert.deepEqual([daily(id), individual(id)], snapshot);
+  // later votes of the same old day merge into the same row
+  oldVotes(id, 120, ["occasioni"]);
+  assert.equal(JSON.parse(aggregate(id).out).votes_aggregated, 1);
+  assert.equal(daily(id), "120:no:1,120:occasioni:3");
+});
+
+test("R4. synthetic votes never reach the aggregates", { skip }, async () => {
+  const id = newPoll("mv-test-retention-synthetic");
+  oldVotes(id, 150, ["no", "no", "no"], { synthetic: true });
+  oldVotes(id, 150, ["permanente"]);
+  aggregate(id);
+  assert.equal(daily(id), "150:permanente:1");
+  assert.equal(sql(`select count(*) from participation.votes where poll_id = '${id}' and synthetic;`).out, "3", "left for poll:reset, never aggregated");
+  assert.equal(sql("select count(*) from participation.daily_totals d join participation.polls p on p.id = d.poll_id where p.id like 'mv-test-%' and d.choice is null;").out, "0");
+});
+
+// the same operation without blocking Node's event loop (sql() is
+// synchronous), so that votes really run at the same time; pg_sleep inside
+// the transaction keeps the tables locked for a while, to make the overlap
+// certain
+function aggregateAsync(id, holdSeconds = 0) {
+  return new Promise((resolve) => {
+    const child = spawn("docker", ["exec", "-i", DB_CONTAINER, "psql", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres"]);
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (err += d));
+    child.on("close", (code) => resolve({ ok: code === 0, out: out.trim(), err: err.trim() }));
+    child.stdin.end(`begin; set local role mv_participation_owner;
+      select participation.aggregate_expired('${id}');
+      select pg_sleep(${holdSeconds}); commit;`);
+  });
+}
+
+test("R5. votes arriving while it runs: none lost, none doubled", { skip, timeout: 120000 }, async () => {
+  const id = newPoll("mv-test-retention-race");
+  oldVotes(id, 100, Array.from({ length: 300 }, (_, i) => CHOICES[i % 4]));
+  const voting = (async () => {
+    const out = [];
+    for (let wave = 0; wave < 20; wave++) {
+      out.push(...(await Promise.all(Array.from({ length: 5 }, (_, i) => db().call("cast_vote", [id, CHOICES[(wave + i) % 4], key()]).then((r) => r.status, () => "refused")))));
+    }
+    return out;
+  })();
+  // five runs at once while the votes come in; the first holds its lock
+  // for 1.5 s: votes wait (the backend's statement_timeout is 5 s), then go
+  const started = Date.now();
+  const runs = await Promise.all([aggregateAsync(id, 1.5), ...Array.from({ length: 4 }, () => aggregateAsync(id))]);
+  const statuses = await voting;
+  const ms = Date.now() - started;
+  assert.ok(runs.every((r) => r.ok), runs.map((r) => r.err).join(" | "));
+  const accepted = statuses.filter((s) => s === "accepted").length;
+  assert.ok(accepted > 0);
+  const res = await db().call("poll_state", [id, null, true]);
+  assert.equal(res.results.total, 300 + accepted);
+  assert.equal(individual(id), accepted, "only today's votes are individual");
+  assert.equal(Number(sql(`select sum(votes) from participation.daily_totals where poll_id = '${id}';`).out), 300);
+  const moved = runs.map((r) => JSON.parse(r.out.split("\n")[0]).votes_aggregated);
+  assert.deepEqual(moved.sort((a, b) => b - a), [300, 0, 0, 0, 0], "one run moves everything, the others nothing");
+  assert.ok(ms >= 1500, "the votes overlapped with a held lock");
+  console.log(`# retention under load: ${accepted} votes accepted while 5 runs overlapped (${ms} ms), ${statuses.length - accepted} refused by the connection limit`);
+});
+
+test("R6. a failure halfway leaves everything as it was; the next run completes", { skip }, () => {
+  const id = newPoll("mv-test-retention-fail");
+  oldVotes(id, 130, ["no", "permanente", "permanente"]);
+  oldVotes(id, 131, ["indeciso"]);
+  // make the write of the aggregates fail, as a crash or a constraint would
+  sql(`create function participation.mv_test_fail() returns trigger language plpgsql as $$ begin raise exception 'simulated failure'; end $$;
+       create trigger mv_test_fail before insert or update on participation.daily_totals for each row execute function participation.mv_test_fail();`);
+  try {
+    const r = aggregate(id);
+    assert.equal(r.ok, false);
+    assert.match(r.err, /simulated failure/);
+    assert.equal(individual(id), 4, "no row deleted");
+    assert.equal(daily(id), "", "no aggregate written");
+  } finally {
+    sql("drop trigger mv_test_fail on participation.daily_totals; drop function participation.mv_test_fail();");
+  }
+  const ok = JSON.parse(aggregate(id).out);
+  assert.equal(ok.votes_aggregated, 4);
+  assert.equal(individual(id), 0);
+  assert.equal(daily(id), "130:no:1,130:permanente:2,131:indeciso:1");
+});
+
+test("R7. only the owner may aggregate: not the backend, not the platform roles", { skip }, () => {
+  const id = newPoll("mv-test-retention-priv");
+  oldVotes(id, 100, ["no"]);
+  const r = as("participation", `select participation.aggregate_expired('${id}');`);
+  assert.equal(r.ok, false);
+  assert.match(r.err, /permission denied/);
+  for (const role of ["anon", "authenticated", "service_role"]) {
+    assert.equal(sql(`set role ${role}; select participation.aggregate_expired('${id}');`, { allowError: true }).ok, false, role);
+  }
+  assert.equal(individual(id), 1);
+});
+

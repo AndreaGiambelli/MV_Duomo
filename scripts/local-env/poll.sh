@@ -5,7 +5,9 @@
 #                                 http://127.0.0.1:8788 (Ctrl+C to stop)
 #   npm run poll:seed -- 40       40 synthetic votes in the local poll
 #   npm run poll:reset            removes every vote of the local poll
-#                                 (synthetic and those cast in the browser)
+#                                 (synthetic, cast in the browser, aggregated)
+#   npm run poll:aggregate        the retention operation on the local poll:
+#                                 votes older than 92 days -> daily totals
 #
 # Local only: every command talks to the local database container
 # (supabase_db_mv-duomo) and nothing else. reset touches only the poll's
@@ -77,21 +79,33 @@ SQL
     need_db
     psql_local -v poll="$POLL" <<'SQL'
 with v as (delete from participation.votes where poll_id = :'poll' returning 1),
-     r as (delete from participation.vote_rate where poll_id = :'poll' returning 1)
-select format('removed from the local poll %s: %s votes, %s rate counters', :'poll',
-              (select count(*) from v), (select count(*) from r));
+     r as (delete from participation.vote_rate where poll_id = :'poll' returning 1),
+     d as (delete from participation.daily_totals where poll_id = :'poll' returning votes)
+select format('removed from the local poll %s: %s votes, %s rate counters, %s aggregated votes', :'poll',
+              (select count(*) from v), (select count(*) from r), (select coalesce(sum(votes), 0) from d));
 SQL
     echo "(a vote cookie in the browser now matches nothing: that browser can vote again)"
+    ;;
+  aggregate)
+    need_db
+    # as the module's owner, like the administrative run it stands for
+    psql_local -v poll="$POLL" <<'SQL'
+set role mv_participation_owner;
+select jsonb_pretty(participation.aggregate_expired(:'poll'));
+SQL
     ;;
   status)
     need_db
     psql_local -v poll="$POLL" <<'SQL'
-select format('%s: %s votes (%s synthetic)', :'poll', count(*), count(*) filter (where synthetic))
-  from participation.votes where poll_id = :'poll';
+select format('%s: %s individual votes (%s synthetic), %s aggregated in %s days', :'poll',
+              (select count(*) from participation.votes where poll_id = :'poll'),
+              (select count(*) from participation.votes where poll_id = :'poll' and synthetic),
+              (select coalesce(sum(votes), 0) from participation.daily_totals where poll_id = :'poll'),
+              (select count(distinct day) from participation.daily_totals where poll_id = :'poll'));
 SQL
     ;;
   *)
-    echo "usage: $0 dev | seed N | reset | status" >&2
+    echo "usage: $0 dev | seed N | reset | aggregate | status" >&2
     exit 2
     ;;
 esac
