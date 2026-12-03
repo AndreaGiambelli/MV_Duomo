@@ -17,3 +17,6 @@ supabase/.branches/
 node_modules/
 .tools/
 .env.hyperdrive.local
+
+# remote project refs for scripts/remote/migrate.sh (not secret, kept local)
+.remote-projects
