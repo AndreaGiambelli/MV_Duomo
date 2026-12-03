@@ -85,6 +85,9 @@ PUBLIC = {
     # LAB (P0 prototype, mobile facade): delete these two lines with the lab
     "lab-facciata.html": None,
     "lab/": None,
+    "lab/halos/": None,  # LAB: baked glow (render/bake-halos.mjs)
+    "lab/halos/full/": None,  # LAB
+    "lab/halos/light/": None,  # LAB
 }
 
 # never in dist/, whatever the list says

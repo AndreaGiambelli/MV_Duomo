@@ -20,12 +20,15 @@
   };
   const ROOM = 20; // units around each unit for the glow to spread into
   const MODES = [
-    ["css", "CSS (oggi)"],
+    ["pre-full", "Precalcolato pieno"],
+    ["pre-light", "Precalcolato leggero"],
     ["svg-full", "SVG pieno"],
     ["svg-light", "SVG leggero"],
     ["off", "Nessuno"],
+    ["css", "CSS (oggi)"],
   ];
-  let mode = "svg-full";
+  let mode = "pre-full";
+  const isPre = () => mode.startsWith("pre-");
 
   // one <defs> of our own, in its own hidden <svg>: url(#id) reaches it
   // from every SVG of the page
@@ -100,28 +103,195 @@
     return id;
   }
 
+  function setFilter(el, value) {
+    if (el.style.filter !== value) el.style.filter = value;
+  }
+
   function applyTo(el) {
+    if (isPre()) {
+      // the facade's glow comes from the baked images; the rest of the
+      // page (catalog, figures) keeps today's CSS in this round
+      setFilter(el, el.closest("#Logos") ? "none" : "");
+      return;
+    }
     if (mode === "css") {
-      el.style.removeProperty("filter");
+      setFilter(el, "");
       return;
     }
     if (mode === "off") {
-      el.style.filter = "none";
+      setFilter(el, "none");
       return;
     }
     const u = register(el);
     // the catalog keeps its own lighter glow, as in style.css
     const layers = mode === "svg-light" || el.closest("#logo-wall-grid") ? "light" : "full";
-    el.style.filter = `url(#${filterFor(u, layers)})`;
+    setFilter(el, `url("#${filterFor(u, layers)}")`);
   }
 
   function applyAll() {
     document.querySelectorAll(".glow-unit").forEach(applyTo);
     document.querySelectorAll("#Logos .unlit").forEach((g) => {
-      if (mode === "css") g.style.removeProperty("filter");
-      else g.style.filter = mode === "off" ? "none" : "url(#lt-unlit)";
+      setFilter(g, mode === "css" ? "" : mode === "off" ? "none" : 'url("#lt-unlit")');
     });
+    showHalos();
     updateLabel();
+  }
+
+  /// Baked halos (render/bake-halos.mjs -> lab/halos/) ///
+
+  // One image per glow unit, or per step of a light sequence, drawn over
+  // the facade's SVG in a layer of its own. Nothing in it is filtered: what
+  // changes is only the opacity of the images and of their boxes, which
+  // the browser composites without drawing anything again:
+  //   year box   follows the sign's [data-logo] groups (the year's fade)
+  //   flicker    the same neon-flicker as the unit, on the same clock
+  //   image      follows its step's tubes (the light sequence)
+  const VB_W = 1129;
+  const VB_H = 600;
+  const FLICKER = [
+    { offset: 0, opacity: 1 },
+    { offset: 0.36, opacity: 1 },
+    { offset: 0.38, opacity: 0.6 },
+    { offset: 0.4, opacity: 1 },
+    { offset: 0.94, opacity: 1 },
+    { offset: 0.96, opacity: 0.45 },
+    { offset: 0.98, opacity: 1 },
+    { offset: 1, opacity: 1 },
+  ].map((k) => ({ ...k, easing: "ease" })); // CSS's default per segment
+  const version = document.documentElement.dataset.assetVersion;
+  const q = version ? "?v=" + version : "";
+  let manifest = null;
+  let manifestLoading = null;
+  const layers = {}; // mode -> layer element
+  let haloNote = "";
+
+  const style = document.createElement("style");
+  style.textContent =
+    ".lt-halos{position:absolute;inset:0;z-index:2;pointer-events:none}" +
+    ".lt-halos div,.lt-halos img{position:absolute}" +
+    ".lt-year{transition:opacity .35s ease}" +
+    ".lt-flick{inset:0}" +
+    "body.facade-off .lt-halos{display:none}";
+  document.head.append(style);
+
+  function pct(v, of) {
+    return (v / of) * 100 + "%";
+  }
+
+  function buildLayer(which) {
+    const map = document.getElementById("map");
+    const units = document.querySelectorAll("#Logos .glow-unit");
+    const layer = document.createElement("div");
+    layer.className = "lt-halos";
+    layer.hidden = true;
+    map.append(layer);
+    const byUnit = new Map();
+    manifest.halos.forEach((h, n) => {
+      if (!byUnit.has(h.unit)) byUnit.set(h.unit, []);
+      byUnit.get(h.unit).push({ ...h, n });
+    });
+    const tubeImgs = new Map(); // tube -> images following it
+    const groupBoxes = new Map(); // [data-logo] group -> year boxes it drives
+    byUnit.forEach((list, ui) => {
+      const unit = units[ui];
+      if (!unit) return;
+      // the unit's box: the union of its halos
+      const x0 = Math.min(...list.map((h) => h[which].x));
+      const y0 = Math.min(...list.map((h) => h[which].y));
+      const x1 = Math.max(...list.map((h) => h[which].x + h[which].w));
+      const y1 = Math.max(...list.map((h) => h[which].y + h[which].h));
+      const year = document.createElement("div");
+      year.className = "lt-year";
+      Object.assign(year.style, { left: pct(x0, VB_W), top: pct(y0, VB_H), width: pct(x1 - x0, VB_W), height: pct(y1 - y0, VB_H) });
+      const flick = document.createElement("div");
+      flick.className = "lt-flick";
+      year.append(flick);
+      const all = unit.querySelectorAll("*");
+      list.forEach((h) => {
+        const img = document.createElement("img");
+        img.alt = "";
+        img.decoding = "async";
+        img.src = `lab/halos/${which}/${h.n}.webp${q}`;
+        const r = h[which];
+        Object.assign(img.style, {
+          left: pct(r.x - x0, x1 - x0),
+          top: pct(r.y - y0, y1 - y0),
+          width: pct(r.w, x1 - x0),
+          height: pct(r.h, y1 - y0),
+        });
+        flick.append(img);
+        if (h.tubes && !h.still) {
+          const tube = all[h.tubes[0]];
+          if (tube) {
+            if (!tubeImgs.has(tube)) tubeImgs.set(tube, []);
+            tubeImgs.get(tube).push(img);
+            img.style.opacity = tube.style.opacity === "" ? 1 : tube.style.opacity;
+          }
+        }
+      });
+      // the year: every [data-logo] above the unit, multiplied
+      const groups = [];
+      for (let g = unit.closest("[data-logo]"); g && g.id !== "Logos"; g = g.parentElement.closest("[data-logo]")) groups.push(g);
+      const rec = { year, groups };
+      groups.forEach((g) => {
+        if (!groupBoxes.has(g)) groupBoxes.set(g, []);
+        groupBoxes.get(g).push(rec);
+      });
+      setYearOpacity(rec);
+      layer.append(year);
+      // the flicker, started on the unit's own clock
+      const css = unit.getAnimations().find((a) => a.animationName === "neon-flicker");
+      if (css) {
+        css.ready.then(() => {
+          const a = flick.animate(FLICKER, { duration: 9000, iterations: Infinity, delay: css.effect.getTiming().delay });
+          a.startTime = css.startTime;
+        });
+      }
+    });
+    // follow the page: the year's fade and the light sequences both set
+    // inline opacity, on the groups and on the tubes
+    new MutationObserver((records) => {
+      records.forEach((r) => {
+        const imgs = tubeImgs.get(r.target);
+        if (imgs) {
+          const o = r.target.style.opacity === "" ? 1 : r.target.style.opacity;
+          imgs.forEach((img) => (img.style.opacity = o));
+        }
+        const boxes = groupBoxes.get(r.target);
+        if (boxes) boxes.forEach(setYearOpacity);
+      });
+    }).observe(document.getElementById("Logos"), { subtree: true, attributes: true, attributeFilter: ["style"] });
+    haloNote = units.length === manifest.units ? "" : ` · ATTENZIONE: ${units.length} unità invece di ${manifest.units}`;
+    return layer;
+  }
+
+  function setYearOpacity(rec) {
+    rec.year.style.opacity = rec.groups.reduce((p, g) => p * (g.style.opacity === "" ? 1 : +g.style.opacity), 1);
+  }
+
+  let facadeIn = false;
+  document.addEventListener("duomolights:colors", () => requestAnimationFrame(() => setTimeout(() => {
+    facadeIn = true;
+    showHalos();
+  }, 80)), { once: true });
+
+  async function showHalos() {
+    Object.values(layers).forEach((l) => (l.hidden = true));
+    if (!isPre() || !facadeIn) return;
+    const which = mode === "pre-full" ? "full" : "light";
+    if (!manifest) {
+      manifestLoading =
+        manifestLoading ||
+        fetch("lab/halos/halos.json" + q)
+          .then((r) => r.json())
+          .then((m) => {
+            m.units = 1 + Math.max(...m.halos.map((h) => h.unit));
+            return m;
+          });
+      manifest = await manifestLoading;
+    }
+    if (!layers[which]) layers[which] = buildLayer(which);
+    if (isPre() && (mode === "pre-full" ? "full" : "light") === which) layers[which].hidden = false;
   }
 
   // the catalog and the figures are built later, as the reader scrolls
@@ -192,7 +362,8 @@
 
   function updateLabel() {
     const label = MODES.find(([m]) => m === mode)[1];
-    pill.textContent = `Bagliore: ${label}  ▸\n${fps.toFixed(0)} fps · peggiore ${worstShown.toFixed(0)} ms · ${units.size} unità`;
+    const count = isPre() ? `${manifest ? manifest.halos.length : 0} aloni${haloNote}` : `${units.size} unità`;
+    pill.textContent = `Bagliore: ${label}  ▸\n${fps.toFixed(0)} fps · peggiore ${worstShown.toFixed(0)} ms · ${count}`;
   }
 
   applyAll();
