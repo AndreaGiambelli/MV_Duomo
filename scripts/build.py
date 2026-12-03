@@ -82,6 +82,9 @@ PUBLIC = {
     "informative/privacy.html": None,
     "informative/materiali.html": None,
     "informative/informative.css": None,
+    # LAB (P0 prototype, mobile facade): delete these two lines with the lab
+    "lab-facciata.html": None,
+    "lab/": None,
 }
 
 # never in dist/, whatever the list says
@@ -151,6 +154,12 @@ def main():
         sys.exit('articolo.html: <html lang="it"> not found, cannot stamp the version')
     html = version_local_refs(html, version)
     open(page, "w", encoding="utf-8").write(html)
+
+    # LAB: the experiment page, versioned like the article (delete with the lab)
+    lab = os.path.join(OUT, "lab-facciata.html")
+    if os.path.exists(lab):
+        text = open(lab, encoding="utf-8").read().replace('<html lang="it">', f'<html lang="it" data-asset-version="{version}">', 1)
+        open(lab, "w", encoding="utf-8").write(version_local_refs(text, version))
 
     # the facade's photos, versioned like the rest
     facade = os.path.join(OUT, "svg/facade/facade.svg")
@@ -271,7 +280,9 @@ def check(version):
         return rel in published or rel + "/index.html" in published
 
     # addresses in the project's pages
-    for page in ("index.html", "informative/privacy.html", "informative/materiali.html"):
+    for page in ("index.html", "informative/privacy.html", "informative/materiali.html", "lab-facciata.html"):  # LAB
+        if not os.path.exists(os.path.join(OUT, page)):
+            continue
         base = os.path.dirname(f"{PROJECT}/{page}")
         html = open(os.path.join(OUT, page), encoding="utf-8").read()
         for url in re.findall(r'\b(?:src|href)="([^"#][^"]*)"', html):

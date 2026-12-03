@@ -1,0 +1,356 @@
+/* Laboratorio P0 (lab-facciata.html): the facade at large scale under a
+   camera, plus a control panel. Nothing here is used by the article. */
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: #00091c;
+  color: #ece6d3;
+  font-family: "Inter Tight", system-ui, sans-serif;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The stage fills the window, under Safari's bars too; its size is read in
+   JS (innerWidth/innerHeight on every resize), not assumed. Every gesture
+   on it is ours: no page scroll, no pinch zoom, no double-tap zoom. */
+#stage {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  cursor: grab;
+}
+
+#stage.is-dragging {
+  cursor: grabbing;
+}
+
+/* #plane carries the camera: translate (pan) every frame, scale only while
+   a zoom is under way (then the size is committed to #map's layout, so the
+   vectors are drawn again at the new size, sharp). */
+#plane {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+/* style.css makes #map sticky and as wide as its parent; here its size is
+   set in px by lab/facciata.js and always keeps the 1129:600 crop */
+#map {
+  position: relative;
+  top: auto;
+  left: auto;
+  margin: 0;
+  transform: none;
+}
+
+/* the article's own overlays: not part of the experiment */
+#year-display,
+#karaoke-line,
+#seq-black,
+#seq-title,
+#seq-title-card,
+#seq-titles,
+#seq-credits,
+#seq-scrub,
+#seq-timer {
+  display: none !important;
+}
+
+/* ---------- variants of the glow (the facade's own rule is the full one) ---------- */
+
+body.glow-light #Logos .glow-unit {
+  /* the catalog's cheap 2-layer glow (style.css, #logo-wall-grid) */
+  filter: drop-shadow(0 0 1px var(--glow-color, #fff)) drop-shadow(0 0 3px var(--glow-color, #fff));
+}
+
+body.glow-none #Logos .glow-unit {
+  filter: none;
+}
+
+body.flicker-off #Logos .glow-unit,
+body.flicker-off #Logos .flicker-unit {
+  animation: none;
+}
+
+/* ---------- background ---------- */
+
+body.bg-photo #piazza-bg {
+  display: none !important;
+}
+body.bg-photo #piazza-plate {
+  display: block !important;
+}
+body.bg-none #piazza-bg,
+body.bg-none #piazza-plate,
+body.bg-none #map-vignette {
+  display: none !important;
+}
+
+/* ---------- loading ---------- */
+
+.loading {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font: 15px/1.4 "JetBrains Mono", ui-monospace, monospace;
+  color: #9aa0b8;
+  pointer-events: none;
+  transition: opacity 0.4s ease;
+}
+.loading.is-done {
+  opacity: 0;
+}
+
+/* ---------- diagnostics ---------- */
+
+.hud {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 6px);
+  left: calc(env(safe-area-inset-left, 0px) + 6px);
+  margin: 0;
+  padding: 6px 8px;
+  max-width: calc(100vw - 12px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  background: rgb(0 6 20 / 0.72);
+  border: 1px solid rgb(255 255 255 / 0.12);
+  border-radius: 8px;
+  font: 10.5px/1.35 "JetBrains Mono", ui-monospace, monospace;
+  color: #cfd3e6;
+  white-space: pre-wrap;
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* ---------- controls ---------- */
+
+.panel {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  padding: 10px max(10px, env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px));
+  background: rgb(4 9 28 / 0.86);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border-top: 1px solid rgb(255 255 255 / 0.12);
+  max-height: 46svh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  font-size: 15px;
+}
+
+.panel__bar,
+.params {
+  display: grid;
+  gap: 8px;
+}
+
+.params {
+  margin-top: 12px;
+  gap: 14px;
+}
+
+/* the grid above would otherwise win over the hidden attribute */
+[hidden] {
+  display: none !important;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.row > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.seg {
+  display: flex;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.seg button {
+  flex: 1 1 0;
+  min-height: 46px;
+  border: 0;
+  background: transparent;
+  color: #cfd3e6;
+  font: inherit;
+  font-size: 14px;
+}
+.seg button + button {
+  border-left: 1px solid rgb(255 255 255 / 0.18);
+}
+.seg button[aria-pressed="true"] {
+  background: #ff4f8b;
+  color: #10001a;
+  font-weight: 600;
+}
+
+.btn {
+  min-height: 46px;
+  padding: 0 12px;
+  border: 1px solid rgb(255 255 255 / 0.22);
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.06);
+  color: #ece6d3;
+  font: inherit;
+  font-size: 14px;
+}
+.btn:disabled {
+  opacity: 0.4;
+}
+.btn.is-on {
+  background: #4fd8ff;
+  color: #001018;
+  border-color: #4fd8ff;
+  font-weight: 600;
+}
+.btn--quiet {
+  background: transparent;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+}
+.field__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14px;
+}
+.field__head output {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 13px;
+  color: #4fd8ff;
+  white-space: nowrap;
+}
+.field__hint {
+  font-size: 12px;
+  color: #9aa0b8;
+}
+.field.is-off {
+  opacity: 0.4;
+}
+
+/* big thumbs for fingers */
+.field input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 36px;
+  background: transparent;
+  margin: 0;
+}
+.field input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.2);
+}
+.field input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 30px;
+  height: 30px;
+  margin-top: -12px;
+  border-radius: 50%;
+  background: #ece6d3;
+  border: 0;
+}
+.field input[type="range"]::-moz-range-track {
+  height: 6px;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.2);
+}
+.field input[type="range"]::-moz-range-thumb {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #ece6d3;
+  border: 0;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.choices button {
+  flex: 1 1 0;
+  min-height: 42px;
+  border: 1px solid rgb(255 255 255 / 0.2);
+  border-radius: 10px;
+  background: transparent;
+  color: #cfd3e6;
+  font: inherit;
+  font-size: 13px;
+}
+.choices button[aria-pressed="true"] {
+  background: rgb(255 255 255 / 0.9);
+  color: #00091c;
+  font-weight: 600;
+}
+
+.copy-fallback {
+  width: 100%;
+  box-sizing: border-box;
+  font: 11px/1.4 "JetBrains Mono", ui-monospace, monospace;
+  background: #000;
+  color: #cfd3e6;
+  border: 1px solid rgb(255 255 255 / 0.2);
+  border-radius: 8px;
+}
+
+.show-ui {
+  position: fixed;
+  right: calc(env(safe-area-inset-right, 0px) + 10px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+  z-index: 7;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  background: rgb(0 6 20 / 0.45);
+  color: rgb(255 255 255 / 0.7);
+  font-size: 20px;
+  line-height: 1;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  top: 40%;
+  transform: translate(-50%, -50%);
+  z-index: 8;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: rgb(0 6 20 / 0.9);
+  border: 1px solid rgb(255 255 255 / 0.2);
+  font-size: 14px;
+  pointer-events: none;
+}
+
+body.ui-hidden .hud,
+body.ui-hidden .panel {
+  display: none;
+}
+
+:focus-visible {
+  outline: 2px solid #4fd8ff;
+  outline-offset: 2px;
+}

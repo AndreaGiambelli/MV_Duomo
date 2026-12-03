@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="it">
+  <head>
+    <meta charset="utf-8" />
+    <title>Laboratorio · facciata su mobile</title>
+    <!-- viewport-fit=cover: the facade runs under the notch and the home bar -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <!-- opened from the Home screen, Safari shows no bars at all -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#00091c" />
+    <meta name="robots" content="noindex, nofollow" />
+    <link rel="icon" href="data:," />
+    <!--
+      LABORATORIO P0, isolated from the article (docs: the mobile analysis).
+      The real renderer (js/duomoLights.js) draws the real facade into #map,
+      exactly as in articolo.html; lab/facciata.js only moves a camera over
+      it. To delete the lab: this file, the lab/ folder and the two lines
+      marked "LAB" in scripts/build.py.
+      No sensor value is stored, sent or logged; no analytics is loaded.
+    -->
+    <link rel="stylesheet" href="fonts/fonts.css" />
+    <link rel="stylesheet" href="css/style.css" />
+    <link rel="stylesheet" href="lab/facciata.css" />
+    <script src="js/environment.js"></script>
+  </head>
+  <body>
+    <div id="stage">
+      <div id="plane">
+        <!-- the same children as in articolo.html: js/duomoLights.js needs every id -->
+        <div id="map">
+          <img id="piazza-plate" class="piazza-layer" src="img/piazza_plate.jpg" alt="" />
+          <video id="piazza-bg" class="piazza-layer" muted loop playsinline>
+            <source src="video/piazza_timelapse.mp4" type="video/mp4" />
+          </video>
+          <div id="map-vignette"></div>
+          <div id="year-display"></div>
+          <div id="karaoke-line"></div>
+          <div id="seq-black"></div>
+          <img id="seq-title" alt="" />
+          <img id="seq-title-card" src="svg/title_card.svg" alt="" />
+          <div id="seq-titles"></div>
+          <div id="seq-credits"></div>
+          <input id="seq-scrub" type="range" min="0" max="200" step="0.1" value="0" tabindex="-1" />
+          <div id="seq-timer">00:00.0</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- required by js/duomoLights.js, never shown or played here -->
+    <div hidden>
+      <audio id="song" src="audio/milan-me-bel-bele.mp3" preload="none"></audio>
+      <p id="value"></p>
+      <div id="slider"></div>
+    </div>
+
+    <div id="loading" class="loading">Carico la facciata…</div>
+
+    <!-- diagnostics, top -->
+    <pre id="hud" class="hud" aria-live="off"></pre>
+
+    <!-- the one control left when everything is hidden -->
+    <button id="show-ui" class="show-ui" type="button" aria-label="Mostra i controlli" hidden>⚙</button>
+
+    <!-- controls, bottom -->
+    <section id="panel" class="panel" aria-label="Controlli del laboratorio">
+      <div class="panel__bar">
+        <div class="seg" role="radiogroup" aria-label="Variante">
+          <button type="button" data-variant="A" aria-pressed="true">A · dito</button>
+          <button type="button" data-variant="B" aria-pressed="false">B · giroscopio</button>
+          <button type="button" data-variant="C" aria-pressed="false">C · prospettiva</button>
+        </div>
+        <div class="row">
+          <button type="button" id="gyro" class="btn" disabled>Attiva giroscopio</button>
+          <button type="button" id="recenter" class="btn">Ricentra</button>
+          <button type="button" id="whole" class="btn">Facciata intera</button>
+        </div>
+        <div class="row">
+          <button type="button" id="more" class="btn btn--quiet" aria-expanded="false" aria-controls="params">Parametri ▾</button>
+          <button type="button" id="hide-ui" class="btn btn--quiet">Nascondi tutto</button>
+        </div>
+      </div>
+
+      <div id="params" class="params" hidden>
+        <div class="field" data-param="year"></div>
+        <div class="field" data-param="height"></div>
+        <div class="field" data-param="vpos"></div>
+        <div class="field" data-param="margin"></div>
+        <div class="field" data-param="gain"></div>
+        <div class="field" data-param="smoothing"></div>
+        <div class="field" data-param="response"></div>
+        <div class="field" data-param="vertical"></div>
+        <div class="field" data-param="gyroEdge"></div>
+        <div class="field" data-param="perspective"></div>
+        <div class="field" data-param="elasticity"></div>
+        <div class="field" data-param="inertia"></div>
+        <div class="field" data-param="glow"></div>
+        <div class="field" data-param="flicker"></div>
+        <div class="field" data-param="background"></div>
+        <div class="row">
+          <button type="button" id="reset" class="btn">Valori di default</button>
+          <button type="button" id="copy" class="btn">Copia configurazione</button>
+        </div>
+        <textarea id="copy-fallback" class="copy-fallback" rows="6" readonly hidden aria-label="Configurazione da copiare"></textarea>
+      </div>
+    </section>
+
+    <script
+      src="js/vendor/d3@7.9.0/d3.min.js"
+      integrity="sha384-CjloA8y00+1SDAUkjs099PVfnY2KmDC2BZnws9kh8D/lX1s46w6EPhpXdqMfjK6i"
+      crossorigin="anonymous"
+    ></script>
+    <script src="js/d3.timeline.js"></script>
+    <script
+      src="js/vendor/d3-simple-slider@2.0.0/d3-simple-slider.min.js"
+      integrity="sha384-XYy10gcQb0p97MeGw1x2cFykI0ciuCaDKRV/GmepDUz3lkXjYmYukZ5XANX//MqX"
+      crossorigin="anonymous"
+    ></script>
+    <script src="js/duomoLights.js"></script>
+    <script src="lab/facciata.js"></script>
+  </body>
+</html>
