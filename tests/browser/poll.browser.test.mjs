@@ -82,7 +82,7 @@ test("B1. desktop: nothing before the poll; vote; confirmation; cookie; come bac
   await results(page).waitFor({ state: "visible" });
   assert.equal(await page.locator("#poll-results-title").textContent(), "Grazie per aver risposto.");
   const text = await results(page).textContent();
-  assert.match(text, /La raccolta delle risposte è iniziata/);
+  assert.match(text, /La raccolta delle risposte è iniziata\. I risultati saranno visibili dopo le prime 20 risposte\./);
   assert.match(text, /La tua risposta: Sì, in occasioni speciali\./);
   assert.ok(!/%/.test(text), "no percentages below 20 votes");
   await shot(page, "1-desktop-below-threshold");
@@ -96,10 +96,18 @@ test("B1. desktop: nothing before the poll; vote; confirmation; cookie; come bac
   assert.equal(await page.evaluate(() => document.cookie), "", "the page's scripts can't read it");
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0, "nothing in web storage");
 
+  // On reload the browser restores the scroll position: the page starts
+  // at the poll and asks for its state by itself, sometimes before reload()
+  // returns. So listen before reloading, and don't scroll again (waiting
+  // after the reload was the cause of the occasional 30 s timeout).
+  const before = api.length;
+  const answered = page.waitForResponse((r) => r.url().includes("/api/participation/poll"));
   await page.reload({ waitUntil: "load" });
-  await reachPoll(page);
+  await answered;
+  assert.ok(await page.evaluate(() => scrollY > 10000), "scroll position restored at the poll");
   await results(page).waitFor({ state: "visible" });
-  assert.equal(await page.locator("#poll-results-title").textContent(), "Hai già risposto a questo sondaggio.");
+  assert.deepEqual(api.slice(before), ["GET /api/participation/poll"], "exactly one request on coming back");
+  assert.equal(await page.locator("#poll-results-title").textContent(), "Hai già espresso la tua opinione.");
   await context.close();
   assert.equal(sql(`select count(*) from participation.votes where poll_id = '${POLL}';`).out, "1");
 });
@@ -117,8 +125,8 @@ test("B2. phone: above the threshold, percentages and total; no horizontal scrol
   await results(page).waitFor({ state: "visible" });
   assert.equal(await page.locator(".result__pct").count(), 4);
   const pcts = (await page.locator(".result__pct").allTextContents()).map((t) => Number(t.replace("%", "")));
-  assert.ok(Math.abs(pcts.reduce((a, b) => a + b, 0) - 100) <= 2, String(pcts));
-  assert.equal(await page.locator(".results__total").textContent(), `Hanno risposto ${expected} persone.`);
+  assert.equal(pcts.reduce((a, b) => a + b, 0), 100, `percentages ${pcts} must add up to 100`);
+  assert.equal(await page.locator(".results__total").textContent(), `${expected} risposte raccolte.`);
   assert.equal(await page.locator(".result.is-mine .result__label").count(), 1);
   assert.match(await page.locator(".result.is-mine").textContent(), /No, preferisco/);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -185,6 +193,46 @@ test("B5. feature off, service down, bot check failing: the right message, never
     } finally {
       await x.stop();
     }
+  }
+});
+
+test("B7. write cap reached: a clear message, the answer still selected, a safe retry", { skip, timeout: 120000 }, async () => {
+  const rows = () => Number(sql(`select count(*) from participation.votes where poll_id = '${POLL}';`).out);
+  // this minute's quota already used up
+  sql(`insert into participation.vote_rate (poll_id, minute, votes) values ('${POLL}', date_trunc('minute', now()), 60)
+       on conflict (poll_id, minute) do update set votes = 60;
+       insert into participation.vote_rate (poll_id, minute, votes) values ('${POLL}', date_trunc('minute', now()) + interval '1 minute', 60)
+       on conflict (poll_id, minute) do update set votes = 60;`);
+  const before = rows();
+  const { context, page, api } = await open(w.base, "?poll=live", PHONE);
+  const submissions = [];
+  page.on("request", (r) => r.method() === "POST" && r.url().endsWith("/api/participation/vote") && submissions.push(JSON.parse(r.postData()).submission));
+  try {
+    await reachPoll(page);
+    await page.locator('label.poll__option:has(input[value="indeciso"])').click();
+    await page.locator("#poll-form button[type=submit]").click();
+    await page.locator("#poll-message").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#poll-message").textContent(), "In questo momento arrivano molte risposte. Riprova tra un minuto: la tua scelta è ancora selezionata.");
+    assert.equal(await page.locator('input[value="indeciso"]').isChecked(), true, "the answer is not lost");
+    assert.equal(await fieldsetDisabled(page), false);
+    assert.equal(await page.locator("#poll-form button[type=submit]").isEnabled(), true);
+    assert.equal(await results(page).isHidden(), true, "no confirmation");
+    assert.deepEqual(await context.cookies(), [], "no cookie without an accepted vote");
+    assert.equal(rows(), before);
+    await shot(page, "5-busy");
+    // the minute passes (here: the counters go); the same button again
+    sql(`delete from participation.vote_rate where poll_id = '${POLL}';`);
+    await page.locator("#poll-form button[type=submit]").click();
+    await results(page).waitFor({ state: "visible" });
+    assert.equal(await page.locator("#poll-results-title").textContent(), "Grazie per aver risposto.");
+    assert.equal(rows(), before + 1);
+    // the two attempts carried the same submission id: retrying is safe
+    assert.equal(api.filter((a) => a.startsWith("POST")).length, 2);
+    assert.equal(submissions.length, 2);
+    assert.equal(submissions[0], submissions[1]);
+  } finally {
+    sql(`delete from participation.vote_rate where poll_id = '${POLL}';`);
+    await context.close();
   }
 });
 

@@ -9,7 +9,7 @@
 (function () {
   const service = window.Participation.createService(window.PARTICIPATION_CONFIG);
   const demo = service.mode === "demo";
-  const { CHOICES, SCENARIOS } = window.Participation;
+  const { CHOICES, SCENARIOS, percentages } = window.Participation;
 
   const CHOICE_LABELS = {
     permanente: "Sì, in modo permanente.",
@@ -25,11 +25,14 @@
     rejected: "Qualcosa non va nei dati inviati. Controlla e riprova.",
     // the live poll (texts to approve: docs/backend-poll-testing.md)
     temporary: "Non è stato possibile registrare la risposta in questo momento. Riprova tra qualche istante.",
+    busy: "In questo momento arrivano molte risposte. Riprova tra un minuto: la tua scelta è ancora selezionata.",
     closed: "Il sondaggio è chiuso.",
     verification: "Non è stato possibile verificare l’invio. Ricarica la pagina e riprova.",
   };
-  const BELOW_THRESHOLD =
-    "La raccolta delle risposte è iniziata. I risultati saranno visibili quando avranno risposto almeno 20 persone.";
+  const BELOW_THRESHOLD = "La raccolta delle risposte è iniziata. I risultati saranno visibili dopo le prime 20 risposte.";
+  // responses collected, not people: the same browser may answer again
+  // once its cookie has expired (docs/backend-poll-proposal.md)
+  const ALREADY_ANSWERED = "Hai già espresso la tua opinione.";
   const messageFor = (error) => MESSAGES[error && error.code] || MESSAGES.network;
 
   // the funnel steps, for js/analytics.js: never the answer chosen, nor
@@ -39,7 +42,7 @@
   const trackOnce = (key, name, props) => analytics && analytics.once(key, () => analytics.track(name, props));
   const OUTCOMES = ["network", "unavailable", "disabled", "rejected"];
   // the live poll's extra codes, folded into the taxonomy's outcomes
-  const OUTCOME_ALIASES = { temporary: "network", verification: "rejected", closed: "disabled" };
+  const OUTCOME_ALIASES = { temporary: "network", busy: "network", verification: "rejected", closed: "disabled" };
   const outcomeOf = (error) => {
     const code = error && (OUTCOME_ALIASES[error.code] || error.code);
     return OUTCOMES.includes(code) ? code : "network";
@@ -116,7 +119,7 @@
       // success only once the server said so
       const results = await service.submitVote(choice);
       track("poll_result", { outcome: "ok" });
-      showResults(results, results.outcome === "already_voted" ? "Hai già risposto a questo sondaggio." : "Grazie per aver risposto.");
+      showResults(results, results.outcome === "already_voted" ? ALREADY_ANSWERED : "Grazie per aver risposto.");
     } catch (error) {
       track("poll_result", { outcome: outcomeOf(error) });
       setBusy(pollButton, false);
@@ -130,7 +133,6 @@
     }
   });
 
-  const percent = (n, total) => (total ? Math.round((n / total) * 100) : 0);
 
   function showResults(results, title, { focus = true } = {}) {
     const { total, counts, vote } = results;
@@ -165,11 +167,12 @@
       return finishResults(focus);
     }
 
+    // whole percentages adding up to 100 (presentation only)
+    const pcts = percentages(counts, CHOICES);
     const list = document.createElement("ul");
     list.className = "results";
     CHOICES.forEach((choice) => {
-      const n = counts[choice] || 0;
-      const pct = percent(n, total);
+      const pct = pcts[choice];
       const item = document.createElement("li");
       item.className = "result" + (choice === vote ? " is-mine" : "");
       item.innerHTML = `
@@ -193,8 +196,7 @@
 
     const count = document.createElement("p");
     count.className = "results__total";
-    count.textContent =
-      total === 1 ? "Ha risposto 1 persona." : `Hanno risposto ${total.toLocaleString("it-IT")} persone.`;
+    count.textContent = total === 1 ? "1 risposta raccolta." : `${total.toLocaleString("it-IT")} risposte raccolte.`;
     pollResults.append(count);
 
     return finishResults(focus);
@@ -263,7 +265,7 @@
     if (status.hasVoted) {
       try {
         const results = status.results || (await service.getPollResults());
-        showResults(results, "Hai già risposto a questo sondaggio.", { focus: false });
+        showResults(results, ALREADY_ANSWERED, { focus: false });
       } catch (error) {
         closePoll(messageFor(error));
       }

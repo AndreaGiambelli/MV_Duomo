@@ -18,8 +18,9 @@
 //                       mode, rights, consent: { privacy, version } }
 //
 // Every operation returns a Promise and rejects with a ParticipationError
-// whose code is "network" (worth retrying), "temporary" (busy or a hiccup:
-// worth retrying shortly), "unavailable" (service down), "disabled"
+// whose code is "network" (worth retrying), "temporary" (a hiccup: worth
+// retrying shortly), "busy" (the poll's write cap is reached: retry in a
+// minute), "unavailable" (service down), "disabled"
 // (sending off on this page), "closed" (the poll is closed), "rejected"
 // (bad input), "verification" (the bot check failed) or "aborted".
 //
@@ -30,6 +31,37 @@
 
 (function () {
   const CHOICES = ["permanente", "occasioni", "no", "indeciso"];
+
+  // Whole percentages that always add up to 100 (largest remainder method):
+  // every share is rounded down, then the points still missing go, one each,
+  // to the largest remainders. Ties: the larger count first, then the order
+  // of the answers. Presentation only: the counts are never changed. With no
+  // vote at all, every share is 0.
+  function percentages(counts, choices = CHOICES) {
+    const values = choices.map((c) => Math.max(0, Number((counts && counts[c]) || 0)));
+    const total = values.reduce((a, b) => a + b, 0);
+    const out = {};
+    if (!total) {
+      choices.forEach((c) => (out[c] = 0));
+      return out;
+    }
+    const shares = choices.map((c, i) => {
+      const exact = (values[i] * 100) / total;
+      const floor = Math.floor(exact);
+      return { c, i, n: values[i], floor, rest: exact - floor };
+    });
+    let missing = 100 - shares.reduce((a, s) => a + s.floor, 0);
+    const order = [...shares].sort((a, b) => b.rest - a.rest || b.n - a.n || a.i - b.i);
+    for (const s of order) {
+      if (missing <= 0) break;
+      if (s.rest > 0) {
+        s.floor += 1;
+        missing -= 1;
+      }
+    }
+    shares.forEach((s) => (out[s.c] = s.floor));
+    return out;
+  }
 
   class ParticipationError extends Error {
     constructor(code, message) {
@@ -226,7 +258,7 @@
       if (code === "disabled") throw new ParticipationError("disabled");
       if (code === "poll_closed") throw new ParticipationError("closed");
       if (code === "verification_failed") throw new ParticipationError("verification");
-      if (code === "rate_limited") throw new ParticipationError("temporary");
+      if (code === "rate_limited") throw new ParticipationError("busy");
       if (response.status === 400 || response.status === 413 || response.status === 415) throw new ParticipationError("rejected");
       // while voting a server-side hiccup is worth a retry: the same
       // submission id can't count twice
@@ -319,6 +351,7 @@
 
   window.Participation = {
     CHOICES,
+    percentages,
     SCENARIOS,
     ParticipationError,
     createService,
