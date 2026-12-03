@@ -42,6 +42,204 @@ function isSign(d) {
   return !NOT_SIGNS.has(normalizeLogoKey(d.logoName));
 }
 
+/// Glow and dimming as SVG filters ///
+
+// Every glow and dimming on the page's drawings is an SVG <filter>,
+// referenced with filter: url(#id). It was CSS filter functions
+// (drop-shadow, brightness, grayscale) on elements inside the SVGs, which
+// WebKit -- Safari, and every browser on iPhone -- doesn't draw at all: no
+// glow, no dimmed painted signs, no 1973/1999 switch-off on phones. The
+// filters below rebuild the same effects, the same way on every browser:
+// a CSS drop-shadow(0 0 R color) is an feDropShadow with stdDeviation R
+// (Filter Effects defines it so, and Chrome's pixels match it exactly; a
+// first version used R/2, half as wide a halo), chained in the same order
+// as CSS chains them, each one over the result of the last.
+//
+// Cost: a filter is computed again whenever what it filters is repainted,
+// and setting a filter again (even the same one) makes the browser redo
+// it. Each element gets its filter once (setSvgFilter skips a value it
+// already has), and each definition is made once (svgFilter caches it by
+// id). A test that re-set every glow on every DOM change ran at 4-13 fps
+// on an iPhone; set once, ~30 fps, the same as with no glow at all.
+
+// [CSS blur radius, opacity], as the CSS rules had them
+const GLOW_LAYERS = {
+  // the facade's signs: a crisp core, then three wider, fainter halos
+  facade: [[0.2, 1], [1.5, 0.75], [3.5, 0.5], [7, 0.28]],
+  // the logo wall's tiles and the round timeline: two layers, cheap at
+  // their numbers (hundreds of tiles and arcs)
+  catalog: [[1, 1], [3, 1]],
+  // a sign on its own between two chapters (.logo-figure)
+  figure: [[0.4, 1], [3, 0.75], [8, 0.45]],
+};
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+let svgFilterDefs = null;
+const svgFilters = new Map(); // id -> <filter>
+
+// One hidden <svg> holds every definition; url(#id) reaches it from any
+// SVG of the page. Not display:none (some browsers then drop what it holds).
+function filterDefs() {
+  if (!svgFilterDefs) {
+    const host = document.createElementNS(SVG_NS, "svg");
+    host.setAttribute("width", "0");
+    host.setAttribute("height", "0");
+    host.setAttribute("aria-hidden", "true");
+    host.setAttribute("focusable", "false");
+    host.style.position = "absolute";
+    host.style.overflow = "hidden";
+    svgFilterDefs = document.createElementNS(SVG_NS, "defs");
+    host.appendChild(svgFilterDefs);
+    document.body.appendChild(host);
+  }
+  return svgFilterDefs;
+}
+
+// The filter with this id, made by build(filter) the first time only;
+// returns its url(). region: { x, y, width, height } in the user space of
+// the element it will filter (filterUnits userSpaceOnUse), or in fractions
+// of that element's bounding box (objectBoundingBox, with units: "box"),
+// or none for the default (10% around the box). Given again with another
+// region, only the region changes.
+function svgFilter(id, build, region) {
+  let filter = svgFilters.get(id);
+  if (!filter) {
+    filter = document.createElementNS(SVG_NS, "filter");
+    filter.id = id;
+    // what CSS filters work in; SVG's default (linearRGB) would leave the
+    // dimmed whites looking half lit
+    filter.setAttribute("color-interpolation-filters", "sRGB");
+    build(filter);
+    filterDefs().appendChild(filter);
+    svgFilters.set(id, filter);
+  }
+  if (region) {
+    filter.setAttribute("filterUnits", region.units === "box" ? "objectBoundingBox" : "userSpaceOnUse");
+    ["x", "y", "width", "height"].forEach((k) => {
+      const v = String(region[k]);
+      if (filter.getAttribute(k) !== v) filter.setAttribute(k, v);
+    });
+  }
+  return `url("#${id}")`;
+}
+
+// The filter property, written only when it changes
+function setSvgFilter(el, value) {
+  if (el.style.getPropertyValue("filter") !== value) {
+    if (value) el.style.setProperty("filter", value);
+    else el.style.removeProperty("filter");
+  }
+}
+
+// The layers' drop shadows, each over the last's result. color null: each
+// shadow in the colour of what it's under (for shapes drawn in their glow
+// colour, like the timeline's arcs: then one definition serves them all).
+function appendShadows(filter, layers, color) {
+  let input = "SourceGraphic";
+  layers.forEach(([radius, opacity], k) => {
+    const result = "glow" + k;
+    if (color) {
+      const s = document.createElementNS(SVG_NS, "feDropShadow");
+      s.setAttribute("in", input);
+      s.setAttribute("dx", "0");
+      s.setAttribute("dy", "0");
+      s.setAttribute("stdDeviation", radius);
+      s.setAttribute("flood-color", color);
+      s.setAttribute("flood-opacity", opacity);
+      s.setAttribute("result", result);
+      filter.appendChild(s);
+    } else {
+      // the input blurred under itself: its own colours as the shadow's
+      const blur = document.createElementNS(SVG_NS, "feGaussianBlur");
+      blur.setAttribute("in", input);
+      blur.setAttribute("stdDeviation", radius);
+      blur.setAttribute("result", result + "b");
+      filter.appendChild(blur);
+      let shadow = result + "b";
+      if (opacity !== 1) {
+        const fade = document.createElementNS(SVG_NS, "feComponentTransfer");
+        fade.setAttribute("in", shadow);
+        fade.setAttribute("result", result + "f");
+        const a = document.createElementNS(SVG_NS, "feFuncA");
+        a.setAttribute("type", "linear");
+        a.setAttribute("slope", opacity);
+        fade.appendChild(a);
+        filter.appendChild(fade);
+        shadow = result + "f";
+      }
+      const merge = document.createElementNS(SVG_NS, "feMerge");
+      merge.setAttribute("result", result);
+      [shadow, input].forEach((name) => {
+        const node = document.createElementNS(SVG_NS, "feMergeNode");
+        node.setAttribute("in", name);
+        merge.appendChild(node);
+      });
+      filter.appendChild(merge);
+    }
+    input = result;
+  });
+}
+
+// How far the layers' glow reaches beyond the shape, in its units: three
+// standard deviations of the chained blurs (each layer's radius is its
+// standard deviation), and a unit to spare
+function glowReach(layers) {
+  return Math.ceil(3 * Math.sqrt(layers.reduce((s, [r]) => s + r ** 2, 0)) + 1);
+}
+
+// A glow unit's own filter: its --glow-color, the layers of where it is
+// shown, and a region fitted to its own box (in its own units) plus the
+// glow's reach -- no buffer larger than it needs, and no halo clipped on a
+// thin shape (a percentage of a 1-unit-tall tube would be nothing). The
+// same unit cloned (logo wall, figures) has the same box: one definition.
+const glowIds = new Map();
+function glowFilterUrl(unit, kind, box = unit.getBBox()) {
+  const layers = GLOW_LAYERS[kind];
+  const color = unit.style.getPropertyValue("--glow-color").trim() || "#fff";
+  const reach = glowReach(layers);
+  const r = (v) => Math.round(v * 10) / 10;
+  const region = box.width || box.height
+    ? { x: r(box.x - reach), y: r(box.y - reach), width: r(box.width + 2 * reach), height: r(box.height + 2 * reach) }
+    : null;
+  const key = `${kind}|${color}|${region ? Object.values(region).join(",") : "box"}`;
+  if (!glowIds.has(key)) glowIds.set(key, `glow-${kind}-${glowIds.size}`);
+  return svgFilter(glowIds.get(key), (f) => appendShadows(f, layers, color), region);
+}
+
+// The painted (not neon) signs, lit only by the street: brightness(0.55)
+// saturate(0.85), in that order
+function unlitFilterUrl() {
+  return svgFilter("sign-unlit", (f) => {
+    const dim = document.createElementNS(SVG_NS, "feComponentTransfer");
+    ["R", "G", "B"].forEach((ch) => {
+      const fn = document.createElementNS(SVG_NS, "feFunc" + ch);
+      fn.setAttribute("type", "linear");
+      fn.setAttribute("slope", "0.55");
+      dim.appendChild(fn);
+    });
+    const sat = document.createElementNS(SVG_NS, "feColorMatrix");
+    sat.setAttribute("type", "saturate");
+    sat.setAttribute("values", "0.85");
+    f.append(dim, sat);
+  });
+}
+
+// A clone of facade signs (logo wall, figures) loses the facade's own
+// filters before it's made unique: uniquifyIds would otherwise copy each
+// filter it points at into the clone. The clone's units then get the
+// filters of where they're shown, set from the facade's units (same order,
+// same boxes, and the facade's ones are laid out).
+function stripSvgFilters(clone) {
+  [clone, ...clone.querySelectorAll("*")].forEach((el) => el.style && el.style.removeProperty("filter"));
+}
+function glowClone(clone, source, kind) {
+  const from = source.classList.contains("glow-unit") ? [source] : [];
+  const to = clone.classList.contains("glow-unit") ? [clone] : [];
+  from.push(...source.querySelectorAll(".glow-unit"));
+  to.push(...clone.querySelectorAll(".glow-unit"));
+  to.forEach((unit, i) => from[i] && setSvgFilter(unit, glowFilterUrl(unit, kind, from[i].getBBox())));
+}
+
 // Timeline generator set-up
 const timeline = d3
   .timeline()
@@ -794,6 +992,9 @@ LOGOS_CSV.then(function (data) {
     requestAnimationFrame(() =>
       setTimeout(() => {
         applyLightSequences(svgMap.querySelector("#Logos"));
+        // after the sequences, which split some units (sarti) and have
+        // already laid the artwork out (getBBox)
+        applyFacadeGlow(svgMap.querySelector("#Logos"));
         lazyBuildLogoWall(dataset, svgMap.querySelector("#Logos"), loghiSvg.node());
         buildLogoFigures(svgMap.querySelector("#Logos"), loghiSvg.node());
         onFacadeReady();
@@ -907,9 +1108,11 @@ LOGOS_CSV.then(function (data) {
     Array.from(logosGroup.children).forEach((group) => {
       if (group.tagName !== "g" || !group.dataset.logo) return;
       if (NO_GLOW_LOGOS.has(normalizeLogoKey(group.dataset.logo))) {
-        // painted/printed signs, not self-lit -- dimmed via CSS (.unlit)
-        // so they read as lit only by the street, not glowing on their own.
+        // painted/printed signs, not self-lit -- dimmed (.unlit, an SVG
+        // filter) so they read as lit only by the street, not glowing on
+        // their own.
         group.classList.add("unlit");
+        setSvgFilter(group, unlitFilterUrl());
         return;
       }
       group.style.setProperty("--flicker-delay", `${(-Math.random() * 9).toFixed(2)}s`);
@@ -962,6 +1165,14 @@ LOGOS_CSV.then(function (data) {
         if (color) unit.style.setProperty("--glow-color", color);
       });
     });
+  }
+
+  // Each facade glow unit gets its filter (once), after the light sequences
+  // have settled which groups are units: a part that stopped being one
+  // (sarti's dark backing, its glow moved to the tube) keeps none.
+  function applyFacadeGlow(logosGroup) {
+    if (!logosGroup) return;
+    logosGroup.querySelectorAll(".glow-unit").forEach((unit) => setSvgFilter(unit, glowFilterUrl(unit, "facade")));
   }
 
   // Many of the real signs were animated: parts of them switched on one
