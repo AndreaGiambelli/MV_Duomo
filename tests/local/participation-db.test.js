@@ -22,7 +22,22 @@ const binding = (m) => ({
   user: MODULE_DATABASE[m].role,
   database: "postgres",
 });
-const db = () => createModuleDatabase(binding("participation"), { module: "participation", allow: ["poll_state", "cast_vote"] });
+// the adapter as the backend uses it: the environment comes first. db()
+// is a development deployment; dbAs("staging") another one
+const dbAs = (env) => {
+  const d = createModuleDatabase(binding("participation"), { module: "participation", allow: ["poll_state", "cast_vote"] });
+  return { call: (fn, params, opts) => d.call(fn, [env, ...params], opts) };
+};
+const db = () => dbAs("development");
+// the poll's environment marker, written as the module's owner (the
+// administrative role); null removes it
+function setMarker(environment, enabled = true) {
+  sql(environment === null
+    ? "set role mv_participation_owner; delete from participation.settings;"
+    : `set role mv_participation_owner;
+       insert into participation.settings (singleton, environment, operations_enabled) values (true, '${environment}', ${enabled})
+       on conflict (singleton) do update set environment = excluded.environment, operations_enabled = excluded.operations_enabled;`);
+}
 const key = () => "\\x" + randomBytes(32).toString("hex");
 const as = (m, q) => sql(q, { user: MODULE_DATABASE[m].role, password: PASSWORDS[m], allowError: true });
 
@@ -39,9 +54,11 @@ const rows = (id) => sql(`select count(*) from participation.votes where poll_id
 before(() => {
   if (!status) return;
   for (const m of MODULES) sql(`alter role ${MODULE_DATABASE[m].role} password '${PASSWORDS[m]}';`);
+  setMarker("development");
 });
 after(() => {
   if (status) {
+    setMarker("development");
     sql("drop trigger if exists mv_test_fail on participation.daily_totals; drop function if exists participation.mv_test_fail();", { allowError: true });
     sql("delete from participation.polls where id like 'mv-test-%';", { allowError: true });
   }
@@ -63,12 +80,12 @@ const daily = (id) => sql(`select coalesce(string_agg(format('%s:%s:%s', (now() 
 test("P1. schema: tables owned by the module, RLS forced, nothing granted on them", { skip }, () => {
   const t = sql(`select string_agg(format('%s %s %s %s', c.relname, pg_get_userbyid(c.relowner), c.relrowsecurity, c.relforcerowsecurity), ',' order by c.relname)
                  from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'participation' and c.relkind = 'r';`).out;
-  assert.equal(t, "daily_totals mv_participation_owner t t,polls mv_participation_owner t t,vote_rate mv_participation_owner t t,votes mv_participation_owner t t");
+  assert.equal(t, "daily_totals mv_participation_owner t t,polls mv_participation_owner t t,settings mv_participation_owner t t,vote_rate mv_participation_owner t t,votes mv_participation_owner t t");
   // what a vote row holds: nothing more
   const cols = sql(`select string_agg(column_name, ',' order by ordinal_position) from information_schema.columns where table_schema = 'participation' and table_name = 'votes';`).out;
   assert.equal(cols, "poll_id,dedupe_key,choice,cast_on,synthetic");
   for (const role of [...MODULES.map((m) => MODULE_DATABASE[m].role), "anon", "authenticated", "service_role", "authenticator"]) {
-    for (const table of ["polls", "votes", "vote_rate", "daily_totals"]) {
+    for (const table of ["polls", "votes", "vote_rate", "daily_totals", "settings"]) {
       const p = sql(`select has_table_privilege('${role}', 'participation.${table}', 'SELECT') or has_table_privilege('${role}', 'participation.${table}', 'INSERT') or has_table_privilege('${role}', 'participation.${table}', 'UPDATE') or has_table_privilege('${role}', 'participation.${table}', 'DELETE');`).out;
       assert.equal(p, "f", `${role} on ${table}`);
     }
@@ -77,8 +94,9 @@ test("P1. schema: tables owned by the module, RLS forced, nothing granted on the
 
 test("P2. functions: two for the poll's backend role, nothing for anyone else", { skip }, () => {
   const fns = {
-    poll_state: "participation.poll_state(text, bytea, boolean)",
-    cast_vote: "participation.cast_vote(text, text, bytea)",
+    poll_state: "participation.poll_state(text, text, bytea, boolean)",
+    cast_vote: "participation.cast_vote(text, text, text, bytea)",
+    blocked: "participation.blocked(text)",
     results_of: "participation.results_of(text, text[])",
     state_of: "participation.state_of(participation.polls)",
     counts_of: "participation.counts_of(text)",
@@ -96,7 +114,7 @@ test("P2. functions: two for the poll's backend role, nothing for anyone else", 
   // definer functions: owned by the module's owner, pinned search_path
   const defs = sql(`select string_agg(format('%s %s %s', p.proname, pg_get_userbyid(p.proowner), array_to_string(p.proconfig, ';')), ',' order by p.proname)
                     from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'participation' and p.prosecdef;`).out;
-  assert.equal(defs, 'cast_vote mv_participation_owner search_path="",poll_state mv_participation_owner search_path=""');
+  assert.equal(defs, 'cast_vote mv_participation_owner search_path="",classify_synthetic mv_participation_owner search_path="",poll_state mv_participation_owner search_path=""');
 });
 
 test("P3. the backend role: functions only; no table, no other module, no escalation", { skip }, () => {
@@ -118,11 +136,11 @@ test("P3. the backend role: functions only; no table, no other module, no escala
   }
   // the other modules' roles can't call the poll
   for (const m of ["contributions", "research_analytics"]) {
-    const r = as(m, `select participation.poll_state('${id}', null, true);`);
+    const r = as(m, `select participation.poll_state('development', '${id}', null, true);`);
     assert.equal(r.ok, false, m);
     assert.match(r.err, /permission denied/);
   }
-  assert.equal(as("participation", `select participation.poll_state('${id}', null, true)->>'state';`).out, "open");
+  assert.equal(as("participation", `select participation.poll_state('development', '${id}', null, true)->>'state';`).out, "open");
 });
 
 test("P4. a valid vote for every answer; invalid answers, keys and polls refused", { skip }, async () => {
@@ -139,7 +157,7 @@ test("P4. a valid vote for every answer; invalid answers, keys and polls refused
   assert.equal((await db().call("cast_vote", [id, "no", "\\x00"])).status, "invalid_key");
   assert.equal((await db().call("cast_vote", [id, "no", null])).status, "invalid_key");
   assert.equal((await db().call("cast_vote", ["mv-test-none", "no", key()])).status, "not_found");
-  assert.deepEqual(await db().call("poll_state", ["mv-test-none", null, true]), { found: false });
+  assert.deepEqual(await db().call("poll_state", ["mv-test-none", null, true]), { status: "ok", found: false });
   assert.equal(rows(id), "4", "nothing else was written");
   // the table survived the injection attempt
   assert.equal(sql("select count(*) > 0 from participation.polls;").out, "t");
@@ -254,15 +272,15 @@ test("P9. write cap: beyond max_votes_per_minute, rate_limited and nothing writt
 test("P10. the Data API and GraphQL can't reach the poll, with any key", { skip }, async () => {
   for (const key of [status.PUBLISHABLE_KEY, status.ANON_KEY, status.SERVICE_ROLE_KEY, status.SECRET_KEY]) {
     const headers = { apikey: key, ...(key.startsWith("eyJ") ? { Authorization: `Bearer ${key}` } : {}) };
-    for (const [path, method] of [["/rest/v1/votes", "GET"], ["/rest/v1/polls", "GET"], ["/rest/v1/rpc/cast_vote", "POST"], ["/rest/v1/rpc/poll_state", "POST"]]) {
-      const r = await fetch(`${status.API_URL}${path}`, { method, headers: { ...headers, "Accept-Profile": "participation", "Content-Profile": "participation", "Content-Type": "application/json" }, body: method === "POST" ? "{}" : undefined });
+    for (const [path, method] of [["/rest/v1/votes", "GET"], ["/rest/v1/polls", "GET"], ["/rest/v1/settings", "GET"], ["/rest/v1/settings", "PATCH"], ["/rest/v1/rpc/cast_vote", "POST"], ["/rest/v1/rpc/poll_state", "POST"], ["/rest/v1/rpc/blocked", "POST"]]) {
+      const r = await fetch(`${status.API_URL}${path}`, { method, headers: { ...headers, "Accept-Profile": "participation", "Content-Profile": "participation", "Content-Type": "application/json" }, body: method === "GET" ? undefined : "{}" });
       const text = await r.text();
       assert.ok([401, 403, 404, 406].includes(r.status), `${path}: ${r.status}`);
       assert.ok(!/permanente|occasioni|riaccendere/.test(text), path);
     }
   }
   const gql = await (await fetch(`${status.API_URL}/graphql/v1`, { method: "POST", headers: { apikey: status.PUBLISHABLE_KEY, "Content-Type": "application/json" }, body: JSON.stringify({ query: "{ __schema { types { name } } }" }) })).text();
-  assert.ok(!/votes|polls|cast_vote|poll_state/i.test(gql));
+  assert.ok(!/votes|polls|settings|cast_vote|poll_state|operations_enabled/i.test(gql));
 });
 
 test("P11. the article's poll exists, open, with the four answers", { skip }, async () => {
@@ -327,14 +345,171 @@ test("R3. idempotent: running it again changes nothing", { skip }, async () => {
   assert.equal(daily(id), "120:no:1,120:occasioni:3");
 });
 
-test("R4. synthetic votes never reach the aggregates", { skip }, async () => {
+test("R4. synthetic and real votes are aggregated apart, never mixed", { skip }, async () => {
   const id = newPoll("mv-test-retention-synthetic");
-  oldVotes(id, 150, ["no", "no", "no"], { synthetic: true });
-  oldVotes(id, 150, ["permanente"]);
+  oldVotes(id, 150, ["no", "no"]); // development: classified synthetic by the database
   aggregate(id);
-  assert.equal(daily(id), "150:permanente:1");
-  assert.equal(sql(`select count(*) from participation.votes where poll_id = '${id}' and synthetic;`).out, "3", "left for poll:reset, never aggregated");
-  assert.equal(sql("select count(*) from participation.daily_totals d join participation.polls p on p.id = d.poll_id where p.id like 'mv-test-%' and d.choice is null;").out, "0");
+  assert.equal(sql(`select string_agg(format('%s:%s:%s', choice, synthetic, votes), ',' order by choice) from participation.daily_totals where poll_id = '${id}';`).out, "no:t:2");
+  // the same operation in production: real votes, real aggregates
+  setMarker("production");
+  try {
+    oldVotes(id, 140, ["permanente"]);
+    const r = JSON.parse(aggregate(id).out);
+    assert.equal(r.environment, "production");
+    assert.equal(sql(`select string_agg(format('%s:%s:%s', choice, synthetic, votes), ',' order by choice) from participation.daily_totals where poll_id = '${id}';`).out, "no:t:2,permanente:f:1");
+  } finally {
+    setMarker("development");
+  }
+});
+
+// ------------------------------------------------ environment marker
+
+const counters = (id) => sql(`select (select count(*) from participation.votes where poll_id = '${id}') || '/' || (select coalesce(sum(votes), 0) from participation.vote_rate where poll_id = '${id}') || '/' || (select coalesce(sum(votes), 0) from participation.daily_totals where poll_id = '${id}');`).out;
+
+test("E1. the marker: only the owner writes it; no default; one row; three values; SET can't touch it", { skip }, () => {
+  // the backend and the platform roles: no access at all
+  for (const q of ["select * from participation.settings;", "update participation.settings set operations_enabled = true;", "insert into participation.settings values (true, 'production', true);", "delete from participation.settings;"]) {
+    const r = as("participation", q);
+    assert.equal(r.ok, false, q);
+    assert.match(r.err, /permission denied/);
+  }
+  for (const role of ["anon", "authenticated", "service_role", "mv_contributions_backend", "mv_research_analytics_backend"]) {
+    assert.equal(sql(`select has_table_privilege('${role}', 'participation.settings', 'SELECT') or has_table_privilege('${role}', 'participation.settings', 'UPDATE');`).out, "f", role);
+  }
+  // no default can enable a database, no second row, no other value
+  const owner = (q) => sql(`set role mv_participation_owner; ${q}`, { allowError: true });
+  assert.equal(owner("begin; delete from participation.settings; insert into participation.settings (singleton) values (true); rollback;").ok, false);
+  assert.equal(owner("begin; delete from participation.settings; insert into participation.settings (singleton, environment) values (true, 'development'); rollback;").ok, false);
+  assert.equal(owner("insert into participation.settings values (false, 'development', true);").ok, false);
+  assert.equal(owner("update participation.settings set environment = 'preview';").ok, false);
+  assert.equal(owner("update participation.settings set environment = 'Production';").ok, false);
+  // a session setting changes nothing: the function reads the table
+  const r = as("participation", "select set_config('participation.environment', 'production', false), participation.poll_state('production', 'riaccendere-2026', null, false)->>'status';");
+  assert.match(r.out, /environment_mismatch$/);
+  // the backend can't reach the check function itself either
+  assert.equal(as("participation", "select participation.blocked('development');").ok, false);
+});
+
+test("E2. no marker: nothing read, nothing written, nothing counted", { skip }, async () => {
+  const id = newPoll("mv-test-env-missing");
+  await db().call("cast_vote", [id, "no", key()]);
+  const before = counters(id);
+  setMarker(null);
+  try {
+    for (const env of ["development", "staging", "production"]) {
+      assert.deepEqual(await dbAs(env).call("cast_vote", [id, "no", key()]), { status: "environment_missing" });
+      assert.deepEqual(await dbAs(env).call("poll_state", [id, null, true]), { status: "environment_missing" });
+    }
+    assert.equal(counters(id), before);
+    // nor can anyone insert a vote directly: the classification needs the marker
+    const direct = sql(`insert into participation.votes (poll_id, dedupe_key, choice) values ('${id}', '\\x${"00".repeat(32)}', 'no');`, { allowError: true });
+    assert.equal(direct.ok, false);
+    assert.match(direct.err, /no environment declared/);
+  } finally {
+    setMarker("development");
+  }
+});
+
+test("E3. wrong environment, both directions: blocked before any read or write", { skip }, async () => {
+  const id = newPoll("mv-test-env-mismatch");
+  for (let i = 0; i < 21; i++) await db().call("cast_vote", [id, CHOICES[i % 4], key()]);
+  const k = key();
+  await db().call("cast_vote", [id, "no", k]);
+  const before = counters(id);
+  for (const [marker, callers] of [["staging", ["development", "production", "preview", ""]], ["production", ["staging", "development"]], ["development", ["staging", "production"]]]) {
+    setMarker(marker);
+    try {
+      for (const env of callers) {
+        const vote = await dbAs(env).call("cast_vote", [id, "permanente", key()]);
+        assert.deepEqual(vote, { status: "environment_mismatch" }, `${env} -> ${marker}`);
+        // even for a key that has voted, or a poll that doesn't exist: no
+        // vote, no results, no state
+        assert.deepEqual(await dbAs(env).call("poll_state", [id, k, true]), { status: "environment_mismatch" });
+        assert.deepEqual(await dbAs(env).call("poll_state", ["mv-test-none", null, true]), { status: "environment_mismatch" });
+        assert.deepEqual(await dbAs(env).call("cast_vote", [id, "no", "\\x00"]), { status: "environment_mismatch" });
+      }
+      assert.equal(counters(id), before, "no vote, no rate counter, no aggregate");
+      // the right one still works
+      assert.equal((await dbAs(marker).call("poll_state", [id, null, true])).status, "ok");
+    } finally {
+      setMarker("development");
+    }
+  }
+});
+
+test("E4. administrative switch: blocks every deployment, the backend can't undo it, not the editorial closing", { skip }, async () => {
+  const id = newPoll("mv-test-switch");
+  const before = counters(id);
+  setMarker("development", false);
+  try {
+    assert.deepEqual(await db().call("cast_vote", [id, "no", key()]), { status: "suspended" });
+    assert.deepEqual(await db().call("poll_state", [id, null, true]), { status: "suspended" });
+    assert.equal(counters(id), before);
+    assert.equal(as("participation", "update participation.settings set operations_enabled = true;").ok, false, "the backend can't switch it back on");
+    // the poll itself is still open: the switch is not polls.closed
+    assert.equal(sql(`select closed from participation.polls where id = '${id}';`).out, "f");
+  } finally {
+    setMarker("development");
+  }
+  assert.equal((await db().call("cast_vote", [id, "no", key()])).status, "accepted");
+  // with existing connections: the check runs at every call, so a
+  // connection opened before the switch is blocked too
+  const open = createModuleDatabase(binding("participation"), { module: "participation", allow: ["poll_state"] });
+  setMarker("development", false);
+  try {
+    assert.deepEqual(await open.call("poll_state", ["development", id, null, false]), { status: "suspended" });
+  } finally {
+    setMarker("development");
+  }
+});
+
+test("E5. synthetic data: always in development and staging, refused in production", { skip }, async () => {
+  const id = newPoll("mv-test-synthetic");
+  const flag = (k) => sql(`select synthetic from participation.votes where poll_id = '${id}' and dedupe_key = '${k}';`).out;
+  // development: the request can't say otherwise, and neither can postgres
+  const k1 = key();
+  await db().call("cast_vote", [id, "no", k1]);
+  assert.equal(flag(k1), "t");
+  const k2 = key();
+  sql(`insert into participation.votes (poll_id, dedupe_key, choice, synthetic) values ('${id}', '${k2}', 'no', false);`);
+  assert.equal(flag(k2), "t", "forced synthetic");
+  sql(`update participation.votes set synthetic = false where poll_id = '${id}';`);
+  assert.equal(flag(k1), "t", "can't be turned real by an update either");
+  // staging: the same
+  setMarker("staging");
+  try {
+    const k3 = key();
+    await dbAs("staging").call("cast_vote", [id, "occasioni", k3]);
+    assert.equal(flag(k3), "t");
+  } finally {
+    setMarker("development");
+  }
+  // production: real votes; any synthetic row refused
+  setMarker("production");
+  try {
+    const k4 = key();
+    await dbAs("production").call("cast_vote", [id, "permanente", k4]);
+    assert.equal(flag(k4), "f");
+    for (const q of [
+      `insert into participation.votes (poll_id, dedupe_key, choice, synthetic) values ('${id}', '${key()}', 'no', true);`,
+      `update participation.votes set synthetic = true where poll_id = '${id}' and dedupe_key = '${k4}';`,
+      `insert into participation.daily_totals (poll_id, day, choice, synthetic, votes) values ('${id}', current_date - 200, 'no', true, 1);`,
+    ]) {
+      const r = sql(q, { allowError: true });
+      assert.equal(r.ok, false, q);
+      assert.match(r.err, /synthetic data is refused in production/);
+    }
+  } finally {
+    setMarker("development");
+  }
+});
+
+test("E6. the old functions without the environment are gone", { skip }, () => {
+  for (const sig of ["participation.poll_state(text, bytea, boolean)", "participation.cast_vote(text, text, bytea)"]) {
+    assert.equal(sql(`select to_regprocedure('${sig}') is null;`).out, "t", sig);
+  }
+  const r = as("participation", "select participation.cast_vote('riaccendere-2026', 'no', '\\x00');");
+  assert.equal(r.ok, false);
 });
 
 // the same operation without blocking Node's event loop (sql() is

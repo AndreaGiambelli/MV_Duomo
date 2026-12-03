@@ -24,6 +24,7 @@ before(async () => {
   for (const [m, { role }] of Object.entries(MODULE_DATABASE)) sql(`alter role ${role} password '${PASSWORDS[m]}';`);
   sql(`delete from participation.polls where id = '${POLL}';
        insert into participation.polls (id, choices) values ('${POLL}', array['permanente','occasioni','no','indeciso']);`);
+  setMarker("development");
   w = await startWrangler(VARS, connectionEnv(PASSWORDS));
 });
 after(async () => {
@@ -46,6 +47,11 @@ const post = async (body, cookie, extra = {}) => {
   return { status: r.status, cookie: r.headers.get("set-cookie"), json: await r.json().catch(() => null) };
 };
 const pair = (setCookie) => setCookie.split(";")[0];
+function setMarker(environment, enabled = true) {
+  sql(`set role mv_participation_owner;
+       insert into participation.settings (singleton, environment, operations_enabled) values (true, '${environment}', ${enabled})
+       on conflict (singleton) do update set environment = excluded.environment, operations_enabled = excluded.operations_enabled;`);
+}
 
 test("W1. read, vote, come back: cookie only after the vote, then 'already voted'", { skip, timeout: 60000 }, async () => {
   const before = await get("/api/participation/poll");
@@ -179,3 +185,47 @@ test("W8. feature off, bad pepper, database down: the poll says so, the site doe
 test("W9. no secret in Wrangler's output", { skip }, () => {
   for (const secret of [PEPPER, ...Object.values(PASSWORDS)]) assert.ok(!w.output().includes(secret));
 });
+
+test("W10. isolation over HTTP: a staging or production deployment against this database gets nothing", { skip, timeout: 240000 }, async () => {
+  const before = rows();
+  for (const env of ["staging", "production"]) {
+    const x = await startWrangler({ ...VARS, MV_ENV: env }, connectionEnv(PASSWORDS));
+    try {
+      for (const [path, init] of [["/api/participation/poll", {}], ["/api/participation/results", {}], ["/api/participation/vote", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ choice: "no", submission: sub() }) }]]) {
+        const r = await fetch(x.base + path, init);
+        const body = await r.json();
+        assert.equal(r.status, 503, `${env} ${path}`);
+        assert.equal(body.error.code, "disabled");
+        assert.equal(r.headers.get("set-cookie"), null);
+      }
+    } finally {
+      await x.stop();
+    }
+    assert.match(x.output(), /participation_blocked/);
+    assert.match(x.output(), /"code":"environment_mismatch"/);
+  }
+  assert.equal(rows(), before, "nothing written");
+  // the other direction: this development deployment, the database now
+  // declared staging
+  setMarker("staging");
+  try {
+    assert.equal((await fetch(w.base + "/api/participation/poll")).status, 503);
+    assert.equal((await post({ choice: "no", submission: sub() })).status, 503);
+  } finally {
+    setMarker("development");
+  }
+  assert.equal(rows(), before);
+});
+
+test("W11. administrative switch: the running deployment is blocked at once, and back", { skip, timeout: 60000 }, async () => {
+  setMarker("development", false);
+  try {
+    const r = await post({ choice: "no", submission: sub() });
+    assert.equal(r.status, 503);
+    assert.equal(r.json.error.code, "disabled");
+  } finally {
+    setMarker("development");
+  }
+  assert.equal((await get("/api/participation/poll")).status, 200);
+});
+

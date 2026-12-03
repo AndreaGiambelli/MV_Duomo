@@ -21,16 +21,25 @@ const SUB2 = "BBBBBBBBBBBBBBBBBBBBBB";
 const BELOW = { available: false, threshold: 20 };
 
 // a database that answers like participation.poll_state / cast_vote
-function fakeDb({ state = "open", vote = null, castStatus = "accepted", results = BELOW, closesAt = null, found = true } = {}) {
+function fakeDb({ state = "open", vote = null, castStatus = "accepted", results = BELOW, closesAt = null, found = true, marker = "development", enabled = true } = {}) {
   const calls = [];
+  const envs = [];
   return {
     calls,
+    envs,
     open: () => ({
-      async call(fn, params) {
+      async call(fn, all) {
+        // like the SQL functions: the environment comes first and is checked
+        // before anything else
+        const [env, ...params] = all;
+        envs.push(env);
         calls.push({ fn, params });
+        if (!marker) return { status: "environment_missing" };
+        if (env !== marker) return { status: "environment_mismatch" };
+        if (!enabled) return { status: "suspended" };
         if (fn === "poll_state") {
-          if (!found) return { found: false };
-          return { found: true, state, choices: [...CHOICES], closes_at: closesAt, vote, results: vote || params[2] || state === "closed" ? results : null };
+          if (!found) return { status: "ok", found: false };
+          return { status: "ok", found: true, state, choices: [...CHOICES], closes_at: closesAt, vote, results: vote || params[2] || state === "closed" ? results : null };
         }
         if (fn === "cast_vote") return { status: castStatus, vote: castStatus === "duplicate" ? vote || params[1] : params[1], closes_at: closesAt, results };
         throw new Error("unexpected function");
@@ -99,7 +108,7 @@ test("vote: every choice accepted, cookie set with the required attributes", asy
 test("vote over HTTPS, or in production: Secure", async () => {
   const https = await vote({ choice: "no", submission: SUB }, { url: "https://anteprima.example" });
   assert.match(https.headers.get("set-cookie"), /; Secure$/);
-  const prod = await vote({ choice: "no", submission: SUB }, { env: { ...ENV, MV_ENV: "production" } });
+  const prod = await vote({ choice: "no", submission: SUB }, { env: { ...ENV, MV_ENV: "production" }, db: fakeDb({ marker: "production" }) });
   assert.match(prod.headers.get("set-cookie"), /; Secure$/);
 });
 
@@ -281,3 +290,43 @@ test("readToken picks the first well-formed mv_poll", () => {
   assert.equal(readToken(req("mv_poll=bad; mv_poll=AAAAAAAAAAAAAAAAAAAAAA")), "AAAAAAAAAAAAAAAAAAAAAA");
   assert.equal(readToken(req("")), null);
 });
+
+test("every database call carries the deployment's environment", async () => {
+  const db = fakeDb();
+  await api("/api/participation/poll", { db });
+  await vote({ choice: "no", submission: SUB }, { db });
+  await api("/api/participation/results", { db });
+  assert.deepEqual(db.envs, ["development", "development", "development"]);
+  const prod = fakeDb({ marker: "production" });
+  await api("/api/participation/poll", { db: prod, env: { ...ENV, MV_ENV: "production" } });
+  assert.deepEqual(prod.envs, ["production"]);
+});
+
+test("wrong, missing marker or switch off: 'disabled', no cookie, no results, logged as a code", async (t) => {
+  const lines = [];
+  t.mock.method(console, "error", (l) => lines.push(l));
+  for (const [opts, code] of [[{ marker: "staging" }, "environment_mismatch"], [{ marker: "production" }, "environment_mismatch"], [{ marker: null }, "environment_missing"], [{ enabled: false }, "suspended"]]) {
+    for (const [path, method, body] of [["/api/participation/poll", "GET"], ["/api/participation/vote", "POST", { choice: "no", submission: SUB }], ["/api/participation/results", "GET"]]) {
+      const r = await api(path, { method, body, db: fakeDb(opts) });
+      assert.equal(r.status, 503, `${code} ${path}`);
+      assert.equal(r.json.error.code, "disabled");
+      assert.equal(r.headers.get("set-cookie"), null);
+      assert.ok(!/results|counts|vote/.test(r.text.replace(/"code":"disabled"/, "")), r.text);
+    }
+    assert.ok(lines.some((l) => l.includes(`"code":"${code}"`)), code);
+  }
+});
+
+test("staging: a valid environment with its own bindings; preview still refuses any", async () => {
+  const staging = await api("/api/participation/poll", { env: { ...ENV, MV_ENV: "staging" }, db: fakeDb({ marker: "staging" }) });
+  assert.equal(staging.status, 200);
+  const preview = await api("/api/participation/poll", { env: { ...ENV, MV_ENV: "preview" }, db: fakeDb({ marker: "staging" }) });
+  assert.equal(preview.status, 503);
+  // a staging deployment against a production database: blocked by the marker
+  const crossed = await api("/api/participation/poll", { env: { ...ENV, MV_ENV: "staging" }, db: fakeDb({ marker: "production" }) });
+  assert.equal(crossed.status, 503);
+  // and the other way round
+  const back = await api("/api/participation/poll", { env: { ...ENV, MV_ENV: "production" }, db: fakeDb({ marker: "staging" }) });
+  assert.equal(back.status, 503);
+});
+

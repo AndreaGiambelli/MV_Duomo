@@ -4,7 +4,7 @@
 // missing, unknown, unsafe or inconsistent leaves every feature off and the
 // API answers "disabled".
 //
-//   MV_ENV          development | preview | production            (required)
+//   MV_ENV          development | preview | staging | production  (required)
 //   MV_FEATURES     comma-separated: participation, contributions,
 //                   research_analytics                    (default: none)
 //   HYPERDRIVE_PARTICIPATION, HYPERDRIVE_CONTRIBUTIONS,
@@ -14,11 +14,15 @@
 //                   database credential is ever an environment variable.
 //
 // Which database each environment may use is decided here, in the code, on
-// top of keeping the bindings apart in the infrastructure:
+// top of keeping the bindings apart in the infrastructure; each module's
+// database also checks MV_ENV against its own protected marker:
 //   development -- the Hyperdrive bindings of wrangler.toml, which locally
 //                  point at the local Supabase
 //   preview     -- none: any database binding makes the configuration
-//                  invalid (previews never touch a database in this phase)
+//                  invalid (the default for previews)
+//   staging     -- the Hyperdrive bindings of the staging project: a
+//                  preview becomes staging only by declaring MV_ENV=staging
+//                  (docs/backend-staging-guide.md)
 //   production  -- the Hyperdrive bindings of the production configuration
 // Every binding must be a real Hyperdrive binding (host
 // <32 hex>.hyperdrive.local, a plain object or JSON variable is refused)
@@ -31,7 +35,7 @@
 // (docs/backend-hyperdrive-setup.md).
 // Problems are codes only: no value (host, user, password) appears in them.
 
-export const ENVIRONMENTS = Object.freeze(["development", "preview", "production"]);
+export const ENVIRONMENTS = Object.freeze(["development", "preview", "staging", "production"]);
 export const FEATURES = Object.freeze(["participation", "contributions", "research_analytics"]);
 
 // the binding and the database role of each module
@@ -42,7 +46,7 @@ export const MODULE_DATABASE = Object.freeze({
 });
 
 // databases allowed per environment (see above)
-export const DATABASE_POLICY = Object.freeze({ development: "hyperdrive", preview: "none", production: "hyperdrive" });
+export const DATABASE_POLICY = Object.freeze({ development: "hyperdrive", preview: "none", staging: "hyperdrive", production: "hyperdrive" });
 
 // settings of the previous Data API adapter: refused if still around
 const LEGACY = ["SUPABASE_URL", "SUPABASE_KEY"];

@@ -31,6 +31,9 @@ const VOTE = v.object({
   verification: v.optional(v.string({ max: 2048, trim: false })),
 });
 const MAX_VOTE_BYTES = 4096;
+// the database refused to work for this deployment: wrong or undeclared
+// environment, or the administrative switch is off
+const BLOCKED = ["environment_missing", "environment_mismatch", "suspended"];
 
 // what the API says about the poll: never a key, a row or a database detail
 function pollView(r) {
@@ -56,7 +59,17 @@ export async function handleParticipation(context, { openDatabase, fetchImpl } =
   const db = openDatabase
     ? openDatabase()
     : createModuleDatabase(config.databases.participation, { module: "participation", allow: manifest.functions });
-  const call = (fn, params) => db.call(fn, params, { requestId: data.requestId, waitUntil: context.waitUntil });
+  // every call carries the environment this deployment expects; the
+  // database checks it against its own protected marker before touching
+  // any poll data (migration 20261204090000_participation_environment)
+  const call = async (fn, params) => {
+    const r = await db.call(fn, [config.environment, ...params], { requestId: data.requestId, waitUntil: context.waitUntil });
+    if (r && BLOCKED.includes(r.status)) {
+      log("error", "participation_blocked", { requestId: data.requestId, code: r.status });
+      throw new ApiError(503, "disabled");
+    }
+    return r;
+  };
   const { pollId, pepper } = settings;
 
   if (action === "poll") {

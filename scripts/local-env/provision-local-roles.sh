@@ -29,4 +29,13 @@ SQL
   binding="HYPERDRIVE_$(echo "$module" | tr '[:lower:]' '[:upper:]')"
   echo "export CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_${binding}=postgresql://${role}:${password}@127.0.0.1:54322/postgres" >> "$OUT"
 done
+# the poll's environment marker: declared explicitly, as provisioning does
+# on every database (migration 20261204090000_participation_environment)
+docker exec -i "$CONTAINER" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres >/dev/null <<'SQL'
+set role mv_participation_owner;
+insert into participation.settings (singleton, environment, operations_enabled)
+values (true, 'development', true)
+on conflict (singleton) do update set environment = 'development';
+SQL
 echo "local passwords set for 3 roles; connection strings in .env.hyperdrive.local (not printed)"
+echo "participation environment marker: development"

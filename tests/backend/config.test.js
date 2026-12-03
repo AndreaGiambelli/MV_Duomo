@@ -25,15 +25,15 @@ test("nothing configured: unconfigured, every feature off", () => {
 });
 
 test("an environment alone is valid, with every feature off", () => {
-  for (const env of ["development", "preview", "production"]) {
+  for (const env of ["development", "preview", "staging", "production"]) {
     const c = loadConfig({ MV_ENV: env });
     assert.equal(c.valid, true, env);
     assert.ok(allOff(c));
   }
 });
 
-test("development and production: each feature with its own Hyperdrive binding", () => {
-  for (const env of ["development", "production"]) {
+test("development, staging and production: each feature with its own Hyperdrive binding", () => {
+  for (const env of ["development", "staging", "production"]) {
     const c = loadConfig({ MV_ENV: env, MV_FEATURES: " participation ", ...allBindings() });
     assert.equal(c.valid, true, c.problems.join(","));
     assert.equal(featureEnabled(c, "participation"), true);
@@ -91,7 +91,7 @@ test("incomplete or inconsistent configurations: everything off (fail-closed)", 
   const prod = allBindings();
   const cases = {
     "features without environment": { MV_FEATURES: "participation", ...prod },
-    "unknown environment": { MV_ENV: "staging", MV_FEATURES: "participation", ...prod },
+    "unknown environment": { MV_ENV: "testing", MV_FEATURES: "participation", ...prod },
     "environment in capitals": { MV_ENV: "Production", MV_FEATURES: "participation", ...prod },
     "unknown feature next to a known one": { MV_ENV: "production", MV_FEATURES: "participation,surveys", ...prod },
     "feature without binding": { MV_ENV: "production", MV_FEATURES: "contributions" },

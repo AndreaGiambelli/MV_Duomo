@@ -154,7 +154,7 @@ test("2d. functions: each ping executable by its own backend only; pinned search
     select coalesce(string_agg(format('%s.%s %s', n.nspname, p.proname, pg_get_userbyid(p.proowner)), ',' order by n.nspname, p.proname), '')
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname in (${SCHEMAS.map((s) => `'${s}'`).join(",")}) and p.prosecdef;`).out;
-  assert.equal(definers, "participation.cast_vote mv_participation_owner,participation.poll_state mv_participation_owner");
+  assert.equal(definers, "participation.cast_vote mv_participation_owner,participation.classify_synthetic mv_participation_owner,participation.poll_state mv_participation_owner");
 });
 
 test("2e. default privileges: what the owners and postgres create later is closed", { skip }, () => {
