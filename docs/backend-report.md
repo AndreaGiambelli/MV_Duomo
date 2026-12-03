@@ -1,5 +1,33 @@
 # Backend — report
 
+## Deployment checkpoint (3 dicembre 2026)
+
+**Fase A.** Revisione dei 6 commit non pubblicati superata: nessuna credenziale nella
+storia (le password locali e il pepper non compaiono in nessun commit), `dist/` con 111
+file pubblici e nessun dato sintetico o personale, nessun binding remoto, `MV_FEATURES`
+assente, Turnstile spento, 20 combinazioni pubbliche senza modalità attivabili, test
+62 + 48 + 7 superati. Push di `duomo-2026` (`c9a0634..6b9d75e`).
+
+**Il deployment di `6b9d75e` è fallito al build** (il log è visibile solo nella
+dashboard). Causa riprodotta in locale: il bundle ora contiene `pg`, che senza il flag
+`nodejs_compat` passato al build non si compila («Could not resolve "events"»); la
+documentazione di Pages lo richiede per Hyperdrive. Correzione: `compatibility_flags =
+["nodejs_compat"]` in `wrangler.toml` (commit `82614a8`), test aggiornati e ripetuti,
+secondo push (`6b9d75e..82614a8`): **deployment riuscito**.
+
+- Anteprima: https://b6d20cbe.mv-duomo.pages.dev (alias di branch:
+  https://duomo-2026.mv-duomo.pages.dev)
+- Verificato da fuori: pagine e API rispondono `302` verso il login di Cloudflare Access.
+- `production` (`aed2dd5`) e `master` (`65ffd63`) invariati.
+- Il branch `production` non ha `wrangler.toml`: quando riceverà le Functions con `pg`, il
+  flag andrà aggiunto anche in dashboard (Production).
+
+**Fase B.** Guida allo staging: [backend-staging-guide.md](backend-staging-guide.md), con
+le quote verificate sulle pagine ufficiali e i requisiti obbligatori pre-lancio. Nessuna
+operazione remota eseguita.
+
+---
+
 ## Participation: Final Review (3 dicembre 2026)
 
 Commit **locali** su `duomo-2026`, **non pushati**. Nessuna operazione remota. Contributions
