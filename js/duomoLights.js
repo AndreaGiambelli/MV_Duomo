@@ -2079,6 +2079,22 @@ LOGOS_CSV.then(function (data) {
     // copy of itself each time
     d3.selectAll(".timeline-grid").remove();
 
+    // The arcs and the progress overlays each go in one layer, made once,
+    // that carries the glow: the arcs are drawn in their glow colour, so
+    // one filter on the layer, each shadow in the colour of what it's
+    // under, glows every arc in its own -- one filter computed per year
+    // change, never redefined, instead of one per arc (hundreds, all
+    // redrawn on every change of year).
+    const timelineSvg = d3.select("#timelineSvg");
+    if (timelineSvg.empty()) return;
+    const glow = svgFilter("glow-timeline", (f) => appendShadows(f, GLOW_LAYERS.catalog, null));
+    let bandsLayer = timelineSvg.select("g.timeBands");
+    if (bandsLayer.empty()) {
+      bandsLayer = timelineSvg.append("g").attr("class", "timeBands").style("filter", glow);
+      timelineSvg.append("g").attr("class", "timeBandOverlays").style("filter", glow);
+    }
+    const overlaysLayer = timelineSvg.select("g.timeBandOverlays");
+
     const signs = dataset.filter(isSign);
     const timelineBands = timeline(signs);
     const overlayBands = timeline(signs);
@@ -2104,9 +2120,9 @@ LOGOS_CSV.then(function (data) {
       d.color = logoAccentColor.get(normalizeLogoKey(d.logoName)) || TIMELINE_BASE_COLOR;
     });
 
-    const timelineGrid = d3
-      .select("#timelineSvg")
-      .append("g")
+    // under the arcs
+    const timelineGrid = timelineSvg
+      .insert("g", "g.timeBands")
       .classed("timeline-grid", true)
       .attr(
         "transform",
@@ -2159,7 +2175,7 @@ LOGOS_CSV.then(function (data) {
       .style("fill", "white")
       .text((d) => YEAR_START + d);
 
-    d3.select("#timelineSvg")
+    bandsLayer
       .selectAll(".timeBand")
       .data(timelineBands)
       .enter()
@@ -2183,7 +2199,7 @@ LOGOS_CSV.then(function (data) {
         hideTimelineTooltip();
       });
 
-    d3.select("#timelineSvg")
+    overlaysLayer
       .selectAll(".timeBand__overlay")
       .data(overlayBands)
       .enter()
