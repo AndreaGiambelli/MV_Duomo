@@ -91,6 +91,11 @@
       key: "glow", label: "Bagliore delle insegne", type: "choice", def: "full",
       choices: [["full", "Pieno (4 livelli)"], ["light", "Leggero (2)"], ["none", "Nessuno"]],
     },
+    {
+      key: "glowTech", label: "Tecnica del bagliore", type: "choice", def: "svg",
+      choices: [["svg", "Filtri SVG"], ["css", "CSS (come l'articolo)"]],
+      hint: "Safari e tutti i browser su iPhone non disegnano il bagliore CSS sugli elementi interni dell'SVG: lì si vede solo con i filtri SVG.",
+    },
     { key: "flicker", label: "Sfarfallio", type: "choice", def: "on", choices: [["on", "Sì"], ["off", "No"]] },
     {
       key: "background", label: "Sfondo della piazza", type: "choice", def: "video",
@@ -647,6 +652,8 @@
       `camera x ${shown.x.toFixed(1)}u (${Math.round(((shown.x - SIGNS_LEFT) / (SIGNS_RIGHT - SIGNS_LEFT)) * 100)}%)` +
         `  y ${shown.y.toFixed(1)}u` +
         (variant === "C" ? `  rotazione ${f1(shown.psi / RAD)}°` : ""),
+      `bagliore: ${params.glow} · ${params.glowTech === "svg" ? "filtri SVG" : "CSS"}` +
+        (glow.units ? `  (${glow.units.length} unità)` : "  (in preparazione)"),
       `sensore: ${gyro.state}` + (gyro.listening && gyro.samples ? `  ${gyro.hz.toFixed(0)} Hz` : ""),
     ];
     if (gyro.listening && gyro.raw) {
@@ -737,11 +744,117 @@
     body.classList.toggle("bg-none", params.background === "none");
   }
 
+  /// The glow as real SVG filters ///
+
+  // The facade's glow (style.css, #Logos .glow-unit) is a CSS filter:
+  // drop-shadow() on elements inside the SVG. WebKit -- Safari, and every
+  // browser on iPhone -- doesn't draw CSS filter functions on SVG elements
+  // other than the root: there the signs show with no glow at all. A filter
+  // referenced by url() works everywhere, so the same layers (blur radius,
+  // colour, opacity, chained like CSS chains them) are rebuilt here as one
+  // <filter> per glow unit, its region fitted to the unit (in the unit's
+  // own user space) plus room for the glow, so no buffer is larger than it
+  // needs to be.
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const GLOW_LAYERS = {
+    // [CSS blur radius, opacity]: style.css's 4 layers, and the 2-layer one
+    full: [[0.2, 1], [1.5, 0.75], [3.5, 0.5], [7, 0.28]],
+    light: [[1, 1], [3, 1]],
+  };
+  const GLOW_ROOM = 20; // units around each unit for the glow to spread into
+  const glow = { units: null, unlit: [], defs: null, built: {} };
+
+  function prepareSvgGlow() {
+    const svg = map.querySelector("svg");
+    if (!svg) return;
+    glow.defs = document.createElementNS(SVG_NS, "defs");
+    glow.defs.id = "lab-glow-filters";
+    svg.prepend(glow.defs);
+    glow.units = Array.from(svg.querySelectorAll("#Logos .glow-unit")).map((el, i) => {
+      let box = null;
+      try {
+        box = el.getBBox();
+      } catch (err) {
+        box = null;
+      }
+      const color = el.style.getPropertyValue("--glow-color").trim() || "#fff";
+      return { el, i, color, box };
+    });
+    // the painted (not neon) signs: brightness(0.55) saturate(0.85)
+    glow.unlit = Array.from(svg.querySelectorAll("#Logos .unlit"));
+    const f = document.createElementNS(SVG_NS, "filter");
+    f.id = "lab-unlit";
+    f.setAttribute("color-interpolation-filters", "sRGB");
+    const sat = document.createElementNS(SVG_NS, "feColorMatrix");
+    sat.setAttribute("type", "saturate");
+    sat.setAttribute("values", "0.85");
+    const dim = document.createElementNS(SVG_NS, "feComponentTransfer");
+    ["R", "G", "B"].forEach((ch) => {
+      const fn = document.createElementNS(SVG_NS, "feFunc" + ch);
+      fn.setAttribute("type", "linear");
+      fn.setAttribute("slope", "0.55");
+      dim.append(fn);
+    });
+    f.append(sat, dim);
+    glow.defs.append(f);
+  }
+
+  function buildGlowFilters(mode) {
+    if (glow.built[mode] || !glow.units) return;
+    glow.built[mode] = true;
+    const frag = document.createDocumentFragment();
+    glow.units.forEach((u) => {
+      const f = document.createElementNS(SVG_NS, "filter");
+      f.id = `lab-glow-${mode}-${u.i}`;
+      f.setAttribute("color-interpolation-filters", "sRGB");
+      if (u.box && u.box.width + u.box.height > 0) {
+        f.setAttribute("filterUnits", "userSpaceOnUse");
+        f.setAttribute("x", u.box.x - GLOW_ROOM);
+        f.setAttribute("y", u.box.y - GLOW_ROOM);
+        f.setAttribute("width", u.box.width + 2 * GLOW_ROOM);
+        f.setAttribute("height", u.box.height + 2 * GLOW_ROOM);
+      } else {
+        f.setAttribute("x", "-50%");
+        f.setAttribute("y", "-50%");
+        f.setAttribute("width", "200%");
+        f.setAttribute("height", "200%");
+      }
+      let input = "SourceGraphic";
+      GLOW_LAYERS[mode].forEach(([radius, opacity], k) => {
+        const s = document.createElementNS(SVG_NS, "feDropShadow");
+        s.setAttribute("in", input);
+        s.setAttribute("dx", "0");
+        s.setAttribute("dy", "0");
+        s.setAttribute("stdDeviation", radius / 2); // CSS blur radius = 2 sigma
+        s.setAttribute("flood-color", u.color);
+        s.setAttribute("flood-opacity", opacity);
+        s.setAttribute("result", "g" + k);
+        f.append(s);
+        input = "g" + k;
+      });
+      frag.append(f);
+    });
+    glow.defs.append(frag);
+  }
+
+  function applyGlow() {
+    if (!glow.units) return;
+    const svgTech = params.glowTech === "svg";
+    if (svgTech && params.glow !== "none") buildGlowFilters(params.glow);
+    glow.units.forEach((u) => {
+      u.el.style.filter = !svgTech ? "" : params.glow === "none" ? "none" : `url(#lab-glow-${params.glow}-${u.i})`;
+    });
+    glow.unlit.forEach((g) => (g.style.filter = svgTech ? "url(#lab-unlit)" : ""));
+  }
+
   function setParam(key, value) {
     params[key] = value;
     if (key === "height" && whole) setWhole(false);
     if (key === "year") showYear();
-    if (key === "glow" || key === "flicker" || key === "background") applyLook();
+    if (key === "glow" || key === "flicker" || key === "background" || key === "glowTech") {
+      applyLook();
+      applyGlow();
+    }
     if (key === "smoothing" || key === "response") {
       // the filters start again from the current value, no jump
       gyro.yaw.reset();
@@ -789,6 +902,7 @@
     PARAMS.forEach((p) => (params[p.key] = p.def));
     if (whole) setWhole(false);
     applyLook();
+    applyGlow();
     showYear();
     gyro.yaw.reset();
     gyro.pitch.reset();
@@ -863,7 +977,17 @@
     Promise.all([lightsReady, facadeReady]).then(([lights]) => lights.setYear(params.year));
   }
 
-  facadeReady.then(() => document.getElementById("loading").classList.add("is-done"));
+  facadeReady.then(() => {
+    document.getElementById("loading").classList.add("is-done");
+    // js/duomoLights.js builds the light sequences (which add glow units of
+    // their own) in the frame after this event: the filters come after them
+    requestAnimationFrame(() =>
+      setTimeout(() => {
+        prepareSvgGlow();
+        applyGlow();
+      }, 50)
+    );
+  });
 
   /// Start ///
 
