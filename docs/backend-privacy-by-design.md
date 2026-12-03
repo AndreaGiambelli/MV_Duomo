@@ -59,7 +59,7 @@ Ogni modulo risponde a queste domande, in questo documento:
 8. **Base dell'esenzione:** perché lo strumento è strettamente necessario al servizio
    richiesto, o perché rientra nelle condizioni di esenzione per gli analytics.
 
-### Participation (sondaggio) — implementato in locale, spento online
+### Participation (sondaggio) — implementato in locale, spento online, permanente
 
 Scheda tecnica, da validare all'audit. Non modifica il testo legale definitivo
 (`informative/privacy.html` resta in bozza).
@@ -68,7 +68,7 @@ Scheda tecnica, da validare all'audit. Non modifica il testo legale definitivo
 |---|---|
 | Cookie | **`mv_poll`**. Valore: token casuale da 128 bit (22 caratteri). Attributi: `HttpOnly; SameSite=Strict; Path=/api/participation; Max-Age=…`, `Secure` su HTTPS e sempre in produzione, nessun `Domain` (host-only) |
 | Momento di creazione | **solo nella risposta a un voto accettato** (`POST /api/participation/vote`) quando il browser non lo aveva. Mai all'apertura dell'articolo, durante lo scroll, alla lettura del sondaggio o dei risultati (verificato nel browser e via HTTP) |
-| Durata | fino alla chiusura del sondaggio, **al massimo 90 giorni** (oggi il sondaggio non ha una data di chiusura: 90 giorni) |
+| Durata | **al massimo 90 giorni** dal voto (più breve solo se il sondaggio ha una data di chiusura più vicina; oggi non ne ha: è permanente). Dopo la scadenza lo stesso browser può rispondere di nuovo: il sondaggio conta risposte raccolte, non persone |
 | Finalità | unica: riconoscere che quel browser ha già votato, per non contare due volte lo stesso voto e mostrargli «Hai già risposto». **Non** usato per analytics, personalizzazione o altro |
 | Chi lo legge | solo il backend del sondaggio (il percorso lo limita a `/api/participation`; `HttpOnly` lo nasconde agli script della pagina) |
 | Cancellazione | scade da solo; il visitatore può cancellarlo dalle impostazioni del browser (i cookie di `milanovisibile.com` o dell'anteprima). Cancellarlo permette di votare di nuovo |
@@ -76,12 +76,16 @@ Scheda tecnica, da validare all'audit. Non modifica il testo legale definitivo
 | Memorizzazione locale | nessuna. Nessun `localStorage`, `sessionStorage`, IndexedDB. L'identificativo della richiesta (`submission`, 128 bit) vive solo in memoria nella pagina aperta e serve solo all'idempotenza |
 | Terze parti | nessuna richiesta dal browser. Turnstile predisposto, **non attivo**, nessuno script nella pagina |
 | Dati trasmessi | browser → backend: la risposta, la `submission`, il cookie se esiste. Backend → database: sondaggio, risposta, `dedupe_key` = HMAC-SHA256(pepper, token) |
-| Dati conservati | per voto: sondaggio, risposta, giorno (UTC), `dedupe_key`. Nessun IP, user agent, ora, fingerprint, email, identificativo analytics, token in chiaro |
-| Ricostruzione di comportamenti individuali | no: un voto per chiave, nessun orario, nessun collegamento con analytics o contributi; senza il pepper la chiave non si ricollega a un token. Con il pepper e il cookie di un browser si può sapere **come ha votato quel browser**: è il caso d'uso di «Hai già risposto» e resta nel perimetro del titolare |
+| Dati conservati | per voto, **solo per il periodo della deduplica** (fino al giorno del voto + 91, aggregati dal 92°): sondaggio, risposta, giorno (UTC), `dedupe_key`. Poi **solo aggregati**: numero di risposte per giorno e per risposta (`daily_totals`), senza chiave né identificativo. Mai IP, user agent, ora, fingerprint, email, identificativo analytics, token in chiaro |
+| Ricostruzione di comportamenti individuali | no: un voto per chiave, nessun orario, nessun collegamento con analytics o contributi; senza il pepper la chiave non si ricollega a un token. Con il pepper e il cookie di un browser si può sapere **come ha votato quel browser** finché la riga esiste (al più ~92 giorni): è il caso d'uso di «Hai già espresso la tua opinione» e resta nel perimetro del titolare. Dopo l'aggregazione non resta nulla di individuale |
 | Alternative aggregate | i risultati esposti sono solo aggregati, con soglia di 20 voti. L'alternativa senza cookie (nessuna deduplica) resta possibile se l'audit la preferisce |
 | Log | una riga per richiesta: percorso, metodo, stato, durata, codice. Mai la risposta, il cookie, la submission, IP o user agent (test) |
-| Conservazione | proposta in [backend-poll-proposal.md](backend-poll-proposal.md), da approvare |
+| Conservazione | direzione approvata: cookie ≤ 90 giorni; righe individuali e chiavi solo per la deduplica; poi totali per risposta e conteggi per risposta e giorno. Operazione amministrativa atomica, idempotente e verificabile (`aggregate_expired`), lanciata a mano, nessuna procedura automatica remota attiva. Dettagli in [backend-poll-proposal.md](backend-poll-proposal.md) |
 | Esenzione dal consenso | cookie tecnico strettamente necessario a un servizio richiesto (votare una volta), creato solo quando il visitatore lo usa: da confermare all'audit, durata compresa |
+
+Nessun nuovo cookie, identificativo persistente o servizio esterno è stato introdotto con
+il sondaggio permanente e la conservazione. La classificazione giuridica del cookie e
+l'informativa definitiva restano all'audit pre-lancio.
 
 Dettagli: [backend-poll-api.md](backend-poll-api.md), [backend-poll-proposal.md](backend-poll-proposal.md).
 

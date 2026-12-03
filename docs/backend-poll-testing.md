@@ -38,10 +38,14 @@ ignorato da git).
 ```bash
 npm run poll:seed -- 25    # 25 voti sintetici (synthetic = true) nel sondaggio locale
 npm run poll:status        # quanti voti, quanti sintetici
-npm run poll:reset         # cancella TUTTI i voti del sondaggio locale (sintetici e dal browser)
+npm run poll:reset         # cancella TUTTI i voti del sondaggio locale (sintetici, dal browser, aggregati)
+npm run poll:aggregate     # l'operazione di conservazione: voti oltre i 92 giorni -> totali per giorno
 ```
 
-`poll:reset` tocca solo voti e contatori di `riaccendere-2026` nel container locale:
+I voti sintetici non vengono mai aggregati: `poll:aggregate` su dati di soli seed non
+sposta nulla (è il comportamento atteso).
+
+`poll:reset` tocca solo voti, aggregati e contatori di `riaccendere-2026` nel container locale:
 nessun'altra tabella, schema o modulo. Dopo il reset il cookie del browser non
 corrisponde più a nessun voto: si può votare di nuovo. Per ripartire da un browser
 «nuovo», cancellare il cookie `mv_poll` (strumenti per sviluppatori → Application →
@@ -58,9 +62,9 @@ Cookies → 127.0.0.1) o usare una finestra privata.
    Nessuna percentuale.
    - Ora c'è il cookie `mv_poll`: HttpOnly, SameSite Strict, percorso `/api/participation`,
      scadenza a 90 giorni.
-3. Ricarica: **«Hai già risposto a questo sondaggio.»**
-4. `npm run poll:seed -- 25`, finestra privata, vota: percentuali, barre, «Hanno risposto
-   N persone.», «La tua risposta» sulla riga giusta.
+3. Ricarica: **«Hai già espresso la tua opinione.»**
+4. `npm run poll:seed -- 25`, finestra privata, vota: percentuali (la somma è sempre
+   100), barre, «N risposte raccolte.», «La tua risposta» sulla riga giusta.
 5. **Vista mobile** (strumenti per sviluppatori, modalità dispositivo, ~390 px): stessi
    passi, nessuno scorrimento orizzontale.
 6. **Errori**:
@@ -89,27 +93,32 @@ npm run db:stop
 
 Spegne Supabase e la VM, libera CPU e RAM; i dati locali restano.
 
-## Testi nuovi da approvare
+## Testi da approvare prima della pubblicazione
 
-Aggiunti in `js/participation.js` per stati che prima non esistevano (marcati nel codice):
+Tutti i testi del sondaggio scritti per il backend reale (`js/participation.js`). Titolo,
+introduzione, domanda, risposte, pulsanti, nota e design sono invariati.
 
-| Stato | Testo |
-|---|---|
-| Sotto soglia | «La raccolta delle risposte è iniziata. I risultati saranno visibili quando avranno risposto almeno 20 persone.» |
-| Conferma sotto soglia | «La tua risposta: <risposta>» |
-| Errore temporaneo / troppe richieste | «Non è stato possibile registrare la risposta in questo momento. Riprova tra qualche istante.» |
-| Sondaggio chiuso | «Il sondaggio è chiuso.» |
-| Verifica anti-bot fallita | «Non è stato possibile verificare l’invio. Ricarica la pagina e riprova.» |
-
-Gli altri testi («Grazie per aver risposto.», «Hai già risposto a questo sondaggio.»,
-«Il sondaggio aprirà a breve.», errori di rete e servizio) sono quelli già approvati.
+| Stato | Testo | Novità |
+|---|---|---|
+| Conferma del voto (titolo) | «Grazie per aver risposto.» | esistente |
+| Conferma sotto soglia | «La tua risposta: <risposta>» | nuovo |
+| Risultati sotto soglia | «La raccolta delle risposte è iniziata. I risultati saranno visibili dopo le prime 20 risposte.» | nuovo, riformulato senza «persone» |
+| Già partecipato (titolo) | «Hai già espresso la tua opinione.» | **modificato** (era «Hai già risposto a questo sondaggio.») |
+| Totale | «N risposte raccolte.» / «1 risposta raccolta.» | **modificato** (era «Hanno risposto N persone.») |
+| Errore temporaneo | «Non è stato possibile registrare la risposta in questo momento. Riprova tra qualche istante.» | nuovo |
+| Saturazione (rate limiting) | «In questo momento arrivano molte risposte. Riprova tra un minuto: la tua scelta è ancora selezionata.» | nuovo |
+| Sondaggio chiuso | «Il sondaggio è chiuso.» | nuovo |
+| Verifica fallita | «Non è stato possibile verificare l’invio. Ricarica la pagina e riprova.» | nuovo |
+| Non ancora aperto / spento | «Il sondaggio aprirà a breve.» | esistente |
+| Servizio non disponibile | «Il servizio non è disponibile in questo momento. Riprova più tardi.» | esistente |
+| Rete | «Non è stato possibile inviare. Controlla la connessione e riprova.» | esistente |
 
 ## Test automatici
 
 ```bash
-npm test                # unitari (56), nessuna VM
-npm run test:local      # database e Wrangler (41): richiede db:start
-npm run test:browser    # Chrome, desktop e telefono (6): richiede db:start
+npm test                # unitari e frontend (62), nessuna VM
+npm run test:local      # database e Wrangler (48): richiede db:start
+npm run test:browser    # Chrome, desktop e telefono (7): richiede db:start
 ```
 
 I test usano sondaggi propri (`mv-test-*`), creati e rimossi da loro: il sondaggio

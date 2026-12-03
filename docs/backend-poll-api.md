@@ -2,7 +2,8 @@
 
 Modulo `participation` (`backend/modules/participation/`), rotte in
 `functions/api/participation/[[path]].js`. Stato: **implementato e verificato in
-locale**; spento online (nessun `MV_FEATURES`, nessun binding).
+locale**; spento online (nessun `MV_FEATURES`, nessun binding). Sondaggio permanente:
+nessuna data di chiusura obbligatoria.
 
 Tre endpoint, tutti same-origin, JSON, con l'involucro comune
 `{ ok: true, data }` / `{ ok: false, error: { code, message } }` e gli header di
@@ -79,9 +80,16 @@ arrivano già con il voto o con `/poll`); serve come lettura esplicita e di rise
 
 ## Risultati
 
-- Sotto i **20 voti** validi: solo `{ "available": false, "threshold": 20 }`. Né conteggi
-  né totale.
-- Da 20 in su: `total` e `counts` per ogni risposta (anche quelle a zero).
+- I conteggi sommano i voti recenti (ancora individuali) e quelli già aggregati per giorno
+  (`daily_totals`): l'aggregazione non cambia i risultati.
+- Sotto le **20 risposte** valide: solo `{ "available": false, "threshold": 20 }`. Né
+  conteggi né totale.
+- Da 20 in su: `total` e `counts` per ogni risposta (anche quelle a zero). Sono **risposte
+  raccolte**, non persone.
+- **Percentuali:** non arrivano dall'API. Le calcola la pagina, intere, con il metodo dei
+  maggiori resti (`Participation.percentages`): la somma è sempre 100 (0 senza risposte);
+  a parità di resto prima la risposta con più voti, poi l'ordine delle risposte. Solo
+  presentazione: i conteggi restano quelli del database.
 - Mai: voti singoli, chiavi, date, flag, identificativi, dettagli del database.
 
 ## Errori
@@ -96,7 +104,7 @@ arrivano già con il voto o con `/poll`); serve come lettura esplicita e di rise
 | 409 | `poll_closed` | sondaggio chiuso o non ancora aperto |
 | 413 | `payload_too_large` | corpo oltre 4 KB |
 | 415 | `unsupported_media_type` | `Content-Type` non JSON |
-| 429 | `rate_limited` (+ `Retry-After: 60`) | tetto globale di voti al minuto raggiunto |
+| 429 | `rate_limited` (+ `Retry-After: 60`) | tetto globale di voti al minuto raggiunto (60, configurabile). La pagina lascia selezionata la risposta e permette di riprovare con la stessa `submission` |
 | 502/503 | `upstream_unavailable` | database irraggiungibile o in errore |
 | 503 | `disabled` | funzionalità spenta, binding assente o impostazioni del modulo non valide |
 

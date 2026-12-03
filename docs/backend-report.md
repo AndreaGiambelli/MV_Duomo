@@ -1,5 +1,84 @@
 # Backend — report
 
+## Participation: Final Review (3 dicembre 2026)
+
+Commit **locali** su `duomo-2026`, **non pushati**. Nessuna operazione remota. Contributions
+non iniziato.
+
+### Modifiche
+
+1. **Testi:** «Hai già espresso la tua opinione.» (era «Hai già risposto a questo
+   sondaggio.»); «N risposte raccolte.» / «1 risposta raccolta.» (era «Hanno risposto N
+   persone.»); sotto soglia riformulato senza «persone»; nuovo messaggio di saturazione.
+   Elenco completo da approvare: [backend-poll-testing.md](backend-poll-testing.md).
+2. **Percentuali:** metodo dei maggiori resti (`Participation.percentages` in
+   `js/participation-service.js`), somma sempre 100; parità: prima più voti, poi l'ordine
+   delle risposte; nessun voto: tutte 0. Solo presentazione. Il caso del collaudo (101%)
+   corrisponde a 10/11/10/8 su 39: ora 26/28/26/20. 6 test, tra cui 5.000 distribuzioni
+   casuali.
+3. **Sondaggio permanente:** nessuna data di chiusura obbligatoria (già così); chiusura
+   amministrativa possibile. Documentato che si contano risposte, non persone.
+4. **Conservazione:** migration `20261203090000_participation_retention.sql`:
+   `daily_totals` (risposta per giorno) e `aggregate_expired(poll, keep_days = 92)`,
+   atomica, idempotente, verificabile, eseguibile solo dall'owner, mai sui voti sintetici;
+   i risultati sommano voti recenti e aggregati. `npm run poll:aggregate` in locale.
+   Nessuna procedura automatica.
+5. **Privacy:** scheda aggiornata (sondaggio permanente, conservazione). Nessun nuovo
+   cookie, identificativo o servizio esterno.
+6. **Antiabuso:** tetto di 60 voti al minuto invariato e configurabile; in saturazione la
+   pagina mostra un messaggio dedicato, lascia selezionata la risposta e riprova con la
+   stessa `submission` (test B7). Corretta l'affermazione secondo cui il tetto
+   garantirebbe la quota Hyperdrive: letture, richieste respinte, ritentativi e altri
+   moduli consumano anch'essi. Rate limiting al bordo indicato come necessario prima del
+   lancio. Turnstile predisposto e spento.
+
+### Il test browser instabile: causa
+
+Fallimento riprodotto (2 esecuzioni su 4 con la CPU satura), sempre dopo il
+**ricaricamento** della pagina in B1. Al reload il browser ripristina la posizione di
+scorrimento (sul sondaggio, ~30.000 px): la pagina chiede subito lo stato, una volta sola,
+come previsto. Con la CPU carica la risposta arrivava **prima** che `page.reload()`
+restituisse il controllo; il test si metteva in ascolto dopo e aspettava 30 s un evento già
+passato (misurato: risposta prima di `load` in 3 casi su 5 con CPU rallentata 6×, mai
+senza rallentamento). Esclusa anche l'ipotesi di una richiesta anticipata all'apertura
+dell'articolo (0 casi su 32, CPU rallentata fino a 12×, desktop e telefono).
+
+Correzione: il test si mette in ascolto prima del reload, non scorre di nuovo e verifica
+che la richiesta al ritorno sia una sola. Nessun timeout aumentato. Dopo la correzione: 5
+esecuzioni su 5 superate con la CPU satura.
+
+### Test
+
+| Suite | Esito |
+|---|---|
+| `npm test` (unitari e frontend) | **62/62** |
+| `npm run test:local` (database reale e Wrangler) | **48/48** (7 nuovi per la conservazione) |
+| `npm run test:browser` (Chrome, desktop e telefono) | **7/7**; 5/5 anche con la CPU satura |
+| `render/check-modes.mjs` | ok, 20 combinazioni pubbliche; badge «Prototipo» nascosti online (verificato anche lo stile calcolato) |
+
+Conservazione (R1–R7): soglia dei giorni (91 resta, 92 va; sotto 91 rifiutato); risultati
+identici prima e dopo, con voti recenti e aggregati insieme; ripetizione senza effetti;
+voti sintetici esclusi; cinque esecuzioni simultanee con 100 voti in arrivo (uno sposta
+tutto, nessun voto perso o doppio); guasto simulato a metà (nulla cambia, la volta dopo
+completa); solo l'owner può eseguirla.
+
+### Rischi e compromessi aggiornati
+
+1. Si contano **risposte**, non persone: dopo 90 giorni, con cookie cancellati o
+   falsificati, in navigazione privata o da un altro dispositivo si può rispondere di nuovo.
+2. La quota gratuita è condivisa: il tetto di scritture non la protegge; serve il rate
+   limiting al bordo prima del lancio pubblico.
+3. Il tetto globale può essere saturato da un attacco: i visitatori legittimi vedono il
+   messaggio di saturazione finché dura.
+4. L'aggregazione blocca le scritture per la sua durata (millisecondi; misurato con un lock
+   tenuto 1,5 s: i voti hanno atteso e sono passati). Non va eseguita dentro transazioni
+   lunghe.
+5. Fra due aggregazioni le righe individuali restano oltre il 92° giorno fino alla
+   successiva esecuzione manuale (al più un mese con cadenza mensile).
+6. Testi, classificazione del cookie e informativa: da approvare / all'audit.
+
+---
+
 ## Module 01: Participation / Poll (2 dicembre 2026)
 
 Commit **locali** su `duomo-2026`, **non pushati**. Nessuna operazione remota: niente
