@@ -1861,7 +1861,10 @@ LOGOS_CSV.then(function (data) {
       if (bbox.width === 0 || bbox.height === 0) return;
 
       const clone = source.cloneNode(true);
+      // the catalog's own glow, and no dimming of painted signs here
+      stripSvgFilters(clone);
       uniquifyIds(clone);
+      glowClone(clone, source, "catalog");
       clone.querySelectorAll("*").forEach((el) => {
         el.style.removeProperty("opacity");
         el.style.removeProperty("display");
@@ -1978,7 +1981,10 @@ LOGOS_CSV.then(function (data) {
       if (!source) return;
       const bbox = source.getBBox();
       const clone = source.cloneNode(true);
+      // the figure's own glow, and no dimming of painted signs here
+      stripSvgFilters(clone);
       uniquifyIds(clone);
+      glowClone(clone, source, "figure");
       [clone, ...clone.querySelectorAll("*")].forEach((el) => {
         el.style.removeProperty("opacity");
         el.style.removeProperty("display");

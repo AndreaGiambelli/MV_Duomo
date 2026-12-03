@@ -1314,11 +1314,7 @@ body.show-dock .dock {
   overflow: visible;
 }
 
-.logo-figure .glow-unit {
-  filter: drop-shadow(0 0 0.4px var(--glow-color, #fff))
-    drop-shadow(0 0 3px color-mix(in srgb, var(--glow-color, #fff) 75%, transparent))
-    drop-shadow(0 0 8px color-mix(in srgb, var(--glow-color, #fff) 45%, transparent));
-}
+/* its glow (3 layers) is an SVG filter: js/duomoLights.js, GLOW_LAYERS.figure */
 
 /* ---------- full-bleed bands (logo wall, gallery) ---------- */
 
