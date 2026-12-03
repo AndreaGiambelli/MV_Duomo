@@ -268,22 +268,15 @@ body[data-backdrop="blur"] .backdrop {
 }
 
 /* the austerity of 1973: the year's signs all there but switched off --
-   grey, dim, no glow or flicker -- over the empty street, no crowd or cars */
-/* the switch-off itself: a short fade, not a cut */
-#Logos {
-  transition: filter 0.9s ease;
-}
-
-body.facade-off #Logos {
-  /* sRGB, or brightness() on an SVG element works in linear light and
-     leaves the white tubes looking half lit */
-  color-interpolation-filters: sRGB;
-  filter: grayscale(1) brightness(0.22);
-}
-
+   grey, dim, no glow or flicker -- over the empty street, no crowd or cars.
+   The switch-off itself, grey and dim (grayscale 1, brightness 0.22) in a
+   0.9 s fade, is an SVG filter on #Logos animated by js/article.js
+   (setFacadeDim): a CSS filter on an element inside the SVG isn't drawn by
+   WebKit. Glow and dimming are inline SVG filters (js/duomoLights.js),
+   hence !important to switch them off here. */
 body.facade-off #Logos .glow-unit,
 body.facade-off #Logos .unlit {
-  filter: none;
+  filter: none !important;
   animation: none;
 }
 
