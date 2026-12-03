@@ -2,7 +2,13 @@
 
 Perché i bagliori, le insegne dipinte e lo spegnimento del 1973 e del 1999 sono filtri SVG
 e non filtri CSS, come sono fatti, e che cosa non va cambiato. Dicembre 2026, branch
-`fix/svg-rendering-compatibility`.
+`fix/svg-rendering-compatibility`, unito in `duomo-2026`.
+
+**Decisione definitiva (3 dicembre 2026).** I filtri SVG calcolati dal vivo, con il raggio
+pieno (come i CSS originali), sono l'implementazione dell'articolo standard: lo stesso
+codice su desktop e su mobile, senza riconoscimento del dispositivo. Validata su iPhone
+reale (sezione «Validazione su iPhone»). Il bagliore precalcolato in immagini resta un
+esperimento del laboratorio e non entra nell'articolo.
 
 ## Il problema
 
@@ -82,8 +88,8 @@ Per area:
    ogni modifica del DOM (anno automatico, cronologia ridisegnata), andava a 4–13 fps su
    iPhone. Con i filtri scritti una volta: circa 30 fps, come senza bagliore.
 2. **Il raggio CSS è la deviazione standard.** Il test «SVG pieno» del laboratorio usava
-   R/2: alone largo la metà dell'originale. L'articolo usa R, per la parità col desktop.
-   **Su iPhone è stato misurato solo R/2**: R va verificato (vedi sotto).
+   R/2: alone largo la metà dell'originale. L'articolo usa R, per la parità col desktop, e
+   con R è stato validato su iPhone: fluido, anche dopo alcuni minuti di uso.
 3. Il bagliore precalcolato in immagini (branch `lab-facciata`, `render/bake-halos.mjs`)
    resta un esperimento documentato lì; non entra nell'articolo.
 
@@ -109,12 +115,19 @@ Tempi di fotogramma (desktop, A/B sulla stessa macchina):
 Nessun errore in console; anche `index.html` (la pagina del video, usata per i render)
 funziona con il nuovo codice.
 
-## Da verificare su iPhone (non verificabile da qui)
+## Validazione su iPhone (3 dicembre 2026)
 
-- bagliore visibile su facciata, catalogo, figure, treemap, cronologia;
-- fluidità con il raggio pieno (R, non R/2), soprattutto scorrendo la passeggiata e il
-  catalogo;
-- spegnimento del 1973 e del 1999: grigio e scuro, dissolvenza di circa un secondo, anche
-  entrando e uscendo in fretta;
-- insegne dipinte più scure delle altre;
-- sequenze luminose e sfarfallio invariati.
+Anteprima protetta del branch, aperta su iPhone reale. Tutto superato:
+
+- bagliore della facciata, delle figure nel testo, del catalogo, della treemap e della
+  cronologia circolare;
+- fluidità della copertina e dello scorrimento, reattività dello slider degli anni,
+  fluidità dopo alcuni minuti di uso;
+- accensioni graduali delle insegne animate e sfarfallio;
+- luminosità ridotta delle insegne dipinte;
+- spegnimento del 1973 e del 1999;
+- confronto visivo con il desktop.
+
+Per le modifiche future a bagliori e filtri: aiutante di `js/duomoLights.js`, un filtro
+scritto una volta per elemento, confronto con `render/compare-article.mjs` e verifica su un
+iPhone reale (le misure headless valgono solo per confrontare due build).
