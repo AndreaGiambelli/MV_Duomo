@@ -87,6 +87,97 @@ function setAutoplay(on) {
   }, AUTOPLAY_STEP_MS);
 }
 
+// The switch-off itself (1973, 1999): the signs go grey and dim --
+// grayscale(1) brightness(0.22) -- in a 0.9 s fade with CSS's "ease" curve,
+// and back. It used to be a CSS filter transition on #Logos, which WebKit
+// (Safari, every browser on iPhone) doesn't draw on an element inside an
+// SVG: on phones the signs stayed lit. Here it is the same two steps as an
+// SVG filter (a saturation matrix, then a linear brightness) whose amounts
+// follow the same curve, frame by frame, only while the fade runs; at rest
+// on the lit side #Logos has no filter at all. A fade reversed half-way
+// goes back from where it is, in the time the distance needs, as a CSS
+// transition does.
+const DIM_MS = 900;
+const DIM_BRIGHTNESS = 0.22;
+let dimValue = 0; // 0 lit .. 1 switched off
+let dimTarget = 0;
+let dimFrame = 0;
+let dimNodes = null;
+
+// CSS's cubic-bezier(x1, y1, x2, y2) as a function of time (0..1)
+function cubicBezier(x1, y1, x2, y2) {
+  const at = (a, b, t) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
+  const slope = (a, b, t) => 3 * a * (1 - t) ** 2 + 6 * (b - a) * t * (1 - t) + 3 * (1 - b) * t * t;
+  return (x) => {
+    if (x <= 0 || x >= 1) return Math.min(1, Math.max(0, x));
+    let t = x;
+    for (let i = 0; i < 8; i++) {
+      const d = slope(x1, x2, t);
+      if (Math.abs(d) < 1e-6) break;
+      t -= (at(x1, x2, t) - x) / d;
+    }
+    return at(y1, y2, Math.min(1, Math.max(0, t)));
+  };
+}
+const dimEase = cubicBezier(0.25, 0.1, 0.25, 1); // "ease"
+
+function paintDim(value) {
+  const logos = document.getElementById("Logos");
+  if (!logos) return;
+  if (value <= 0) {
+    setSvgFilter(logos, "");
+    return;
+  }
+  if (!dimNodes) {
+    const nodes = { slopes: [] };
+    nodes.url = svgFilter("facade-switched-off", (f) => {
+      nodes.grey = document.createElementNS(SVG_NS, "feColorMatrix");
+      nodes.grey.setAttribute("type", "saturate");
+      const dim = document.createElementNS(SVG_NS, "feComponentTransfer");
+      ["R", "G", "B"].forEach((ch) => {
+        const fn = document.createElementNS(SVG_NS, "feFunc" + ch);
+        fn.setAttribute("type", "linear");
+        dim.appendChild(fn);
+        nodes.slopes.push(fn);
+      });
+      f.append(nodes.grey, dim); // grayscale, then brightness: CSS's order
+    });
+    dimNodes = nodes;
+  }
+  dimNodes.grey.setAttribute("values", String(+(1 - value).toFixed(4)));
+  const slope = String(+(1 - (1 - DIM_BRIGHTNESS) * value).toFixed(4));
+  dimNodes.slopes.forEach((fn) => fn.setAttribute("slope", slope));
+  setSvgFilter(logos, dimNodes.url);
+}
+
+// on: switched off. instant: no fade (the facade just appeared)
+function setFacadeDim(on, instant = false) {
+  const target = on ? 1 : 0;
+  if (target === dimTarget && !instant) return;
+  dimTarget = target;
+  cancelAnimationFrame(dimFrame);
+  dimFrame = 0;
+  const from = dimValue;
+  const duration = DIM_MS * Math.abs(target - from);
+  if (instant || duration < 1) {
+    dimValue = target;
+    paintDim(dimValue);
+    return;
+  }
+  const start = performance.now();
+  const step = (now) => {
+    const t = Math.min(1, (now - start) / duration);
+    dimValue = from + (target - from) * dimEase(t);
+    paintDim(dimValue);
+    dimFrame = t < 1 ? requestAnimationFrame(step) : 0;
+  };
+  dimFrame = requestAnimationFrame(step);
+}
+
+// the facade appears already in its zone's state, as a new element took
+// its CSS state at once before
+facadeReady.then(() => setFacadeDim(document.body.classList.contains("facade-off"), true));
+
 // The zone is read from where the zones actually are, not from the order
 // of the observer's reports: a page that opens in a frame still sizing
 // itself (the artifact viewer) got every zone reported at once, and the last
@@ -104,6 +195,7 @@ function applyZone(zone) {
   // zone that shows it lit ("on", "blur") turns it back on
   if (mode === "dark") document.body.classList.add("facade-off");
   else if (mode !== "off") document.body.classList.remove("facade-off");
+  setFacadeDim(document.body.classList.contains("facade-off"));
   setAutoplay(zone.hasAttribute("data-autoplay"));
   // a zone pinned to one year (the signs switched off in 1973)
   if (zone.dataset.year) setYear(+zone.dataset.year);
@@ -216,6 +308,19 @@ function signYears(logo) {
 // half the gap between two cells of a category, the room between a
 // category's tube and its cells, and the gap between two categories
 const LEAF_GAP = 1.5;
+
+// The treemap's glow, [CSS blur radius, opacity] as the CSS rules had it,
+// as SVG filters (glowing in the colour of what they're under, like the
+// tubes and cells, drawn in their category's colour; the names, white,
+// glow in it at 70%): see "Glow and dimming as SVG filters" in
+// js/duomoLights.js. One definition per tube (its region fitted to it), one
+// for every cell (all the same size), one per colour for the names; made
+// once, their regions updated when the treemap is laid out again.
+const TREEMAP_GLOW = {
+  tube: [[2, 1], [9, 1]],
+  leaf: [[1, 1], [4, 1]],
+  name: [[5, 0.7]],
+};
 const TUBE_MARGIN = 4;
 const CATEGORY_GAP = 10;
 
@@ -410,7 +515,29 @@ function drawTreemap(logos) {
       .attr("y", (d) => d.y0)
       .attr("width", (d) => d.x1 - d.x0)
       .attr("height", (d) => d.y1 - d.y0)
-      .attr("rx", 10);
+      .attr("rx", 10)
+      .each(function (d, i) {
+        // the stroke (2.5) reaches a little past the rectangle
+        const reach = glowReach(TREEMAP_GLOW.tube) + 2;
+        const url = svgFilter(`tm-tube-${i}`, (f) => appendShadows(f, TREEMAP_GLOW.tube, null), {
+          x: d.x0 - reach,
+          y: d.y0 - reach,
+          width: d.x1 - d.x0 + 2 * reach,
+          height: d.y1 - d.y0 + 2 * reach,
+        });
+        setSvgFilter(this, url);
+      });
+
+    // every cell is the same square: one region, in fractions of it
+    const leafSide = Math.max(1, cell - 2 * LEAF_GAP);
+    const leafReach = (glowReach(TREEMAP_GLOW.leaf) + 1) / leafSide;
+    const leafGlow = svgFilter("tm-leaf", (f) => appendShadows(f, TREEMAP_GLOW.leaf, null), {
+      units: "box",
+      x: -leafReach,
+      y: -leafReach,
+      width: 1 + 2 * leafReach,
+      height: 1 + 2 * leafReach,
+    });
 
     cats
       .selectAll("rect.tm-leaf")
@@ -425,6 +552,9 @@ function drawTreemap(logos) {
       .attr("width", Math.max(0, cell - 2 * LEAF_GAP))
       .attr("height", Math.max(0, cell - 2 * LEAF_GAP))
       .attr("rx", 3)
+      .each(function () {
+        setSvgFilter(this, leafGlow);
+      })
       .on("mousemove", (event, d) => {
         tooltip.innerHTML =
           `<strong>${signLabel(d.logo)}</strong><br>` + `${categoryLabel(d.category.cat)} · ${signYears(d.logo)}`;
@@ -442,7 +572,19 @@ function drawTreemap(logos) {
       .attr("class", "tm-name")
       .attr("x", (d) => d.x0 + 14)
       .attr("y", (d) => d.y0 + (small ? 27 : 32))
-      .text((d) => categoryLabel(d.cat));
+      .text((d) => categoryLabel(d.cat))
+      .each(function (d) {
+        // a word, ~20-30 units tall and 60 or more wide: room for the glow
+        // (16 units) in fractions of it
+        const url = svgFilter(`tm-name-${d.color.replace("#", "")}`, (f) => appendShadows(f, TREEMAP_GLOW.name, d.color), {
+          units: "box",
+          x: -0.3,
+          y: -0.8,
+          width: 1.6,
+          height: 2.6,
+        });
+        setSvgFilter(this, url);
+      });
     labelled
       .append("text")
       .attr("class", "tm-count")
