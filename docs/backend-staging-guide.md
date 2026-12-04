@@ -1164,6 +1164,93 @@ applicata solo in locale.
 Rollback: una nuova migration che ripristina la funzione precedente. Non è mai urgente:
 la correzione rende il limite solo più stretto.
 
+**Migration 7 sullo staging** (4 dicembre, utente): applicata con `migrate.sh`, poi il
+test 7 ripetuto con il limite a 5:
+- **5** richieste accettate e **5** rifiutate con HTTP 429 e `Retry-After: 60`;
+- nessun superamento del limite;
+- limite poi ripristinato a 60.
+
+**Difetto di atomicità risolto. Gruppo 3 completato.**
+
+**Gruppo 4: retention** (4 dicembre; SQL eseguito dall'utente come owner, pagina
+verificata nel pannello del browser integrato):
+
+| Passo | Esito |
+|---|---|
+| 4.0 Fotografia F0 | 48 voti, 0 reali, 0 chiavi scadute, 0 aggregati; `{"no":10,"indeciso":8,"occasioni":12,"permanente":18}` |
+| 4.1 Voti scaduti (100 giorni fa) | inserimento eseguito due volte: **50** voti scaduti invece di 25. C1: 98 voti, 98 sintetici, 0 reali, 50 chiavi scadute; `{"no":22,"indeciso":20,"occasioni":26,"permanente":30}` (= F0 + 2 × (6, 7, 6, 6)) |
+| 4.2 Prima aggregazione | `votes_aggregated = 50`, `days_touched = 1`, `results_unchanged = true` |
+| 4.3 Verifiche | 48 voti individuali rimasti (= F0), **0 chiavi scadute**; 4 righe in `daily_totals`, tutte sintetiche, 50 voti in tutto; conteggi = C1 |
+| 4.4 Seconda aggregazione | `votes_aggregated = 0`, `days_touched = 0`, `results_unchanged = true`: idempotente |
+| 4.5 Pagina | «98 risposte raccolte.»; API `30/26/22/20` = C1; percentuali **31 / 27 / 22 / 20**, somma 100. È il primo caso reale con resti: esatti 30,61 / 26,53 / 22,45 / 20,41, la parte intera somma 98, i due punti mancanti vanno ai resti maggiori (permanente, occasioni). Il voto recente del pannello è ancora riconosciuto |
+
+**Gruppo 4 completato.**
+
+### 13.14 Gruppo 5: kill switch, verifica finale, ripristino (preparato, non eseguito)
+
+Obiettivo: lo stato finale dello staging uguale alla fotografia iniziale del § 13.3, con
+l'interruttore spento. Nessun dato reale può essere toccato.
+
+**5.1. Preparazione.** Log in tempo reale aperti sul deployment `396e8415`; pagina aperta
+sull'alias nel pannello del browser integrato. Connessioni presenti (editor SQL):
+
+```sql
+select a.usename, a.application_name, a.state, s.ssl, s.version from pg_stat_activity a join pg_stat_ssl s using (pid) where a.usename = 'mv_participation_backend';
+```
+
+**5.2. Kill switch** (utente):
+
+```bash
+scripts/remote/migrate.sh staging --disable
+```
+
+**5.3. Effetto immediato** (pannello, **senza** ricaricare): una `GET /poll` dalla console
+della pagina già aperta → 503 `disabled`; nei log `participation_blocked` / `suspended`.
+Poi la query del 5.1: le connessioni di Hyperdrive possono essere ancora aperte, ma ogni
+query viene rifiutata. Infine la ricarica: «Il sondaggio aprirà a breve.», form
+disabilitato, nessun risultato.
+
+**5.4. Verifica finale: tutto sintetico** (sola lettura):
+
+```sql
+select (select count(*) from participation.votes) as votes, (select count(*) from participation.votes where not synthetic) as real_votes, (select count(*) from participation.daily_totals) as totals, (select count(*) from participation.daily_totals where not synthetic) as real_totals, (select coalesce(sum(votes), 0) from participation.vote_rate) as rate_total, (select environment || ' ' || operations_enabled from participation.settings) as marker;
+```
+
+Atteso: `real_votes = 0`, `real_totals = 0`, marcatore `staging false`.
+
+**5.5. Ripristino, solo dati sintetici, in una transazione che si annulla da sola se
+trova un dato reale:**
+
+```sql
+begin;
+set local role mv_participation_owner;
+do $$
+begin
+  if exists (select 1 from participation.votes where not synthetic) or exists (select 1 from participation.daily_totals where not synthetic) then
+    raise exception 'real data present: nothing deleted';
+  end if;
+end
+$$;
+update participation.polls set closed = false, opens_at = null, closes_at = null, max_votes_per_minute = 60 where id = 'riaccendere-2026';
+delete from participation.votes where poll_id = 'riaccendere-2026' and synthetic;
+delete from participation.daily_totals where poll_id = 'riaccendere-2026' and synthetic;
+delete from participation.vote_rate where poll_id = 'riaccendere-2026';
+commit;
+```
+
+Se compare l'eccezione, la transazione è annullata e nulla è cancellato: ci si ferma.
+
+**5.6. Fotografia finale:** le tre query del § 13.3. Atteso: `riaccendere-2026 | false |
+null | null | 60 | permanente,occasioni,no,indeciso`; `staging | false`; `0 | 0 | 0 | 0 |
+0`.
+
+**5.7. Pagina** (pannello): «Il sondaggio aprirà a breve.», nessun risultato. Il cookie
+`mv_poll` dei browser usati nel collaudo resta, ma non corrisponde più a nessun voto.
+
+**Stato finale previsto:** pagina `duomo-2026` in modalità live ma sondaggio spento dal
+database, nessun dato, Hyperdrive e secret invariati. Riattivazione futura solo con
+`--enable`, su autorizzazione.
+
 ### 13.12 Verifiche manuali del gruppo 1
 
 **Chrome (il browser con cui hai votato):** strumenti per sviluppatori.

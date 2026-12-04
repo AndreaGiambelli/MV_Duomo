@@ -1,5 +1,19 @@
 # Backend — report
 
+## Gruppo 4 (retention) completato nello staging (4 dicembre 2026)
+
+**Aggregazione di 50 voti scaduti:**
+- conteggi invariati;
+- nessuna chiave individuale scaduta rimasta;
+- 4 aggregati, tutti sintetici;
+- seconda esecuzione senza effetti.
+
+**Pagina:** 98 risposte, percentuali 31 / 27 / 22 / 20. È il primo caso reale con
+resti, ed è corretto.
+
+**Gruppo 5** (kill switch, verifica finale, ripristino): preparato nella
+[guida § 13.14](backend-staging-guide.md), non eseguito.
+
 ## Limite di scrittura non atomico: trovato nello staging, corretto in locale (4 dicembre 2026)
 
 **Collaudo, gruppo 3:**
@@ -18,7 +32,7 @@ nella stessa transazione.
 **Test nuovi:** C1–C3, concorrenti. C1 fallisce con la funzione precedente e passa con la
 nuova.
 
-**Stato:** solo locale. Migration non applicata allo staging, nessun push.
+**Stato:** migration 7 applicata allo staging. Retest con limite 5: 5 accettate, 5 rifiutate (429, `Retry-After: 60`); limite ripristinato a 60. Gruppo 3 completato. Commit non pushati.
 
 ## Fase 2: primo voto remoto riuscito (4 dicembre 2026)
 
