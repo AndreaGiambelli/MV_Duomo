@@ -1,5 +1,22 @@
 # Backend — report
 
+## Staging remoto creato; piano di collegamento (4 dicembre 2026)
+
+L'utente ha creato e configurato a mano Supabase `mv-duomo-staging` e Hyperdrive
+`mv-staging-participation` (verify-full, caching off, 5 connessioni). Lo stato effettivo è
+in [backend-staging-guide.md § 0](backend-staging-guide.md). Pages e produzione sono
+invariati, e `operations_enabled = false`.
+
+Il piano per collegare l'anteprima `duomo-2026` è al § 12 della guida, non ancora
+eseguito. Si fa in due fasi: prima la connettività con il sondaggio spento, poi
+l'attivazione su autorizzazione. Prevede tre modifiche al codice, ancora da approvare:
+binding in `[env.preview]` (configurazione verificata con Wrangler 3 e 4), controllo
+dell'host per lo staging, log dei codici di configurazione.
+
+**Branch.** `lab-facciata` e `fix/svg-rendering-compatibility` non possono raggiungere
+lo staging, per tre barriere indipendenti. Un branch **nuovo** derivato da `duomo-2026`
+invece potrebbe: lo chiudono il controllo dell'host e il branch control.
+
 ## Correzioni a `migrate.sh` prima della prima esecuzione remota
 
 Revisione dell'utente dopo la creazione di `mv-duomo-staging`. Commit **locale**, non
