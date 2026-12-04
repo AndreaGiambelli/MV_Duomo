@@ -152,7 +152,7 @@ test("database outcomes -> fixed API errors", async () => {
   const cases = [
     ["not_found", 404, "not_found"],
     ["closed", 409, "poll_closed"],
-    ["not_open", 409, "poll_closed"],
+    ["not_open", 409, "poll_not_open"],
     ["invalid_choice", 400, "bad_request"],
     ["rate_limited", 429, "rate_limited"],
     ["something_else", 502, "upstream_unavailable"],

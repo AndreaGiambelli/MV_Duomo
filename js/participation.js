@@ -27,6 +27,7 @@
     temporary: "Non è stato possibile registrare la risposta in questo momento. Riprova tra qualche istante.",
     busy: "Stiamo ricevendo molte risposte. Riprova tra un minuto.",
     closed: "Il sondaggio è chiuso.",
+    not_open: "Il sondaggio aprirà a breve.",
     verification: "Non è stato possibile verificare l’invio. Riprova.",
   };
   const BELOW_THRESHOLD = "I risultati saranno visibili dopo aver raccolto almeno 20 risposte.";
@@ -42,7 +43,7 @@
   const trackOnce = (key, name, props) => analytics && analytics.once(key, () => analytics.track(name, props));
   const OUTCOMES = ["network", "unavailable", "disabled", "rejected"];
   // the live poll's extra codes, folded into the taxonomy's outcomes
-  const OUTCOME_ALIASES = { temporary: "network", busy: "network", verification: "rejected", closed: "disabled" };
+  const OUTCOME_ALIASES = { temporary: "network", busy: "network", verification: "rejected", closed: "disabled", not_open: "disabled" };
   const outcomeOf = (error) => {
     const code = error && (OUTCOME_ALIASES[error.code] || error.code);
     return OUTCOMES.includes(code) ? code : "network";
@@ -123,7 +124,7 @@
     } catch (error) {
       track("poll_result", { outcome: outcomeOf(error) });
       setBusy(pollButton, false);
-      if (error.code === "disabled" || error.code === "unavailable" || error.code === "closed") {
+      if (error.code === "disabled" || error.code === "unavailable" || error.code === "closed" || error.code === "not_open") {
         closePoll(messageFor(error));
       } else {
         pollFieldset.disabled = false;
@@ -256,7 +257,7 @@
     } catch (error) {
       status = { state: "unavailable" };
     }
-    if (status.state === "disabled" || status.state === "not_open") return closePoll("Il sondaggio aprirà a breve.");
+    if (status.state === "disabled" || status.state === "not_open") return closePoll(MESSAGES.not_open);
     if (status.state === "unavailable") return closePoll(MESSAGES.unavailable);
     if (status.state === "closed") {
       if (status.results) return showResults(status.results, MESSAGES.closed, { focus: false });

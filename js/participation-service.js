@@ -21,7 +21,8 @@
 // whose code is "network" (worth retrying), "temporary" (a hiccup: worth
 // retrying shortly), "busy" (the poll's write cap is reached: retry in a
 // minute), "unavailable" (service down), "disabled"
-// (sending off on this page), "closed" (the poll is closed), "rejected"
+// (sending off on this page), "closed" (the poll is closed), "not_open"
+// (the poll opens later), "rejected"
 // (bad input), "verification" (the bot check failed) or "aborted".
 //
 // Adapters: createMockAdapter (demo mode: everything simulated in memory),
@@ -260,6 +261,7 @@
       const code = body && body.error && body.error.code;
       if (code === "disabled") throw new ParticipationError("disabled");
       if (code === "poll_closed") throw new ParticipationError("closed");
+      if (code === "poll_not_open") throw new ParticipationError("not_open");
       if (code === "verification_failed") throw new ParticipationError("verification");
       if (code === "rate_limited") throw new ParticipationError("busy");
       if (response.status === 400 || response.status === 413 || response.status === 415) throw new ParticipationError("rejected");

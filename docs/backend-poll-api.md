@@ -101,7 +101,8 @@ arrivano già con il voto o con `/poll`); serve come lettura esplicita e di rise
 | 403 | `verification_failed` | verifica anti-bot attiva e non superata |
 | 404 | `not_found` | percorso inesistente, sondaggio inesistente |
 | 405 | `method_not_allowed` | metodo sbagliato (header `Allow`) |
-| 409 | `poll_closed` | sondaggio chiuso o non ancora aperto |
+| 409 | `poll_closed` | sondaggio chiuso |
+| 409 | `poll_not_open` | sondaggio non ancora aperto (`opens_at` nel futuro); la pagina mostra «Il sondaggio aprirà a breve.» (requisito pre-lancio B2, 4 dicembre 2026) |
 | 413 | `payload_too_large` | corpo oltre 4 KB |
 | 415 | `unsupported_media_type` | `Content-Type` non JSON |
 | 429 | `rate_limited` (+ `Retry-After: 60`) | tetto globale di voti al minuto raggiunto (60, configurabile). La pagina lascia selezionata la risposta e permette di riprovare con la stessa `submission` |

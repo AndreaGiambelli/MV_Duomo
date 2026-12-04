@@ -273,3 +273,36 @@ test("B6. every request stayed on this machine", { skip }, () => {
   assert.deepEqual(outside, []);
   assert.ok(requests.length > 50, "the article actually loaded");
 });
+
+// B2 (pre-launch): the poll changes state while the page is open. The vote
+// is refused by the server, and the page says what happened: "not open yet"
+// is not "closed" (staging test, group 2, 4 December 2026).
+test("B8. page open, then the poll moves to not-yet-open or closed: the right message, no vote", { skip, timeout: 120000 }, async () => {
+  const cases = [
+    [`update participation.polls set opens_at = now() + interval '1 day' where id = '${POLL}';`, "Il sondaggio aprirà a breve.", "POLL_NOT_OPEN"],
+    [`update participation.polls set closed = true where id = '${POLL}';`, "Il sondaggio è chiuso.", "POLL_CLOSED"],
+  ];
+  for (const [change, text, label] of cases) {
+    const before = Number(sql(`select count(*) from participation.votes where poll_id = '${POLL}';`).out);
+    const { context, page } = await open(w.base, "");
+    await reachPoll(page);
+    assert.equal(await fieldsetDisabled(page), false, `${label}: open when the page loaded`);
+    sql(`set role mv_participation_owner; ${change} reset role;`);
+    try {
+      await page.locator('label.poll__option:has(input[value="no"])').click();
+      const answered = page.waitForResponse((r) => r.url().includes("/api/participation/vote"));
+      await page.locator("#poll-form button[type=submit]").click();
+      const response = await answered;
+      assert.equal(response.status(), 409, label);
+      assert.equal((await response.json()).error.code, label.toLowerCase(), label);
+      await page.waitForFunction((t) => document.getElementById("poll-hint").textContent === t, text);
+      assert.equal(await fieldsetDisabled(page), true, `${label}: form closed`);
+      assert.deepEqual(await context.cookies(), [], `${label}: no cookie`);
+      assert.equal(Number(sql(`select count(*) from participation.votes where poll_id = '${POLL}';`).out), before, `${label}: nothing written`);
+      await shot(page, `8-${label.toLowerCase()}`);
+    } finally {
+      sql(`set role mv_participation_owner; update participation.polls set opens_at = null, closed = false where id = '${POLL}'; reset role;`);
+      await context.close();
+    }
+  }
+});

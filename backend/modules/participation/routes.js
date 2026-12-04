@@ -105,8 +105,10 @@ export async function handleParticipation(context, { openDatabase, fetchImpl } =
     case "not_found":
       throw new ApiError(404, "not_found");
     case "closed":
-    case "not_open":
       throw new ApiError(409, "poll_closed");
+    // not open yet: a state of its own, so the page can say it will open
+    case "not_open":
+      throw new ApiError(409, "poll_not_open");
     case "invalid_choice":
       throw new ApiError(400, "bad_request", { field: "choice" });
     case "rate_limited":
