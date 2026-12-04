@@ -55,17 +55,17 @@
       hint: "×1 = finestra reale (telefono a 35 cm). Più alto: meno rotazione per percorrere la facciata.",
     },
     {
-      key: "smoothing", label: "Smoothing a riposo", min: 0, max: 1, step: 0.01, def: 0.5, gyro: true,
+      key: "smoothing", label: "Smoothing a riposo", min: 0, max: 1, step: 0.01, def: 1, gyro: true,
       fmt: (v) => minCutoff(v).toFixed(2) + " Hz",
       hint: "Più alto = immagine più ferma quando il telefono è fermo, ma più lenta a partire.",
     },
     {
-      key: "response", label: "Reattività nel movimento", min: 0, max: 1, step: 0.01, def: 0.5, gyro: true,
+      key: "response", label: "Reattività nel movimento", min: 0, max: 1, step: 0.01, def: 0.18, gyro: true,
       fmt: (v) => "β " + beta(v).toFixed(3),
       hint: "Più alto = meno ritardo quando giri il telefono velocemente.",
     },
     {
-      key: "vertical", label: "Giroscopio anche in verticale", type: "choice", def: "off", gyro: true,
+      key: "vertical", label: "Giroscopio anche in verticale", type: "choice", def: "on", gyro: true,
       choices: [["on", "Sì"], ["off", "No"]],
       hint: "Alzare e abbassare il telefono sposta lo sguardo in su e in giù (se c'è spazio sopra o sotto).",
     },
@@ -84,7 +84,7 @@
       fmt: (v) => (v === 0 ? "bordo rigido" : Math.round(v * 100) + "%"),
     },
     {
-      key: "inertia", label: "Inerzia del trascinamento", min: 0, max: 1, step: 0.01, def: 0.5,
+      key: "inertia", label: "Inerzia del trascinamento", min: 0, max: 1, step: 0.01, def: 1,
       fmt: (v) => (v === 0 ? "nessuna" : Math.round(v * 700) + " ms"),
     },
     {
@@ -133,7 +133,8 @@
 
   /// State ///
 
-  let variant = "A";
+  // the user's preferred set-up (iPhone, 2026-12-04): B, the gyroscope
+  let variant = "B";
   let vw = 0;
   let vh = 0;
   let layoutScale = 0; // the scale #map is laid out at (sharp)
