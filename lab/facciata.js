@@ -101,6 +101,11 @@
     },
     { key: "flicker", label: "Sfarfallio", type: "choice", def: "on", choices: [["on", "Sì"], ["off", "No"]] },
     {
+      key: "resolution", label: "Risoluzione di disegno", type: "choice", def: "1",
+      choices: [["1", "100%"], ["0.75", "75%"], ["0.5", "50%"]],
+      hint: "Disegna la facciata a una risoluzione minore e la ingrandisce: meno pixel da ridisegnare, immagine meno nitida. Misura quanto pesa la scala.",
+    },
+    {
       key: "background", label: "Sfondo della piazza", type: "choice", def: "video",
       choices: [["video", "Video"], ["photo", "Foto"], ["none", "Nessuno"]],
       hint: "Immagine e video sono larghi 1376 px: a questa scala vengono ingranditi.",
@@ -525,8 +530,9 @@
     if (Math.abs(scale - scaleShown) > 1e-6) lastScaleChange = now;
     scaleShown = scale;
     // laid out again (sharp) once the scale has been still for a moment
-    if (!zoomAnim && Math.abs(layoutScale - scale) / scale > 0.001 && now - lastScaleChange > 180) {
-      commitLayout(scale);
+    const drawScale = scale * +params.resolution;
+    if (!zoomAnim && Math.abs(layoutScale - drawScale) / drawScale > 0.001 && now - lastScaleChange > 180) {
+      commitLayout(drawScale);
     }
 
     const b = bounds(scale);
@@ -651,7 +657,10 @@
       `facciata ${Math.round((BUILDING_RIGHT - BUILDING_LEFT) * s)}×${Math.round(SPAN_H * s)} px` +
         `  insegne ${Math.round((SIGNS_RIGHT - SIGNS_LEFT) * s)} px  scala ${s.toFixed(3)} px/u`,
       `#map ${Math.round(VB_W * layoutScale)}×${Math.round(VB_H * layoutScale)} px` +
-        (Math.abs(s / layoutScale - 1) > 0.001 ? "  (zoom in corso)" : "  (nitido)"),
+        (Math.abs(s * +params.resolution / layoutScale - 1) > 0.001
+          ? "  (zoom in corso)"
+          : +params.resolution === 1 ? "  (nitido)" : `  (risoluzione ${Math.round(+params.resolution * 100)}%)`) +
+        (halos.frame ? `  ·  aloni disegnati ${halos.drawn}` : ""),
       `camera x ${shown.x.toFixed(1)}u (${Math.round(((shown.x - SIGNS_LEFT) / (SIGNS_RIGHT - SIGNS_LEFT)) * 100)}%)` +
         `  y ${shown.y.toFixed(1)}u` +
         (variant === "C" ? `  rotazione ${f1(shown.psi / RAD)}°` : ""),
@@ -794,131 +803,127 @@
 
   /// Baked halos (render/bake-halos.mjs -> lab/halos/) ///
 
-  // One image per glow unit, or per step of a light sequence, over the
-  // facade's SVG in a layer of its own. Nothing in it is filtered: only
-  // opacities change, which the browser composites without drawing again:
-  //   year box   follows the sign's [data-logo] groups (the year's fade)
-  //   flicker    the same neon-flicker as the unit, on the same clock
-  //   image      follows its step's tubes (the light sequence)
-  const FLICKER = [
-    { offset: 0, opacity: 1 },
-    { offset: 0.36, opacity: 1 },
-    { offset: 0.38, opacity: 0.6 },
-    { offset: 0.4, opacity: 1 },
-    { offset: 0.94, opacity: 1 },
-    { offset: 0.96, opacity: 0.45 },
-    { offset: 0.98, opacity: 1 },
-    { offset: 1, opacity: 1 },
-  ].map((k) => ({ ...k, easing: "ease" })); // CSS's default, per segment
+  // All the halos are drawn into one canvas over the facade's SVG, at their
+  // own resolution (HALO_PX per facade unit: they're blurs, nothing sharp to
+  // lose), inside #map, so the camera moves it with everything else without
+  // drawing it again. One layer, no CSS animation: each frame, only while a
+  // baked mode is on, every halo of a sign lit in the year is drawn at
+  //   year     its sign's opacity (the [data-logo] groups), eased over 0.35 s
+  //            as the CSS transition eases the sign itself
+  //   flicker  its unit's neon-flicker, read from the unit's own animation
+  //   step     its tubes' opacity (the light sequence), read from the tube
+  // all of them read from the page's inline styles and animations, which
+  // costs nothing (no style computed, no observer).
+  const HALO_PX = 2;
+  const FLICKER_KEYS = [[0, 1], [0.36, 1], [0.38, 0.6], [0.4, 1], [0.94, 1], [0.96, 0.45], [0.98, 1], [1, 1]];
   const assetVersion = document.documentElement.dataset.assetVersion;
   const versionQuery = assetVersion ? "?v=" + assetVersion : "";
-  const halos = { manifest: null, loading: null, layers: {}, flickers: [] };
+  const halos = { manifest: null, loading: null, canvas: null, ctx: null, sets: {}, frame: 0, drawn: 0 };
 
-  function pct(v, of) {
-    return (v / of) * 100 + "%";
+  // CSS's "ease", cubic-bezier(0.25, 0.1, 0.25, 1), at x in 0..1
+  function cssEase(x) {
+    if (x <= 0 || x >= 1) return Math.min(1, Math.max(0, x));
+    const at = (a, b, t) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 20; i++) {
+      const t = (lo + hi) / 2;
+      if (at(0.25, 0.25, t) < x) lo = t;
+      else hi = t;
+    }
+    return at(0.1, 1, (lo + hi) / 2);
   }
 
-  function buildHaloLayer(which) {
-    const manifest = halos.manifest;
+  function flickerAt(progress) {
+    for (let i = 1; i < FLICKER_KEYS.length; i++) {
+      const [o1, v1] = FLICKER_KEYS[i];
+      if (progress <= o1) {
+        const [o0, v0] = FLICKER_KEYS[i - 1];
+        return v0 + (v1 - v0) * cssEase((progress - o0) / (o1 - o0 || 1));
+      }
+    }
+    return 1;
+  }
+
+  function buildHaloSet(which) {
     const units = map.querySelectorAll("#Logos .glow-unit");
-    const layer = document.createElement("div");
-    layer.className = "lab-halos";
-    layer.hidden = true;
-    map.append(layer);
     const byUnit = new Map();
-    manifest.halos.forEach((h, n) => {
-      if (!byUnit.has(h.unit)) byUnit.set(h.unit, []);
-      byUnit.get(h.unit).push({ ...h, n });
-    });
-    const tubeImgs = new Map(); // tube -> images following it
-    const groupBoxes = new Map(); // [data-logo] group -> year boxes it drives
-    byUnit.forEach((list, ui) => {
-      const unit = units[ui];
+    halos.manifest.halos.forEach((h, n) => {
+      const unit = units[h.unit];
       if (!unit) return;
-      const x0 = Math.min(...list.map((h) => h[which].x));
-      const y0 = Math.min(...list.map((h) => h[which].y));
-      const x1 = Math.max(...list.map((h) => h[which].x + h[which].w));
-      const y1 = Math.max(...list.map((h) => h[which].y + h[which].h));
-      const year = document.createElement("div");
-      year.className = "lab-halo-year";
-      Object.assign(year.style, { left: pct(x0, VB_W), top: pct(y0, VB_H), width: pct(x1 - x0, VB_W), height: pct(y1 - y0, VB_H) });
-      const flick = document.createElement("div");
-      flick.className = "lab-halo-flick";
-      year.append(flick);
-      const all = unit.querySelectorAll("*");
-      list.forEach((h) => {
-        const img = document.createElement("img");
-        img.alt = "";
-        img.decoding = "async";
-        img.src = `lab/halos/${which}/${h.n}.webp${versionQuery}`;
-        const r = h[which];
-        Object.assign(img.style, { left: pct(r.x - x0, x1 - x0), top: pct(r.y - y0, y1 - y0), width: pct(r.w, x1 - x0), height: pct(r.h, y1 - y0) });
-        flick.append(img);
-        if (h.tubes && !h.still) {
-          const tube = all[h.tubes[0]];
-          if (tube) {
-            if (!tubeImgs.has(tube)) tubeImgs.set(tube, []);
-            tubeImgs.get(tube).push(img);
-            img.style.opacity = tube.style.opacity === "" ? 1 : tube.style.opacity;
-          }
-        }
-      });
-      const groups = [];
-      for (let g = unit.closest("[data-logo]"); g && g.id !== "Logos"; g = g.parentElement.closest("[data-logo]")) groups.push(g);
-      const rec = { year, groups };
-      groups.forEach((g) => {
-        if (!groupBoxes.has(g)) groupBoxes.set(g, []);
-        groupBoxes.get(g).push(rec);
-      });
-      setHaloYear(rec);
-      layer.append(year);
-      halos.flickers.push({ unit, flick, anim: null });
+      if (!byUnit.has(unit)) {
+        const groups = [];
+        for (let g = unit.closest("[data-logo]"); g && g.id !== "Logos"; g = g.parentElement.closest("[data-logo]")) groups.push(g);
+        byUnit.set(unit, { unit, groups, items: [], target: null, from: 0, start: 0, css: null });
+      }
+      const img = new Image();
+      img.decoding = "async";
+      img.src = `lab/halos/${which}/${n}.webp${versionQuery}`;
+      const all = h.tubes && !h.still ? unit.querySelectorAll("*") : null;
+      byUnit.get(unit).items.push({ img, r: h[which], tube: all ? all[h.tubes[0]] : null });
     });
-    // the year's fade and the light sequences both set inline opacity, on
-    // the groups and on the tubes: the halos follow, nothing else
-    new MutationObserver((records) => {
-      records.forEach((r) => {
-        const imgs = tubeImgs.get(r.target);
-        if (imgs) {
-          const o = r.target.style.opacity === "" ? 1 : r.target.style.opacity;
-          imgs.forEach((img) => (img.style.opacity = o));
-        }
-        const boxes = groupBoxes.get(r.target);
-        if (boxes) boxes.forEach(setHaloYear);
-      });
-    }).observe(map.querySelector("#Logos"), { subtree: true, attributes: true, attributeFilter: ["style"] });
-    syncHaloFlicker();
-    return layer;
+    return Array.from(byUnit.values());
   }
 
-  function setHaloYear(rec) {
-    rec.year.style.opacity = rec.groups.reduce((p, g) => p * (g.style.opacity === "" ? 1 : +g.style.opacity), 1);
+  function yearOpacity(rec, now) {
+    const target = rec.groups.reduce((p, g) => p * (g.style.opacity === "" ? 1 : +g.style.opacity), 1);
+    if (rec.target === null) {
+      rec.target = target;
+      rec.from = target;
+      rec.start = -Infinity;
+    } else if (target !== rec.target) {
+      rec.from = yearValue(rec, now);
+      rec.target = target;
+      rec.start = now;
+    }
+    return yearValue(rec, now);
+  }
+  function yearValue(rec, now) {
+    const t = Math.min(1, (now - rec.start) / 350);
+    return rec.from + (rec.target - rec.from) * cssEase(t);
   }
 
-  // each halo flickers on its unit's own clock; none while the flicker is
-  // off (the units' CSS animation is gone then too)
-  function syncHaloFlicker() {
-    halos.flickers.forEach((f) => {
-      if (f.anim) f.anim.cancel();
-      f.anim = null;
+  function unitFlicker(rec) {
+    if (params.flicker === "off") return 1;
+    if (!rec.css || rec.css.playState === "idle") {
+      rec.css = rec.unit.getAnimations().find((a) => a.animationName === "neon-flicker") || null;
+      if (!rec.css) return 1;
+    }
+    const p = rec.css.effect.getComputedTiming().progress;
+    return p === null ? 1 : flickerAt(p);
+  }
+
+  function drawHalos(now) {
+    const which = params.glow === "pre-full" ? "full" : params.glow === "pre-light" ? "light" : null;
+    const set = which && halos.sets[which];
+    if (!set) {
+      halos.frame = 0;
+      return;
+    }
+    const ctx = halos.ctx;
+    ctx.clearRect(0, 0, halos.canvas.width, halos.canvas.height);
+    let drawn = 0;
+    set.forEach((rec) => {
+      const year = yearOpacity(rec, now);
+      if (year <= 0.001) return;
+      const base = year * unitFlicker(rec);
+      rec.items.forEach(({ img, r, tube }) => {
+        if (!img.complete || !img.naturalWidth) return;
+        const step = tube ? (tube.style.opacity === "" ? 1 : +tube.style.opacity) : 1;
+        if (step <= 0) return;
+        ctx.globalAlpha = base * step;
+        ctx.drawImage(img, r.x * HALO_PX, r.y * HALO_PX, r.w * HALO_PX, r.h * HALO_PX);
+        drawn++;
+      });
     });
-    if (params.flicker === "off") return;
-    requestAnimationFrame(() =>
-      halos.flickers.forEach((f) => {
-        const css = f.unit.getAnimations().find((a) => a.animationName === "neon-flicker");
-        if (!css) return;
-        css.ready.then(() => {
-          if (params.flicker === "off" || f.anim) return;
-          f.anim = f.flick.animate(FLICKER, { duration: 9000, iterations: Infinity, delay: css.effect.getTiming().delay });
-          f.anim.startTime = css.startTime;
-        });
-      })
-    );
+    ctx.globalAlpha = 1;
+    halos.drawn = drawn;
+    halos.frame = requestAnimationFrame(drawHalos);
   }
 
   async function showHalos() {
     const which = params.glow === "pre-full" ? "full" : params.glow === "pre-light" ? "light" : null;
-    Object.entries(halos.layers).forEach(([k, l]) => (l.hidden = k !== which));
+    if (halos.canvas) halos.canvas.hidden = !which;
     if (!which || !glow.units) return;
     if (!halos.manifest) {
       halos.loading =
@@ -928,10 +933,24 @@
           .then((m) => (halos.manifest = m));
       await halos.loading;
     }
-    if (!halos.layers[which]) halos.layers[which] = buildHaloLayer(which);
-    // the mode may have changed while the images' list was loading
-    Object.entries(halos.layers).forEach(([k, l]) => (l.hidden = k !== (params.glow === "pre-full" ? "full" : params.glow === "pre-light" ? "light" : null)));
+    if (!halos.canvas) {
+      halos.canvas = document.createElement("canvas");
+      halos.canvas.className = "lab-halos";
+      halos.canvas.width = VB_W * HALO_PX;
+      halos.canvas.height = VB_H * HALO_PX;
+      halos.ctx = halos.canvas.getContext("2d");
+      map.append(halos.canvas);
+    }
+    if (!halos.sets[which]) halos.sets[which] = buildHaloSet(which);
+    // the mode may have changed while the list was loading
+    const still = params.glow === "pre-full" || params.glow === "pre-light";
+    halos.canvas.hidden = !still;
+    if (still && !halos.frame) halos.frame = requestAnimationFrame(drawHalos);
   }
+
+  // the flicker is read from the units' animations at each frame: nothing
+  // to restart when it's switched off or on
+  function syncHaloFlicker() {}
 
   function setParam(key, value) {
     params[key] = value;
@@ -1090,7 +1109,7 @@
   if (window.visualViewport) visualViewport.addEventListener("resize", onResize);
 
   measure();
-  commitLayout(wantedScale());
+  commitLayout(wantedScale() * +params.resolution);
   scaleShown = layoutScale;
   applyLook();
   buildPanel();
