@@ -45,7 +45,8 @@ Tutti i requisiti di questa checklist restano validi.
 1. **Consolidamento di Participation e correzione B2.** Push dei commit del collaudo
    fatto (`5909421`, deployment `f1c81843`); B2 preparato in locale (codice
    `poll_not_open`, test B8).
-2. **Contributions: implementazione e collaudo.** Prima una proposta architetturale da
+2. **Contributions: implementazione e collaudo.** V1 implementata in locale (KV `eu`);
+   piano di staging in [backend-contributions-staging-plan.md](backend-contributions-staging-plan.md). Prima una proposta architetturale da
    discutere ([backend-contributions-proposal.md](backend-contributions-proposal.md)),
    nessuna implementazione prima della decisione.
 3. **Research Analytics: implementazione e collaudo.**

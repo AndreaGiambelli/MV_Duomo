@@ -1,0 +1,257 @@
+# Contributions: piano di staging (preparato, non eseguito)
+
+4 dicembre 2026. Riusa le procedure già collaudate con Participation
+([backend-staging-guide.md](backend-staging-guide.md) §§ 4–13) e lo stesso progetto
+Supabase `mv-duomo-staging`, lo stesso progetto Pages e lo stesso Access. Proporzionato:
+non ripete i test infrastrutturali già superati da Participation, verifica ciò che
+Contributions aggiunge.
+
+**Chi fa cosa:**
+- **io:** solo modifiche e test **locali**, la lettura dei risultati, i push e le prove
+  dal browser integrato, ciascuno dopo la tua autorizzazione;
+- **tu:** ogni operazione in dashboard, ogni comando con password o login e ogni
+  `--enable` / `--disable`.
+
+Production intatta in ogni passo.
+
+## 0. Esito della verifica sulla pulizia degli orfani
+
+Requisito: lo spazio nel database non deve liberarsi prima che la cancellazione da KV sia
+stata accettata.
+
+| Funzione (migration 8, oggi) | Comportamento | Problema |
+|---|---|---|
+| `delete_files(ids)` | cancella le righe non collegate e **libera subito** lo spazio | il database non può sapere se gli oggetti sono già stati tolti da KV: l'ordine dipende solo da chi esegue la procedura |
+| `delete_submission(id)` | cancella il contributo; le righe dei file spariscono **a cascata** e lo spazio si libera subito; restituisce gli `id` | se quell'elenco si perde, gli oggetti restano in KV **senza più traccia** nel database, e lo spazio risulta libero mentre è ancora occupato |
+
+**Correzione minima proposta (C0, locale):**
+- **`delete_submission`** cancella subito il contributo, cioè testi e recapiti, per la
+  privacy. I file però non spariscono: si **staccano** (`on delete set null`) e vengono
+  segnati `discarded`. Continuano a occupare spazio e restano elencati da
+  `orphan_files`.
+- **Una sola funzione libera lo spazio:** `release_files(ids)`, che sostituisce
+  `delete_files`. Accetta solo file non collegati e va eseguita **dopo** la conferma di
+  cancellazione da KV.
+- **Nella dashboard futura** sarà un'unica azione del Worker, nell'ordine: `delete` in KV
+  con esito positivo, poi `release_files`. Finché la dashboard non c'è, l'ordine è
+  quello della procedura del § 4.6.
+
+Il database non può verificare KV. La correzione però garantisce che nessun oggetto
+resti senza riga, e che lo spazio si liberi solo con un passo esplicito, l'ultimo.
+
+## 1. Modifiche locali prima dello staging (io)
+
+Ogni modifica arriva con i suoi test e un commit locale.
+
+| # | Modifica | Perché |
+|---|---|---|
+| C0 | correzione della pulizia (§ 0) nella migration 8, ancora non pubblicata | nessun oggetto senza traccia; spazio liberato solo per ultimo |
+| C1 | `migrate.sh`: opzione `--module participation\|contributions` per `--enable`, `--disable` e `--set-backend-password`; `--check` mostra il marcatore di **ogni** modulo; `--apply` dichiara il marcatore di ogni modulo che ne ha la tabella, con l'interruttore **spento**; il rifiuto per ambiente sbagliato vale per ogni marcatore. Il comportamento attuale senza `--module` resta quello di Participation | marcatore e interruttore indipendenti per Contributions, con le protezioni già collaudate (sola lettura prima della conferma, verify-full, password su stdin, almeno una riga aggiornata) |
+| C2 | `wrangler.toml`, `[env.preview]`: `[[env.preview.kv_namespaces]] CONTRIBUTIONS_FILES` con l'id del namespace di staging; `[[env.preview.hyperdrive]] HYPERDRIVE_CONTRIBUTIONS` con l'id della nuova configurazione; `MV_FEATURES = "participation,contributions"`. `[env.production]` invariato | collegamento esplicito, solo per Preview. Il controllo del build tratta già un id reale in Preview come configurazione di staging, costruibile solo da `duomo-2026` |
+| C3 | test: M per `--module`, struttura di `wrangler.toml`, K per la pulizia | come per Participation |
+
+Gli id di KV e di Hyperdrive non sono segreti e possono stare nel repository, come quello
+di Participation.
+
+## 2. Consolidamento dei commit locali
+
+Oggi ci sono 9 commit non pubblicati (da `9263b25` a `a265fe2`), più quelli di C0–C3.
+
+**Proposta:** unire i due commit di Contributions sullo storage, `2393705` (R2) e
+`a265fe2` (KV), in un unico commit «Contributions V1». Così la cronologia pubblicata non
+contiene codice R2 che non è mai andato in staging. La decisione su R2 resta comunque
+documentata nella proposta (§§ 9–11). Gli altri commit restano come sono.
+
+- È una riscrittura **solo locale**, possibile perché nulla è ancora pubblicato. Va
+  fatta in modo non interattivo e verificata con le suite complete.
+- In alternativa li tengo tutti com'è: la cronologia resta più lunga ma fedele.
+
+**Cosa pubblicherà il push** (riepilogo prima del push, come sempre):
+- B2 di Participation;
+- la documentazione;
+- la migration 8;
+- il modulo Contributions con il frontend e con `wrangler.toml` collegato allo staging;
+- la pagina live `duomo-2026`, con anche i form dei contributi attivi.
+
+Finché Contributions ha l'interruttore spento, la pagina risponde «L'invio non è ancora
+aperto.».
+
+## 3. Preparazione remota
+
+| # | Operazione | Chi | Dettagli |
+|---|---|---|---|
+| R1 | Namespace KV `mv-staging-contributions`, giurisdizione **`eu`** | **tu** | dashboard *Storage & databases → KV → Create*, se offre la giurisdizione; altrimenti, con login OAuth temporaneo: `wrangler kv namespace create mv-staging-contributions --jurisdiction=eu`, poi `wrangler logout`. Mi serve l'**id** del namespace, che non è segreto |
+| R2 | `scripts/remote/migrate.sh staging --check` | **tu** | in sospeso solo `20261204200000_contributions_core.sql`; marcatore di Participation `staging (disabled)` |
+| R3 | `scripts/remote/migrate.sh staging --apply` | **tu** | una transazione; dichiara il marcatore di Contributions `staging` con l'interruttore **spento**; totale predefinito 100 MB |
+| R4 | password del ruolo: `scripts/remote/migrate.sh staging --module contributions --set-backend-password` | **tu** | `\password` in `psql`: solo l'hash lascia il Mac; mai in chat |
+| R5 | Hyperdrive `mv-staging-contributions` | **tu** | origine `db.pyfjaexoqxlwbxgkomlg.supabase.co:5432`, database `postgres`, utente `mv_contributions_backend`, password di R4, SSL **verify-full** con la CA già caricata `mv-supabase-staging-ca`, caching **off**, limite di connessioni **3** (il ruolo ne ammette 4). Mi serve l'**id** |
+| R6 | Verifiche nell'editor SQL (sola lettura) | **tu** | query del § 4.1 |
+| R7 | C2 con gli id di R1 e R5, test, riepilogo, `git fetch`, push | **io** | dopo la tua autorizzazione |
+| R8 | Build: riuscito; Access su alias e URL con hash | **io** | come nella fase 1 |
+
+Nessun secret nuovo: Contributions non usa pepper. Nessun cambiamento al branch control,
+che è già `duomo-2026` e `lab-facciata`.
+
+## 4. Collaudo
+
+### 4.1 Identità e privilegi (prima dell'attivazione)
+
+Nell'editor SQL di staging, che si collega come `postgres`:
+
+```sql
+select contributions.ping() as ping_as_postgres, (select environment || ' ' || operations_enabled from contributions.settings) as marker, (select max_total_bytes from contributions.settings) as total_limit;
+```
+
+Atteso: `wrong_identity | staging false | 100000000`.
+
+```sql
+select string_agg(p.proname, ',' order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'contributions' and has_function_privilege('mv_contributions_backend', p.oid, 'execute');
+```
+
+Atteso: `confirm_file,ping,register_file,submit`.
+
+```sql
+select has_schema_privilege('mv_contributions_backend', 'participation', 'usage') as into_participation, has_schema_privilege('mv_participation_backend', 'contributions', 'usage') as into_contributions, has_schema_privilege('anon', 'contributions', 'usage') as anon;
+```
+
+Atteso: `f | f | f`.
+
+### 4.2 Connettività e isolamento, con il modulo spento (io e tu)
+
+Log in tempo reale aperti (tu).
+
+1. Dalla pagina sull'alias, un invio di prova dalla console: `POST /api/contributions`
+   con un ricordo valido. Atteso: 503 `disabled`; nei log `contributions_blocked` /
+   **`suspended`**, che è la prova della catena Worker → Hyperdrive → login
+   `mv_contributions_backend` → marcatore.
+2. Lo stesso sull'URL con hash. Atteso: 503, `config_invalid` / `staging_host_mismatch`,
+   nessuna riga di database.
+3. Un upload dalla console, sempre con il modulo spento. Atteso: 503 e **KV vuoto**
+   (dashboard KV: nessuna chiave `files/`).
+4. Participation non è disturbata: `GET /api/participation/poll` risponde 503 `suspended`
+   come prima, perché il suo interruttore è spento.
+5. `pg_stat_activity` / `pg_stat_ssl` (tu): connessioni di `mv_contributions_backend`
+   in TLS 1.3, al massimo 3.
+
+### 4.3 Collaudo remoto di B2 (Participation)
+
+Con il codice nuovo già pubblicato:
+
+1. `scripts/remote/migrate.sh staging --enable` (tu, Participation).
+2. Pagina aperta sull'alias, sondaggio aperto (io).
+3. `opens_at` nel futuro, come owner (tu).
+4. Voto dalla pagina rimasta aperta (io). Atteso: 409 `poll_not_open`, «Il sondaggio
+   aprirà a breve.», nessuna riga.
+5. Ripristino di `opens_at = null` (tu), poi `--disable` (tu).
+6. Un solo voto sintetico al massimo, se serve per il controllo. Pulizia con la
+   transazione già collaudata (§ 13.14 della guida).
+
+### 4.4 Attivazione e invii (io e tu)
+
+1. Fotografia iniziale (tu):
+
+   ```sql
+   select (select count(*) from contributions.submissions) as submissions, (select count(*) from contributions.files) as files, (select coalesce(sum(n), 0) from contributions.usage where kind = 'total') as total_bytes, (select count(*) from contributions.submissions where not synthetic) + (select count(*) from contributions.files where not synthetic) as real_rows;
+   ```
+
+   Atteso: `0 | 0 | 0 | 0`. KV: nessuna chiave.
+2. `scripts/remote/migrate.sh staging --module contributions --enable` (tu).
+3. Dalla pagina (io):
+   - un materiale con **una foto JPG**;
+   - un materiale con **un PDF e una foto PNG**;
+   - una **segnalazione** senza file;
+   - un **ricordo**.
+
+   Atteso: ringraziamento ogni volta, nessun cookie, nessuno storage nel browser.
+4. **Corrispondenza tra KV e PostgreSQL:**
+   - io ti do l'elenco degli `id` attesi;
+   - tu esegui questa query:
+
+     ```sql
+     select f.id, f.content_type, f.byte_size, f.stored, (f.submission_id is not null) as attached, f.synthetic from contributions.files f order by f.id;
+     ```
+
+   - tu controlli in dashboard KV che esista una chiave `files/<id>` **per ogni riga**,
+     e nessuna di più;
+   - le dimensioni degli oggetti in KV corrispondono a `byte_size`.
+
+   Atteso: 3 righe, tutte `stored`, `attached` e `synthetic`.
+5. **Rifiuti dalla pagina o dalla console** (io):
+   - WebP, anche rinominato `.jpg`: 415;
+   - quarto file: 400;
+   - un file di 10 MB + 1 byte: 413;
+   - in nessuno dei tre casi deve comparire una nuova chiave in KV né una nuova riga.
+6. **Idempotenza:** lo stesso invio ripetuto dalla console. Atteso: `duplicate`, con lo
+   stesso `id`.
+
+### 4.5 Limiti e kill switch
+
+1. **Spazio totale.** Tu abbassi il limite:
+
+   ```sql
+   set role mv_contributions_owner; update contributions.settings set max_total_bytes = 1000000; reset role;
+   ```
+
+   Poi un upload da 2 MB (io). Atteso: 507, nessuna chiave in KV. Ripristino (tu):
+
+   ```sql
+   set role mv_contributions_owner; update contributions.settings set max_total_bytes = 100000000; reset role;
+   ```
+
+2. **Kill switch** (tu: `--module contributions --disable`), con la pagina già aperta
+   (io). Atteso: upload e invio rispondono 503; nei log `suspended`; nessuna scrittura,
+   né in KV né nel database.
+
+### 4.6 Pulizia finale (tu), KV prima del database
+
+Con l'interruttore spento:
+
+1. **Elenco:** tutte le chiavi da togliere, cioè tutti i file del collaudo (dopo C0,
+   anche quelli dei contributi cancellati):
+
+   ```sql
+   set role mv_contributions_owner; select string_agg('files/' || id, ' ') from contributions.files; reset role;
+   ```
+
+2. **Cancellazione da KV** di quelle chiavi, dalla dashboard KV (oppure `wrangler kv key
+   delete … --namespace-id <id>` con login temporaneo). Poi la verifica: nessuna chiave
+   `files/` rimasta nel namespace.
+3. **Solo dopo, il database,** con una transazione con le stesse garanzie di quella del
+   sondaggio:
+   - `FOR UPDATE` sulla riga del marcatore;
+   - verifica di `staging` e dell'interruttore spento;
+   - annullamento se trova anche un solo dato non sintetico;
+   - poi `release_files` sui file, la cancellazione dei contributi e l'azzeramento di
+     `usage`.
+
+   Il testo esatto lo preparo con C0.
+4. **Fotografia finale:** `0 | 0 | 0 | 0`; KV vuoto; marcatore `staging false`.
+
+### 4.7 Cosa non si ripete
+
+Questi controlli restano coperti da Participation e dai test locali:
+- verify-full e TLS di `migrate.sh`;
+- forma del binding Hyperdrive;
+- controllo dell'host e del build;
+- concorrenza estesa;
+- ripetizioni e interruzioni di rete del frontend;
+- risposta persa.
+
+## 5. Rollback
+
+1. `migrate.sh staging --module contributions --disable`: Contributions bloccato
+   subito, anche con le connessioni aperte. Participation non è toccata, perché
+   l'interruttore è per modulo.
+2. Revert di C2 e push: Preview senza binding di Contributions.
+3. Pulizia del § 4.6.
+4. Hyperdrive `mv-staging-contributions` e namespace KV si possono eliminare: sono
+   indipendenti da Participation.
+
+## 6. Autorizzazioni, in ordine
+
+1. C0–C3 in locale, e la scelta sul consolidamento dei commit (§ 2).
+2. R1–R6 (tu) e la consegna degli id.
+3. Push (R7).
+4. § 4.2, poi B2 (§ 4.3).
+5. `--enable` di Contributions e § 4.4–4.5.
+6. Pulizia (§ 4.6) e `--disable`.
