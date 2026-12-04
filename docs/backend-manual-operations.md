@@ -5,6 +5,47 @@ menu possono cambiare: se non corrispondono, cerca la voce tra parentesi.
 
 **Mai incollare chiavi o password in chat, nel repository o nei messaggi di commit.**
 
+## Staging di Participation: operazioni ricorrenti (aggiornato il 4 dicembre 2026)
+
+Stato attuale e storia in [backend-staging-guide.md](backend-staging-guide.md) § 0; report
+del collaudo in [participation-staging-report.md](participation-staging-report.md).
+Tutto dal Mac, nella radice del repository, con il database locale avviato solo per avere
+`psql` (`npm run db:start`). La password di `postgres` dello staging si digita nel prompt
+nascosto, mai altrove.
+
+| Operazione | Comando | Note |
+|---|---|---|
+| Stato e migration in sospeso | `scripts/remote/migrate.sh staging --check` | sola lettura; verify-full |
+| Applicare migration | `scripts/remote/migrate.sh staging --apply` | una transazione per migration; conferma del ref |
+| Accendere il sondaggio | `scripts/remote/migrate.sh staging --enable` | solo su autorizzazione |
+| **Spegnere (kill switch)** | `scripts/remote/migrate.sh staging --disable` | effetto immediato anche sulle connessioni aperte e sulle pagine già aperte |
+| Password del ruolo backend | `scripts/remote/migrate.sh staging --set-backend-password` | poi aggiornare Hyperdrive |
+
+Editor SQL dello staging (sola lettura, si collega come `postgres`):
+
+```sql
+select environment, operations_enabled from participation.settings;
+```
+
+```sql
+select (select count(*) from participation.votes) as votes, (select count(*) from participation.votes where not synthetic) as real_votes, (select count(*) from participation.vote_rate) as vote_rate, (select count(*) from participation.daily_totals) as totals;
+```
+
+```sql
+select a.usename, a.application_name, a.state, s.ssl, s.version from pg_stat_activity a join pg_stat_ssl s using (pid) where a.usename = 'mv_participation_backend';
+```
+
+`select participation.ping();` come `postgres` deve dare `wrong_identity`: è il controllo
+d'identità attivo.
+
+**Pulizia dei dati di prova:** la transazione del
+[§ 13.14 della guida](backend-staging-guide.md), nella versione definitiva eseguita il 4
+dicembre. Blocca il marcatore (`FOR UPDATE`), verifica `staging` e interruttore spento, si
+annulla con un solo dato reale e cancella solo dati sintetici.
+
+**Log:** solo *Real-time logs* del deployment, aperti durante le prove. Nessun Workers
+Logs né Logpush.
+
 ## Completato e confermato da te (2 dicembre 2026)
 
 | Operazione | Stato |

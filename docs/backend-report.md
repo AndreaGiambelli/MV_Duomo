@@ -1,5 +1,25 @@
 # Backend — report
 
+## Collaudo di Participation in staging completato (4 dicembre 2026)
+
+I 5 gruppi di collaudo sono superati. Lo staging è tornato allo stato iniziale, con
+l'interruttore spento.
+
+**Due difetti trovati e corretti:**
+- identità del login dietro Hyperdrive (migration 6);
+- limite di scrittura non atomico (migration 7).
+
+**Documenti:**
+- [participation-staging-report.md](participation-staging-report.md): report conclusivo,
+  anomalie, questioni aperte;
+- [participation-prelaunch-checklist.md](participation-prelaunch-checklist.md): requisiti
+  bloccanti e facoltativi, piano della prossima fase;
+- [backend-lessons.md](backend-lessons.md): lezioni e checklist per Contributions e
+  Research Analytics.
+
+Aggiornati anche `backend-architecture.md`, `backend-manual-operations.md` e i README
+dei moduli futuri.
+
 ## Gruppo 4 (retention) completato nello staging (4 dicembre 2026)
 
 **Aggregazione di 50 voti scaduti:**

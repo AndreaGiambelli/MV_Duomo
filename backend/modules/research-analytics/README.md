@@ -36,3 +36,7 @@ SECURITY DEFINER `current_user` è l'owner, e `SET ROLE` non cambia `session_use
 funzioni amministrative restano separate. Il motivo: dietro Hyperdrive `user` e `host`
 del binding sono quelli del proxy, e il Worker non può verificare il ruolo
 ([docs/backend-architecture.md](../../../docs/backend-architecture.md)).
+
+Anche ogni limite o contatore (per esempio invii per minuto) va applicato in modo
+**atomico**, con test concorrenti reali. Regole e checklist completa per un modulo nuovo:
+[docs/backend-lessons.md](../../../docs/backend-lessons.md) § 7.

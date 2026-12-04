@@ -187,6 +187,13 @@ Oggi `contributions.ping()` e `research_analytics.ping()` non hanno ancora il co
 quei moduli non hanno binding né funzionalità attive. Lo riceveranno con la loro prima
 migration applicativa.
 
+**Limiti e contatori: atomici (principio per tutti i moduli).** Un limite si applica
+nella stessa istruzione che consuma la risorsa (upsert condizionato sotto il limite); se
+non c'è posto, l'operazione si annulla nella stessa transazione. Una lettura preliminare
+del contatore è solo un rifiuto anticipato. Trovato e corretto nel collaudo
+(`max_votes_per_minute`, migration `20261204180000_participation_rate_atomic`). Regole e
+checklist per un modulo nuovo: [backend-lessons.md](backend-lessons.md).
+
 **Database per ambiente:**
 
 | Ambiente | Ammesso | Come è garantito |

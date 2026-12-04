@@ -21,10 +21,11 @@ Eseguito a mano dall'utente, passi 4–6 di questa guida:
 | Locale | `.remote-projects` e `.remote-certs/prod-ca-2021.crt` (Supabase Root 2021 CA, fino al 26/4/2031), entrambi ignorati da git |
 | Pages | `duomo-2026` pubblicato a `ee33459` (deployment `409d9ea7`): Preview collegata allo staging, sondaggio della pagina spento (`auto`); secret `PARTICIPATION_PEPPER` solo in Preview; branch control: `duomo-2026` e `lab-facciata` |
 | Fase 1 (connettività) | **superata** il 4 dicembre: § 12.11 |
-| Fase 2 | deployment `396e8415` (`7dfcda2`), pagina live; `operations_enabled = true` dal 4 dicembre; primo voto remoto riuscito (sintetico): § 13.11 |
+| Fase 2 | **completata** il 4 dicembre: collaudo in 5 gruppi (§ 13.11), report in [participation-staging-report.md](participation-staging-report.md) |
+| Stato finale dello staging | 7 migration; marcatore `staging`, `operations_enabled = false`; nessun dato; pagina `duomo-2026` live (sondaggio spento dal database) |
 | Produzione | invariata |
 
-Prossimo passo: fase 2 (§ 13), da approvare passo per passo.
+Prossimo passo: requisiti pre-lancio ([participation-prelaunch-checklist.md](participation-prelaunch-checklist.md)).
 
 Collegati: [backend-hyperdrive-setup.md](backend-hyperdrive-setup.md),
 [backend-security.md](backend-security.md), [backend-poll-proposal.md](backend-poll-proposal.md).
@@ -1186,6 +1187,21 @@ verificata nel pannello del browser integrato):
 
 **Gruppo 4 completato.**
 
+**Gruppo 5: kill switch, verifica finale, ripristino** (4 dicembre):
+
+| Passo | Esito |
+|---|---|
+| 5.1 Preparazione | pagina aperta alle 15:13:45 (`GET /poll` 200, 98 voti); connessioni Hyperdrive attive (utente) |
+| 5.2 `--disable` | eseguito dall'utente |
+| 5.3 Pagina rimasta aperta, senza ricaricare (15:17:01) | `GET /poll`, `GET /results` e `POST /vote` → 503 `disabled`; nei log `participation_blocked` / `suspended`; connessioni del pool ancora aperte ma bloccate (utente). Dopo la ricarica: «Il sondaggio aprirà a breve.», form disabilitato, nessun risultato |
+| 5.4 Verifica finale | `48 | 0 | 4 | 0 | 28 | staging false`: tutto sintetico, nessuna scrittura dopo lo spegnimento |
+| 5.5 Pulizia | transazione unica: `FOR UPDATE` sulla riga del marcatore, poi i controlli (solo `staging`, solo a interruttore spento, nessun dato reale), poi ripristino e cancellazione dei soli dati sintetici. Esito `COMMIT` (utente) |
+| 5.6 Fotografia finale | identica a quella iniziale: `riaccendere-2026 | false | null | null | 60 | permanente,occasioni,no,indeciso`; `staging | false`; `0 | 0 | 0 | 0 | 0`; `ping()` come `postgres` → `wrong_identity`; 7 migration applicate |
+| 5.7 Interfaccia (15:22:31) | pagina live, «Il sondaggio aprirà a breve.», form disabilitato, nessun risultato, `GET /poll` 503, nessuno storage, nessuna richiesta a terzi |
+
+**Gruppo 5 completato. Fase 2 completata.** Il report conclusivo è
+[participation-staging-report.md](participation-staging-report.md).
+
 ### 13.14 Gruppo 5: kill switch, verifica finale, ripristino (preparato, non eseguito)
 
 Obiettivo: lo stato finale dello staging uguale alla fotografia iniziale del § 13.3, con
@@ -1221,13 +1237,24 @@ Atteso: `real_votes = 0`, `real_totals = 0`, marcatore `staging false`.
 **5.5. Ripristino, solo dati sintetici, in una transazione che si annulla da sola se
 trova un dato reale:**
 
+Versione definitiva, eseguita il 4 dicembre:
+
 ```sql
 begin;
 set local role mv_participation_owner;
 do $$
+declare
+  s participation.settings;
 begin
+  -- 0. lock the marker row first: until commit, nobody can re-enable the poll
+  select * into s from participation.settings where singleton for update;
+  -- 1. only the staging database, and only with the kill switch off
+  if not found or s.environment <> 'staging' or s.operations_enabled then
+    raise exception 'not staging with operations disabled: nothing changed';
+  end if;
+  -- 2. no real data anywhere: otherwise nothing is deleted
   if exists (select 1 from participation.votes where not synthetic) or exists (select 1 from participation.daily_totals where not synthetic) then
-    raise exception 'real data present: nothing deleted';
+    raise exception 'real data present: nothing changed';
   end if;
 end
 $$;
@@ -1406,6 +1433,9 @@ Atteso:
 
 ## Requisiti obbligatori prima del lancio pubblico
 
+Elenco consolidato, con la distinzione tra bloccanti e facoltativi:
+[participation-prelaunch-checklist.md](participation-prelaunch-checklist.md).
+
 | # | Requisito | Stato |
 |---|---|---|
 | 1 | Retention automatica giornaliera (`aggregate_expired`), esito registrato | operazione pronta, automazione da decidere |
@@ -1417,5 +1447,5 @@ Atteso:
 | 7 | Produzione: migration con `migrate.sh` esteso a production, password con `\password`, Hyperdrive caching off e limite 5, pepper, marcatore `production` | da fare |
 | 8 | Produzione: `nodejs_compat` (dashboard o `wrangler.toml` sul branch) | da fare |
 | 9 | Monitoraggio delle quote Workers e Hyperdrive | da definire |
-| 10 | Collaudo completo sullo staging, desktop e telefono | in corso (fase 2, § 13.11) |
+| 10 | Collaudo completo sullo staging, desktop e telefono | **completato** il 4 dicembre (§ 13.11) |
 | 11 | API: codice `poll_not_open` distinto da `poll_closed`, con il testo «Il sondaggio aprirà a breve.» nella pagina (collaudo staging, gruppo 2) | da fare |
