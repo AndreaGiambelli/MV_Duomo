@@ -21,6 +21,7 @@ Eseguito a mano dall'utente, passi 4–6 di questa guida:
 | Locale | `.remote-projects` e `.remote-certs/prod-ca-2021.crt` (Supabase Root 2021 CA, fino al 26/4/2031), entrambi ignorati da git |
 | Pages | `duomo-2026` pubblicato a `ee33459` (deployment `409d9ea7`): Preview collegata allo staging, sondaggio della pagina spento (`auto`); secret `PARTICIPATION_PEPPER` solo in Preview; branch control: `duomo-2026` e `lab-facciata` |
 | Fase 1 (connettività) | **superata** il 4 dicembre: § 12.11 |
+| Fase 2 | deployment `396e8415` (`7dfcda2`), pagina live; `operations_enabled = true` dal 4 dicembre; primo voto remoto riuscito (sintetico): § 13.11 |
 | Produzione | invariata |
 
 Prossimo passo: fase 2 (§ 13), da approvare passo per passo.
@@ -1002,6 +1003,199 @@ La produzione non è toccata da nessun passo.
 4. Scritture amministrative di prova nello staging (soglia, stati, limite di scrittura,
    retention), dopo la fotografia del § 13.3.
 5. Kill switch, verifica finale, ripristino e `--disable`.
+
+### 13.11 Esecuzione della fase 2 (registro)
+
+**Deployment** (4 dicembre): push `ee33459..7dfcda2`, deployment `396e8415`.
+
+- **Build e modalità live:**
+  - `MV_POLL_MODE` **arriva al build** da `wrangler.toml`: il file servito contiene
+    `mode: "live", // MV_POLL_MODE=live at build time`, la riga che solo `build.py`
+    scrive; la versione degli asset è `ee79a7bd65`;
+  - né fallback in dashboard né lettura del file da `build.py` sono necessari.
+- **Access**, senza credenziali, su entrambi gli URL: pagina, asset, `/api/health`,
+  `poll` e `results` rispondono `302`. Anche un `POST /vote` anonimo è fermato al bordo.
+- **Interruttore spento:** form disabilitato, «Il sondaggio aprirà a breve.», una sola
+  `GET /poll` → 503. Sull'URL con hash il comportamento è lo stesso.
+
+**Fotografia iniziale** (utente): conforme alle attese del § 13.3 (`riaccendere-2026 |
+false | null | null | 60 | …`, `staging | false`, `0 | 0 | 0 | 0 | 0`).
+
+**Attivazione e primo voto remoto** (utente, 4 dicembre):
+
+- `operations_enabled = true` sullo staging;
+- sondaggio utilizzabile, voto inviato, conferma visibile;
+- percentuali nascoste sotto la soglia di 20;
+- voto riconosciuto alla ricarica;
+- SQL: `votes = 1`, `synthetic_votes = 1`, `real_votes = 0`;
+- connessioni: due di `mv_participation_backend`, `application_name = mv-participation`,
+  TLSv1.3 (verifica `pg_stat_activity` / `pg_stat_ssl` completata).
+
+**Gruppo 1: cookie, storage, privacy, stati dell'interfaccia** (pannello del browser
+integrato, un browser che **non** ha votato):
+
+| Verifica | Esito |
+|---|---|
+| Stato iniziale senza voto | `GET /poll` 200: `voted: false`, `vote: null`, `results: null`, `Cache-Control: no-store`; pagina «aperta», form attivo |
+| Cookie prima del voto | nessun cookie leggibile dalla pagina; l'API conferma che questo browser non ha un `mv_poll` valido (`voted: false`). `GET /poll` non imposta mai cookie |
+| Storage | `localStorage`, `sessionStorage` e IndexedDB vuoti; nessun service worker |
+| Richieste di terze parti | nessuna: tutte le risorse della pagina vengono dall'alias stesso |
+| Intestazioni | `Content-Security-Policy`, `Referrer-Policy`, `X-Content-Type-Options`, `Cross-Origin-Resource-Policy` presenti. **Da segnalare all'audit privacy:** Cloudflare aggiunge `NEL` e `Report-To` (Network Error Logging verso Cloudflare). Non viene dal nostro codice ed è attivo per impostazione predefinita sulla piattaforma |
+
+**Da verificare a mano** (il pannello non può leggere i cookie `HttpOnly`): § 13.12.
+
+### 13.12 Verifiche manuali del gruppo 1
+
+**Chrome (il browser con cui hai votato):** strumenti per sviluppatori.
+
+1. *Application → Storage → Cookies → `https://duomo-2026.mv-duomo.pages.dev`*, riga
+   `mv_poll`. Atteso:
+   - Path `/api/participation`;
+   - Domain `duomo-2026.mv-duomo.pages.dev`, host-only, senza punto iniziale;
+   - Expires circa 90 giorni dopo il voto (`Max-Age=7776000`);
+   - HttpOnly ✓, Secure ✓, SameSite `Strict`, nessuna partizione.
+
+   Il valore (22 caratteri) non va copiato. Le altre righe (`CF_Authorization`,
+   eventualmente `CF_AppSession`) sono di Cloudflare Access.
+2. *Network*, ricarica, richiesta `poll`: nell'intestazione `Cookie` della richiesta
+   compare `mv_poll`; nella risposta **nessun** `set-cookie`.
+3. *Application → Local storage* e *Session storage* per l'alias: vuoti.
+4. Se la richiesta di voto è ancora nella scheda *Network* (altrimenti si rivede al
+   prossimo voto da una finestra privata), *Response Headers*: `set-cookie: mv_poll=…;
+   Path=/api/participation; Max-Age=7776000; HttpOnly; SameSite=Strict; Secure`.
+
+**Safari su iPhone:**
+
+1. Safari, `https://duomo-2026.mv-duomo.pages.dev/le-luci-in-duomo/`, accesso con Access.
+2. Scorrere fino al sondaggio. Controllare layout, testi, tocco sulle risposte e
+   pulsante.
+3. Un voto (sintetico: secondo voto del collaudo). Conferma, «La tua risposta: …», testo
+   sotto soglia.
+4. Ricarica: «Hai già espresso la tua opinione.».
+5. Attributi del cookie (facoltativo): iPhone collegato al Mac, *Impostazioni → Safari →
+   Avanzate → Web Inspector* attivo, poi sul Mac Safari *Sviluppo → [iPhone] → pagina →
+   Archiviazione → Cookie*. Stessi attributi di Chrome.
+6. *Impostazioni → Safari → Avanzate → Dati siti web*: compare `mv-duomo.pages.dev`
+   (cookie di Access e `mv_poll`), nient'altro dal sito.
+
+**Stati dell'interfaccia senza scritture amministrative:** aperto (pannello ✓), già votato
+(✓, da te), sotto soglia (✓, da te). Gli altri stati (sopra soglia, chiuso, non ancora
+aperto, saturazione) richiedono le operazioni del gruppo 2; «non disponibile» arriva con
+il kill switch (gruppo 5).
+
+### 13.13 Operazioni esatte dei gruppi successivi (da autorizzare uno per uno)
+
+Tutte **solo** sullo staging, nell'editor SQL (che si collega come `postgres`, membro
+dell'owner del modulo), su dati che il trigger rende sintetici. Prima di ogni gruppo:
+`select count(*) from participation.votes where not synthetic;` → deve dare 0.
+
+**Gruppo 2: soglia e stati.**
+
+2a. Portare il totale a 19, così il ventesimo arriva dalla pagina:
+
+```sql
+set role mv_participation_owner;
+insert into participation.votes (poll_id, dedupe_key, choice)
+select 'riaccendere-2026', decode(md5(random()::text) || md5(random()::text), 'hex'), (array['permanente','occasioni','no','indeciso'])[1 + (g % 4)]
+from generate_series(1, 19 - (select count(*) from participation.votes where poll_id = 'riaccendere-2026')::int) g;
+reset role;
+select count(*) as votes, count(*) filter (where synthetic) as synthetic from participation.votes where poll_id = 'riaccendere-2026';
+```
+
+Atteso: `19 | 19`. Poi un voto dal pannello (io): risultati visibili, percentuali con i
+resti maggiori, «20 risposte raccolte.».
+
+2b. Sondaggio chiuso, poi riaperto:
+
+```sql
+set role mv_participation_owner; update participation.polls set closed = true where id = 'riaccendere-2026'; reset role;
+```
+
+Pagina: testo di sondaggio chiuso, form disabilitato, risultati visibili. Ripristino:
+
+```sql
+set role mv_participation_owner; update participation.polls set closed = false where id = 'riaccendere-2026'; reset role;
+```
+
+2c. Non ancora aperto, poi ripristino:
+
+```sql
+set role mv_participation_owner; update participation.polls set opens_at = now() + interval '1 day' where id = 'riaccendere-2026'; reset role;
+```
+
+```sql
+set role mv_participation_owner; update participation.polls set opens_at = null where id = 'riaccendere-2026'; reset role;
+```
+
+**Gruppo 3: invio, ripetizioni e concorrenza.** Ogni prova richiede un browser **senza**
+`mv_poll`: con il cookie ogni invio è un «già votato» e non scrive. Si usano quindi il
+pannello (prima di votare) o finestre private appena aperte e autenticate in Access,
+chiuse del tutto tra una prova e l'altra.
+
+3a. *Risposta persa e stessa `submission` ripetuta* (dalla console di un browser senza
+cookie): un `POST` con `submission` fissata, interrotto con `AbortController` subito dopo
+l'invio; poi la **stessa** `submission` dieci volte in parallelo. Atteso: una sola riga;
+tutte le risposte `accepted` o `duplicate` con la stessa scelta.
+
+3b. *Doppio clic* (a mano, finestra privata): doppio clic rapido su «Esprimi la tua
+opinione». Atteso: un solo voto.
+
+3c. *Richiesta lenta e connessione interrotta* (a mano, Chrome, finestra privata):
+*Network → Slow 3G*, poi *Offline* durante l'invio. Atteso: messaggio di errore
+temporaneo, form intatto; tornando *Online*, lo stesso clic → un solo voto.
+
+3d. *Dieci voti paralleli* (console, finestra privata senza cookie): dieci `POST` con
+dieci `submission` diverse. Atteso: dieci righe nuove, conteggi coerenti.
+
+3e. *Limite di scrittura* (in un minuto diverso da 3d), prima come owner:
+
+```sql
+set role mv_participation_owner; update participation.polls set max_votes_per_minute = 5 where id = 'riaccendere-2026'; reset role;
+```
+
+Poi dieci `POST` paralleli da una nuova finestra privata. Atteso: 5 `accepted` e 5
+`rate_limited` («Stiamo ricevendo molte risposte. Riprova tra un minuto.»). Ripristino:
+
+```sql
+set role mv_participation_owner; update participation.polls set max_votes_per_minute = 60 where id = 'riaccendere-2026'; reset role;
+```
+
+Lo snippet per la console lo fornisco al momento, da incollare nella finestra già
+autenticata. Totale del gruppo: circa 40 richieste.
+
+**Gruppo 4: retention.**
+
+```sql
+set role mv_participation_owner;
+insert into participation.votes (poll_id, dedupe_key, choice, cast_on)
+select 'riaccendere-2026', decode(md5(random()::text) || md5(random()::text), 'hex'), (array['permanente','occasioni','no','indeciso'])[1 + (g % 4)], (now() at time zone 'utc')::date - 100
+from generate_series(1, 25) g;
+select participation.counts_of('riaccendere-2026') as before;
+select participation.aggregate_expired('riaccendere-2026') as first_run;
+select participation.counts_of('riaccendere-2026') as after;
+select count(*) as expired_keys_left from participation.votes where poll_id = 'riaccendere-2026' and cast_on <= (now() at time zone 'utc')::date - 92;
+select day, choice, synthetic, votes from participation.daily_totals where poll_id = 'riaccendere-2026' order by day, choice;
+select participation.aggregate_expired('riaccendere-2026') as second_run;
+reset role;
+```
+
+Atteso:
+- `before` uguale ad `after`;
+- `first_run`: `votes_aggregated = 25`, `results_unchanged = true`, `environment = staging`;
+- `expired_keys_left = 0`;
+- in `daily_totals`, 4 righe (25 voti) con `synthetic = true`;
+- `second_run`: `votes_aggregated = 0`;
+- la pagina mostra gli stessi risultati.
+
+**Gruppo 5: kill switch, verifica finale, ripristino.**
+
+1. Pagina aperta e log in tempo reale aperti; `pg_stat_activity` mostra le connessioni.
+2. `scripts/remote/migrate.sh staging --disable`.
+3. Dalla pagina già aperta, una nuova `GET /poll` dalla console, poi una ricarica.
+   Atteso: 503, `participation_blocked` / `suspended` nei log, form non disponibile.
+4. Verifica finale: `real_votes = 0`, `real_totals = 0`.
+5. Ripristino del § 13.3, poi la fotografia di nuovo: `0 | 0 | 0 | 0 | 0` e il sondaggio
+   come all'inizio.
 
 ## Requisiti obbligatori prima del lancio pubblico (invariati)
 

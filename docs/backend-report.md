@@ -1,5 +1,25 @@
 # Backend — report
 
+## Fase 2: primo voto remoto riuscito (4 dicembre 2026)
+
+- **Deployment** `396e8415` (`7dfcda2`): `MV_POLL_MODE` arriva al build da
+  `wrangler.toml`, la pagina è live. Access protegge pagina, asset e API su entrambi gli
+  URL.
+- **Primo voto** (dall'utente):
+  - `operations_enabled = true`;
+  - voto inviato e confermato, riconosciuto alla ricarica, percentuali nascoste sotto
+    soglia;
+  - `votes = 1`, `synthetic = 1`, `real = 0`;
+  - due connessioni `mv_participation_backend` (`mv-participation`) in TLSv1.3.
+- **Gruppo 1:**
+  - browser senza voto: `voted: false`, nessun cookie leggibile, storage vuoti, nessun
+    service worker, nessuna richiesta di terze parti;
+  - **da segnalare all'audit privacy:** intestazioni `NEL` / `Report-To` aggiunte da
+    Cloudflare;
+  - restano le verifiche manuali: cookie `HttpOnly` in Chrome, Safari su iPhone.
+- **Prossimi gruppi:** operazioni esatte in
+  [guida § 13.13](backend-staging-guide.md), non eseguite.
+
 ## Commit C: pagina live solo per lo staging (4 dicembre 2026)
 
 Commit locale, non pushato. Nessun deployment, `--enable`, voto o scrittura remota.
