@@ -88,7 +88,7 @@
       fmt: (v) => (v === 0 ? "nessuna" : Math.round(v * 700) + " ms"),
     },
     {
-      key: "glow", label: "Bagliore delle insegne", type: "choice", def: "svg100",
+      key: "glow", label: "Bagliore delle insegne", type: "choice", def: "pre-full",
       choices: [
         ["svg100", "SVG pieno (articolo)"],
         ["svg75", "SVG 75%"],
@@ -97,11 +97,11 @@
         ["pre-light", "Precalcolato leggero"],
         ["none", "Nessuno"],
       ],
-      hint: "SVG pieno è il bagliore dell'articolo. 75% e 50% riducono il raggio, non l'intensità. Precalcolato: lo stesso bagliore pieno (4 livelli) o quello del catalogo (2), al raggio dell'articolo, calcolato una volta in immagini.",
+      hint: "Precalcolato pieno è il default della vista immersiva: SVG pieno (il bagliore dell'articolo) qui scende a 2 fps su iPhone. 75% e 50% riducono il raggio, non l'intensità. Precalcolato: lo stesso bagliore pieno (4 livelli) o quello del catalogo (2), al raggio dell'articolo, calcolato una volta in immagini.",
     },
     { key: "flicker", label: "Sfarfallio", type: "choice", def: "on", choices: [["on", "Sì"], ["off", "No"]] },
     {
-      key: "resolution", label: "Risoluzione di disegno", type: "choice", def: "1",
+      key: "resolution", label: "Risoluzione di disegno", type: "choice", def: "0.5",
       choices: [["1", "100%"], ["0.75", "75%"], ["0.5", "50%"]],
       hint: "Disegna la facciata a una risoluzione minore e la ingrandisce: meno pixel da ridisegnare, immagine meno nitida. Misura quanto pesa la scala.",
     },
