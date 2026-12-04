@@ -24,6 +24,7 @@ obbligatori»): nessun requisito di quell'elenco è stato tolto.
 | B10 | Produzione: `nodejs_compat` e configurazione versionata | elenco originale (8) | da fare | se `wrangler.toml` va sul branch `production`, togliere prima la configurazione di staging da `[env.preview]` (il build la rifiuterebbe) |
 | B11 | Monitoraggio delle quote Workers e Hyperdrive | elenco originale (9) | da definire | almeno un controllo periodico manuale |
 | B12 | Prova di connettività in produzione con il sondaggio spento (`suspended`), poi kill switch e ripristino come in staging | collaudo | da fare dopo B9–B10 | stessa procedura della fase 1 |
+| B13 | **Contributions: notifica email amministrativa** a ogni contributo salvato (requisito della V1 pubblica, deciso il 4 dicembre) | proposta Contributions § 8 | da fare in preparazione al lancio | dominio con DNS su Cloudflare (decisione condivisa con B4); Email Service; Worker `mv-notify` con binding email, raggiungibile solo tramite service binding; un solo destinatario verificato, fuori dal repository; testo fisso senza dati personali; nessuna coda né nuovo tentativo; il salvataggio non dipende dalla notifica. **Collaudo:** una email per un contributo nuovo, nessuna per un nuovo tentativo con la stessa `submission`, salvataggio riuscito con la notifica che fallisce, testo senza dati personali |
 
 ## 2. Facoltativi
 
