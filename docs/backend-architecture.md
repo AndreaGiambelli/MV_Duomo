@@ -164,6 +164,29 @@ le funzionalità. I problemi sono solo codici, mai valori.
 | `HYPERDRIVE_*` | binding: in locale da `wrangler.toml` + variabili `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_*`; remoti non ancora creati | oggetto binding | la password vive solo in Hyperdrive |
 | `SUPABASE_URL`, `SUPABASE_KEY` | **non più usate**: se presenti, configurazione non valida | — | — |
 
+**Identità del login: la verifica PostgreSQL (principio per tutti i moduli).**
+Dietro Hyperdrive, `user`, `password` e `host` del binding sono quelli del proxy, non del
+database di origine (verificato il 4 dicembre: [guida staging § 12.10](backend-staging-guide.md)).
+Il Worker non può quindi sapere con quale ruolo si collegherà. Regola per ogni modulo,
+Participation oggi, Contributions e Research Analytics quando nasceranno:
+
+- ogni entry point applicativo (`ping` compreso) controlla per primo `session_user` contro
+  il ruolo backend del modulo, scritto nel codice SQL e mai passato dal chiamante, prima
+  di qualunque altro controllo o dato. Dentro SECURITY DEFINER si usa `session_user`, non
+  `current_user`;
+- i percorsi amministrativi (retention, manutenzione) restano separati e non passano da
+  quel controllo: li esegue l'owner;
+- nel Worker, il binding è verificato in modo stretto solo in development, dove i valori
+  sono reali. In staging e production si rifiutano solo un ruolo riconoscibile come
+  sbagliato e un host che non è Hyperdrive; la forma si registra a categorie, mai i
+  valori;
+- invariati per tutti: owner NOLOGIN, `search_path` vuoto, privilegi minimi, una
+  migration incrementale per ogni cambiamento.
+
+Oggi `contributions.ping()` e `research_analytics.ping()` non hanno ancora il controllo:
+quei moduli non hanno binding né funzionalità attive. Lo riceveranno con la loro prima
+migration applicativa.
+
 **Database per ambiente:**
 
 | Ambiente | Ammesso | Come è garantito |

@@ -9,8 +9,10 @@
 //   const result = await db.call("ping", [], { requestId, waitUntil });
 //
 // What it guarantees:
-//   * one module, one role: the binding must connect as that module's
-//     backend role (mv_<module>_backend), or nothing runs;
+//   * one module, one role: a binding that names another module's role
+//     is refused before connecting. Behind Hyperdrive the binding's user is
+//     the proxy's, not the login the database sees: the database itself
+//     checks the login (session_user) in every function of the module;
 //   * only the functions the module declared, in the module's own schema,
 //     always schema-qualified (the role's search_path is empty);
 //   * the values are always query parameters ($1, $2, ...), never text in
@@ -23,7 +25,7 @@
 import pg from "pg";
 import { ApiError } from "./http.js";
 import { log } from "./log.js";
-import { MODULE_DATABASE, bindingRole } from "./config.js";
+import { MODULE_DATABASE, bindingShape } from "./config.js";
 
 const NAME = /^[a-z][a-z0-9_]{0,62}$/;
 
@@ -34,9 +36,12 @@ export function createModuleDatabase(binding, { module, allow = [], timeoutMs = 
   const spec = MODULE_DATABASE[module];
   if (!spec) throw new Error(`unknown module: ${module}`);
   if (!binding || typeof binding.connectionString !== "string") throw new Error(`no database for ${module}`);
-  // a module can only use its own binding: a binding of another module (or
-  // of any other role) is refused before connecting
-  if (bindingRole(binding.user) !== spec.role) throw new Error(`binding of another role for ${module}`);
+  // a module can only use its own binding: one that names another role
+  // (another module's, an owner, a platform role) is refused before
+  // connecting. An opaque user (Hyperdrive's proxy credentials) passes: the
+  // identity is PostgreSQL's to check.
+  const { user: who } = bindingShape(binding, module);
+  if (who === "other_module_role" || who === "platform_role") throw new Error(`binding of another role for ${module}`);
   for (const fn of allow) if (!NAME.test(fn)) throw new Error(`invalid function name: ${fn}`);
   const permitted = new Set(allow);
 

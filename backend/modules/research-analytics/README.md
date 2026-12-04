@@ -25,3 +25,14 @@ Gli eventi comportamentali della tassonomia 1.0 (docs/analytics.md).
 
 Schema proposto: `supabase/proposals/0001_modules_draft.sql` e
 `docs/backend-schema-proposal.md`.
+
+## Identità del login (obbligatoria dalla prima migration applicativa)
+
+Come Participation (migration `20261204150000_participation_identity.sql`): ogni
+funzione applicativa di `research_analytics`, `ping` compreso, controlla **per prima** che
+`session_user` sia `mv_research_analytics_backend`, scritto nel codice SQL e mai passato dal chiamante, prima
+di qualunque altro controllo o dato. Si usa `session_user`, non `current_user`: dentro
+SECURITY DEFINER `current_user` è l'owner, e `SET ROLE` non cambia `session_user`. Le
+funzioni amministrative restano separate. Il motivo: dietro Hyperdrive `user` e `host`
+del binding sono quelli del proxy, e il Worker non può verificare il ruolo
+([docs/backend-architecture.md](../../../docs/backend-architecture.md)).

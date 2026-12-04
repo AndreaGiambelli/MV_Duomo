@@ -13,7 +13,7 @@
 // Static pages are not affected: Pages runs functions only for /api/*.
 
 import { ApiError, API_HEADERS, checkOrigin, errorResponse } from "../../backend/shared/http.js";
-import { loadConfig, problemCodes } from "../../backend/shared/config.js";
+import { loadConfig, problemCodes, bindingShape, MODULE_DATABASE } from "../../backend/shared/config.js";
 import { log, routeLabel } from "../../backend/shared/log.js";
 
 export async function onRequest(context) {
@@ -31,6 +31,15 @@ export async function onRequest(context) {
     context.data.requestId = requestId;
     const config = loadConfig(context.env, { host: new URL(request.url).hostname });
     if (!config.valid) log("error", "config_invalid", { requestId, route, code: problemCodes(config) });
+    // the shape of each binding present (closed categories, never a value):
+    // on staging always, elsewhere when the configuration is invalid
+    if (config.environment === "staging" || !config.valid) {
+      for (const [feature, { binding }] of Object.entries(MODULE_DATABASE)) {
+        if (context.env[binding] === undefined || context.env[binding] === null) continue;
+        const shape = bindingShape(context.env[binding], feature);
+        log("info", "binding_shape", { requestId, feature, userShape: shape.user, hostShape: shape.host });
+      }
+    }
     context.data.config = config;
     response = await context.next();
   } catch (err) {

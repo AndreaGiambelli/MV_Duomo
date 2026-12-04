@@ -593,3 +593,144 @@ test("R7. only the owner may aggregate: not the backend, not the platform roles"
   assert.equal(individual(id), 1);
 });
 
+
+// ------------------------------------------- the login, checked by PostgreSQL
+// (migration 20261204150000_participation_identity): every application entry
+// point answers only to a session logged in as mv_participation_backend,
+// before the marker and the switch. session_user, never current_user.
+const counts = () => sql("select (select count(*) from participation.votes) || ',' || (select count(*) from participation.vote_rate) || ',' || (select count(*) from participation.daily_totals);").out;
+const K = "'\\x" + "ab".repeat(32) + "'::bytea";
+const APP_CALLS = [
+  `select participation.poll_state('development', 'mv-test-identity', ${K}, true);`,
+  `select participation.cast_vote('development', 'mv-test-identity', 'no', ${K});`,
+];
+
+test("I1. the backend's own login: ping ok; switch off -> suspended; switch on -> the poll", { skip }, async () => {
+  newPoll("mv-test-identity");
+  const ping = createModuleDatabase(binding("participation"), { module: "participation", allow: ["ping"] });
+  assert.equal(await ping.call("ping", []), "ok");
+  setMarker("development", false);
+  try {
+    assert.equal((await db().call("poll_state", ["mv-test-identity", null, false])).status, "suspended");
+    assert.equal((await db().call("cast_vote", ["mv-test-identity", "no", key()])).status, "suspended");
+  } finally {
+    setMarker("development");
+  }
+  assert.equal((await db().call("poll_state", ["mv-test-identity", null, false])).status, "ok");
+});
+
+test("I2. postgres (the platform's admin login): every entry point refuses, switch on or off, nothing written", { skip }, () => {
+  newPoll("mv-test-identity");
+  const before = counts();
+  for (const enabled of [true, false]) {
+    setMarker("development", enabled);
+    for (const q of APP_CALLS) assert.match(sql(q).out, /"status": "wrong_identity"/, `${q} (switch ${enabled})`);
+    assert.equal(sql("select participation.ping();").out, "wrong_identity");
+  }
+  setMarker("development");
+  assert.equal(counts(), before, "nothing written or counted");
+});
+
+test("I3. SET ROLE doesn't get around it: session_user stays the login", { skip }, () => {
+  newPoll("mv-test-identity");
+  const before = counts();
+  // postgres may not SET ROLE to the backend (member with ADMIN, without SET)
+  const direct = sql("set role mv_participation_backend; select 1;", { allowError: true });
+  assert.equal(direct.ok, false, "SET ROLE to the backend is not allowed for postgres");
+  // even granting itself SET (it holds ADMIN) inside a transaction that is
+  // rolled back: current_user becomes the backend, the check still refuses
+  const r = sql(`begin;
+    grant mv_participation_backend to postgres with set true;
+    set local role mv_participation_backend;
+    select current_user || '|' || session_user;
+    ${APP_CALLS.join("\n")}
+    select participation.ping();
+    rollback;`, { allowError: true });
+  assert.ok(r.ok, r.err);
+  const lines = r.out.split("\n");
+  assert.equal(lines[0], "mv_participation_backend|postgres");
+  assert.match(lines[1], /wrong_identity/);
+  assert.match(lines[2], /wrong_identity/);
+  assert.equal(lines[3], "wrong_identity");
+  // as the module's owner (postgres has SET on it): refused as well
+  const owner = sql(`set role mv_participation_owner; ${APP_CALLS[0]} select participation.ping();`).out.split("\n");
+  assert.match(owner[0], /wrong_identity/);
+  assert.equal(owner[1], "wrong_identity");
+  // SET SESSION AUTHORIZATION (which would change session_user) needs a superuser
+  assert.equal(sql("set session authorization mv_participation_backend; select 1;", { allowError: true }).ok, false);
+  // the grant really was rolled back
+  assert.equal(sql("select count(*) from pg_auth_members a join pg_roles r on r.oid = a.roleid join pg_roles m on m.oid = a.member where r.rolname = 'mv_participation_backend' and m.rolname = 'postgres' and a.set_option;").out, "0");
+  assert.equal(counts(), before);
+});
+
+test("I4. other logins: no privilege at all (permission denied), nothing written", { skip }, () => {
+  newPoll("mv-test-identity");
+  const before = counts();
+  for (const q of [...APP_CALLS, "select participation.ping();"]) {
+    const r = as("contributions", q);
+    assert.equal(r.ok, false, q);
+    assert.match(r.err, /permission denied/);
+  }
+  for (const role of ["anon", "authenticated", "service_role"]) {
+    const r = sql(`set role ${role}; ${APP_CALLS[1]}`, { allowError: true });
+    assert.equal(r.ok, false, role);
+  }
+  assert.equal(counts(), before);
+});
+
+test("I5. the identity comes first: a wrong login with the switch off is told wrong_identity, never suspended", { skip }, () => {
+  newPoll("mv-test-identity");
+  setMarker("development", false);
+  try {
+    for (const q of APP_CALLS) {
+      const out = sql(q).out;
+      assert.match(out, /wrong_identity/);
+      assert.ok(!/suspended/.test(out));
+    }
+  } finally {
+    setMarker("development");
+  }
+});
+
+test("I6. a binding with Hyperdrive-like opaque proxy credentials: the adapter connects, the database sees the real login", { skip }, async () => {
+  newPoll("mv-test-identity");
+  // what a deployed Worker gets: the binding's user and host are the
+  // proxy's; only the connection string leads to the real login
+  const proxyLike = { ...binding("participation"), user: "a1b2c3d4e5f6a7b8", host: "0123456789abcdef.hyperdrive.local" };
+  const d = createModuleDatabase(proxyLike, { module: "participation", allow: ["ping", "poll_state"] });
+  assert.equal(await d.call("ping", []), "ok");
+  setMarker("development", false);
+  try {
+    assert.equal((await d.call("poll_state", ["development", "mv-test-identity", null, false])).status, "suspended");
+  } finally {
+    setMarker("development");
+  }
+  // and the other way round: a binding that looks right but logs in as
+  // another role is refused by the database (here: no privilege at all)
+  const wrongLogin = { ...binding("contributions"), user: "a1b2c3d4e5f6a7b8", host: "0123456789abcdef.hyperdrive.local" };
+  const w = createModuleDatabase(wrongLogin, { module: "participation", allow: ["poll_state"] });
+  await assert.rejects(w.call("poll_state", ["development", "mv-test-identity", null, false]));
+});
+
+test("I7. the migration: privileges, owners, definer flags and search_path unchanged; admin paths untouched", { skip }, () => {
+  const fns = sql(`select p.proname || ':' || pg_get_userbyid(p.proowner) || ':' || p.prosecdef || ':' || coalesce(array_to_string(p.proconfig, ','), '')
+                     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                    where n.nspname = 'participation' and p.proname in ('blocked', 'ping', 'poll_state', 'cast_vote', 'aggregate_expired') order by 1;`).out.split("\n");
+  assert.deepEqual(fns, [
+    'aggregate_expired:mv_participation_owner:false:search_path=""',
+    'blocked:mv_participation_owner:false:search_path=""',
+    'cast_vote:mv_participation_owner:true:search_path=""',
+    'ping:mv_participation_owner:false:search_path=""',
+    'poll_state:mv_participation_owner:true:search_path=""',
+  ]);
+  // what the backend may execute: exactly ping, poll_state, cast_vote
+  const exec = sql(`select string_agg(p.proname, ',' order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                     where n.nspname = 'participation' and has_function_privilege('mv_participation_backend', p.oid, 'execute');`).out;
+  assert.equal(exec, "cast_vote,ping,poll_state");
+  // retention stays the owner's, with no identity check
+  newPoll("mv-test-identity");
+  const r = sql("set role mv_participation_owner; select participation.aggregate_expired('mv-test-identity');");
+  assert.match(r.out, /"results_unchanged": true/);
+  // applied once, tracked
+  assert.equal(sql("select count(*) from supabase_migrations.schema_migrations where version = '20261204150000';").out, "1");
+});

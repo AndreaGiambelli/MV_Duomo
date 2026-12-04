@@ -601,6 +601,113 @@ Dal più rapido:
    deployment delete <id> --project-name mv-duomo` (login temporaneo). L'ultimo
    deployment di un branch non si può eliminare.
 
+### 12.10 Primo tentativo di connettività (4 dicembre) e commit B
+
+**Esito del primo tentativo** (deployment `707ae1f1`, commit `bf96061`): entrambe le GET
+hanno risposto 503 `disabled` **senza contattare il database**. Il log dell'URL con hash
+riportava `config_invalid` con `staging_host_mismatch,participation_binding_wrong_role`:
+il primo codice era atteso, il secondo no. Nessuna scrittura, nessun voto, interruttore
+mai toccato.
+
+**Causa.** In un Worker pubblicato, `user`, `password` e `host` del binding Hyperdrive
+sono quelli del **proxy** di Hyperdrive, non del database di origine. La documentazione
+Cloudflare non descrive questi campi; il test remoto ha mostrato che l'utente non è
+`mv_participation_backend`. Il codice usava l'utente del binding per verificare il ruolo,
+quindi rifiutava un binding corretto.
+
+**Perché i test locali non l'hanno visto.** In locale Wrangler non usa Hyperdrive: si
+collega direttamente al database con la stringa di connessione locale, e il binding porta
+i valori reali (utente vero, host `<32 hex>.hyperdrive.local`). Nessun test locale può
+riprodurre le proprietà del proxy remoto: le verifiche locali dicono come si comporta il
+codice con i valori locali, non quali valori darà Cloudflare. Restano da verificare in
+remoto: la forma dell'host del binding e tutto ciò che riguarda il proxy.
+
+**Correzione (commit B, locale):**
+
+1. **L'identità la verifica PostgreSQL**, unica fonte autorevole. Migration
+   `20261204150000_participation_identity.sql`, la sesta, incrementale (le cinque già
+   applicate non sono toccate):
+   - `participation.blocked()` controlla per primo `session_user =
+     'mv_participation_backend'`, prima del marcatore e dell'interruttore. Altrimenti
+     `wrong_identity`: niente letto, scritto o contato, e nemmeno `suspended` viene
+     rivelato;
+   - `session_user`, non `current_user`: dentro le funzioni SECURITY DEFINER
+     `current_user` è l'owner; `SET ROLE` non cambia `session_user`; `SET SESSION
+     AUTHORIZATION`, che lo cambierebbe, richiede un superuser, e `postgres` su
+     Supabase non lo è;
+   - il ruolo atteso è scritto nel codice SQL, mai passato dal chiamante;
+   - entry point coperti: `poll_state`, `cast_vote` (tramite `blocked`) e `ping`
+     (`wrong_identity` invece di `ok`);
+   - percorsi amministrativi separati e invariati: `aggregate_expired` (retention) e il
+     trigger dei dati sintetici;
+   - `CREATE OR REPLACE` conserva owner e privilegi: owner NOLOGIN, `search_path` vuoto,
+     revoche, grant e firme identici (verificato confrontando il catalogo prima e dopo);
+     dati e marcatore non toccati, `operations_enabled` invariato; una sola transazione.
+2. **Nel Worker, proprietà del proxy distinte dall'identità:**
+   - development: i valori del binding sono reali, quindi il controllo resta stretto
+     (ruolo esatto del modulo, host `<32 hex>.hyperdrive.local`);
+   - staging e production: un utente opaco è accettato. È rifiutato solo un ruolo
+     riconoscibile come sbagliato: un altro `mv_*`, un owner, un ruolo di piattaforma
+     come `postgres`, `service_role` o `anon`. L'host deve essere comunque un endpoint
+     Hyperdrive (`*.hyperdrive.local`), così un oggetto che punta direttamente a un
+     database resta rifiutato;
+   - diagnostica di forma `binding_shape`, a categorie chiuse (`userShape`: `module_role`,
+     `module_role_pooler`, `other_module_role`, `platform_role`, `empty`, `opaque`;
+     `hostShape`: `hyperdrive_local_32hex`, `hyperdrive_local_other`, `supabase_direct`,
+     `supabase_pooler`, `ip_literal`, `localhost`, `empty`, `other`). Scritta sempre in
+     staging, e altrove solo con una configurazione non valida. Mai valori, mai hash di
+     user, host, password o stringa di connessione;
+   - la risposta `wrong_identity` del database diventa 503 `disabled`, con
+     `participation_blocked` / `wrong_identity` nel log.
+3. **Invariati:** il controllo dell'hostname della richiesta HTTP, l'ambiente, il
+   marcatore, l'interruttore, Hyperdrive e la sua configurazione TLS verify-full, i
+   secret, i privilegi del backend, Production, la pagina (sondaggio spento).
+
+**Verifiche locali del commit B**
+
+| Test | Esito |
+|---|---|
+| I1: login `mv_participation_backend` | `ping` → `ok`; interruttore spento → `suspended`; acceso → il sondaggio |
+| I2: login `postgres` | ogni entry point → `wrong_identity`, con interruttore acceso o spento; nessuna scrittura |
+| I3: `SET ROLE` | `postgres` non può passare al ruolo backend; anche concedendosi il SET (ha ADMIN) in una transazione annullata, `current_user` diventa il backend ma `session_user` resta `postgres` → `wrong_identity`; lo stesso come owner; `SET SESSION AUTHORIZATION` rifiutato |
+| I4: altri login e ruoli | `mv_contributions_backend`, `anon`, `authenticated`, `service_role`: permesso negato; nessuna scrittura |
+| I5: ruolo errato a interruttore spento | `wrong_identity`, mai `suspended` |
+| I6: binding con credenziali proxy opache | l'adapter si collega, il database vede il login reale (`ping` → `ok`, `suspended` a interruttore spento); un binding con l'aspetto giusto ma un login diverso viene rifiutato dal database |
+| I7: catalogo | owner, SECURITY DEFINER, `search_path`, privilegi del backend (`cast_vote`, `ping`, `poll_state`) invariati; retention invariata; migration tracciata una volta |
+| Unitari | opaco accettato in staging/production e rifiutato in development; ruoli riconoscibili rifiutati ovunque; host Hyperdrive obbligatorio; `binding_shape` solo a categorie; `wrong_identity` → 503 |
+| Transizione | codice vecchio (`bf96061`) e nuovo, sul database vecchio e nuovo: 200 a interruttore acceso, 503 `suspended` a interruttore spento, in tutte e quattro le combinazioni |
+
+**Sequenza del secondo tentativo (da autorizzare)**
+
+1. `scripts/remote/migrate.sh staging --check`: deve mostrare in sospeso solo
+   `20261204150000_participation_identity.sql`, marcatore `staging (disabled)`.
+2. `scripts/remote/migrate.sh staging --apply`: una transazione, interruttore che resta
+   spento. Verifica nell'editor SQL di staging, che si collega come `postgres`: `select
+   participation.ping();` → `wrong_identity`, la prova che il controllo è attivo.
+3. Push del commit B. Il nuovo deployment sostituisce `707ae1f1` sull'alias.
+4. Log in tempo reale aperti, una GET sull'alias `/api/participation/poll`. Atteso:
+   `binding_shape` (forma del proxy, a categorie), poi `participation_blocked` con
+   `suspended`, poi `api_request` 503. Esiti diversi:
+   - `config_invalid` con `participation_binding_not_hyperdrive`: l'host remoto non è
+     `*.hyperdrive.local`; `binding_shape` dice in quale categoria cade;
+   - `participation_blocked` con `wrong_identity`: Hyperdrive si collega con un ruolo
+     diverso da `mv_participation_backend` (configurazione di Hyperdrive da
+     ricontrollare);
+   - `database_unreachable` o `database_error`: connessione o TLS.
+5. Una GET sull'URL con hash: `config_invalid` con `staging_host_mismatch`.
+
+L'ordine migration → push è preferibile ma non necessario: la transizione è compatibile
+nei due sensi, e l'interruttore è spento.
+
+**Rollback**
+
+- Commit B: revert e push. Il codice precedente torna a rifiutare il binding remoto
+  (`wrong_role`), quindi non contatta il database: sicuro.
+- Migration 6: non si modifica né si cancella. Se servisse tornare indietro, si scrive una
+  nuova migration che ripristina le funzioni precedenti. Non è mai urgente: la migration
+  aggiunge solo un rifiuto.
+- In ogni caso: `migrate.sh staging --disable` resta il blocco immediato.
+
 ### 12.9 Limiti effettivi delle difese
 
 Le difese di `duomo-2026` sono **contro gli incidenti** (un branch nuovo, una fusione,
@@ -614,6 +721,8 @@ Hyperdrive, privilegi minimi nel database, marcatore `staging`, interruttore spe
 | Controllo dell'host (`MV_STAGING_HOST`) | URL con hash, alias di altri branch, vecchi deployment di `duomo-2026`, header come `X-Forwarded-Host` | un altro deployment pubblicato con il nome di branch `duomo-2026` (che diventa l'alias); codice modificato che salta il controllo. Su Cloudflare l'host dell'URL è quello che instrada la richiesta (header `Host`): può nominare solo il deployment che risponde. In locale chiunque può mandare un `Host` arbitrario (test W12): è un limite noto, non una difesa locale |
 | Branch control | build inutili e accidentali | nulla di intenzionale: si cambia in dashboard |
 | Marcatore e interruttore nel database | qualunque deployment con `MV_ENV` sbagliato; tutti, a interruttore spento | un deployment con `MV_ENV=staging` mentre l'interruttore è acceso |
+| Identità del login nel database (`session_user`, commit B) | qualunque login diverso da `mv_participation_backend`, compreso `postgres` anche con `SET ROLE`; una configurazione Hyperdrive con le credenziali sbagliate | un superuser (che su Supabase non è accessibile all'utente); chi conosce la password del ruolo backend |
+| Forma del binding nel Worker (commit B) | in development, un binding locale sbagliato; ovunque, un ruolo riconoscibile come sbagliato o un host che non è Hyperdrive | in staging e production non dice chi si collegherà: le proprietà sono del proxy. Per questo l'identità la verifica il database |
 | Secret Preview | — | arriva a **tutte** le anteprime, `lab-facciata` compresa (Pages non ha secret per branch); serve solo per la deduplicazione dei voti sintetici di staging |
 
 Inoltre: le anteprime già pubblicate di `lab-facciata` restano come sono (codice

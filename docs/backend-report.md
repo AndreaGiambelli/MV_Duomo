@@ -1,5 +1,25 @@
 # Backend — report
 
+## Commit B: l'identità del login la verifica PostgreSQL (4 dicembre 2026)
+
+Il primo test di connettività remoto (`bf96061`, deployment `707ae1f1`) si è fermato prima
+del database con `participation_binding_wrong_role`: dietro Hyperdrive l'utente del
+binding è quello del proxy, non il ruolo di origine. Nessuna scrittura, interruttore
+spento. Correzione **locale, non pushata**, migration **non applicata** allo staging:
+
+- migration 6 `20261204150000_participation_identity.sql`: `session_user =
+  mv_participation_backend` controllato per primo in `poll_state`, `cast_vote` e `ping`,
+  prima di marcatore e interruttore; retention invariata; owner, privilegi e
+  `search_path` identici;
+- Worker: binding stretto solo in development; in staging e production utente opaco
+  accettato, ruoli riconoscibili rifiutati, host Hyperdrive obbligatorio; diagnostica
+  `binding_shape` a categorie chiuse; `wrong_identity` → 503;
+- test: I1–I7 sul database reale (backend, `postgres`, `SET ROLE`, altri ruoli,
+  interruttore spento, credenziali proxy opache, catalogo), unitari, transizione vecchio
+  e nuovo nei due sensi.
+
+Dettagli, limiti e sequenza in [backend-staging-guide.md § 12.10](backend-staging-guide.md).
+
 ## Commit A: staging collegato in configurazione, sondaggio spento (4 dicembre 2026)
 
 Locale, **non pushato**. Nessun deployment, login, secret o modifica alla dashboard.

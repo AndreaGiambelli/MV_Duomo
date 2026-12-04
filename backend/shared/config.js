@@ -34,9 +34,23 @@
 //                  Preview environment of duomo-2026 declares MV_ENV=staging,
 //                  and only on MV_STAGING_HOST (docs/backend-staging-guide.md)
 //   production  -- the Hyperdrive bindings of the production configuration
-// Every binding must be a real Hyperdrive binding (host
-// <32 hex>.hyperdrive.local, a plain object or JSON variable is refused)
-// connecting as its module's role. What a Worker can't see: whether the
+// A binding's user, password and host are the PROXY's: Hyperdrive's
+// endpoint inside the Worker, never the origin database's. They say
+// nothing reliable about who the database will see:
+//   development -- Wrangler connects straight to the local database, so
+//                  the binding carries the real local role: it must be the
+//                  module's own (mv_<module>_backend), on a
+//                  <32 hex>.hyperdrive.local host;
+//   staging, production -- the user is Hyperdrive's own (the first remote
+//                  test found one that is not the module's role): only a
+//                  recognisable OTHER role is refused; the host must be a
+//                  Hyperdrive one (*.hyperdrive.local), so that a plain
+//                  object pointing at a database is still refused.
+// The identity of the login is checked by PostgreSQL itself, in every
+// application function (session_user, migration
+// 20261204150000_participation_identity): the authoritative check.
+// bindingShape() describes user and host in closed categories, for the
+// log, never their values. What a Worker can't see either: whether the
 // binding leads to the local or the hosted database. Locally Wrangler
 // proxies the local connection string behind the same kind of host, so the
 // local/remote separation rests on configuration, not on this check:
@@ -80,8 +94,53 @@ export const DATABASE_POLICY = Object.freeze({ development: "hyperdrive", previe
 
 // settings of the previous Data API adapter: refused if still around
 const LEGACY = ["SUPABASE_URL", "SUPABASE_KEY"];
-// the host a Hyperdrive binding hands to the Worker, local and remote alike
+// the host Wrangler hands to the Worker locally (verified)
 const HYPERDRIVE_HOST = /^[0-9a-f]{32}\.hyperdrive\.local$/;
+// any Hyperdrive endpoint: what staging and production require (the remote
+// form beyond the suffix is not documented; bindingShape() reports it)
+const HYPERDRIVE_ANY = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.hyperdrive\.local$/;
+// roles of the platform: never a module's binding
+const PLATFORM_ROLES = /^(postgres|supabase_[a-z_]+|authenticator|anon|authenticated|service_role|pgbouncer|dashboard_user)(\.[a-z]{20})?$/;
+
+// A binding's user and host in closed categories: what the log may say
+// about them (never the value, never a hash of it).
+export const SHAPES = Object.freeze({
+  user: Object.freeze(["module_role", "module_role_pooler", "other_module_role", "platform_role", "empty", "opaque"]),
+  host: Object.freeze(["hyperdrive_local_32hex", "hyperdrive_local_other", "supabase_direct", "supabase_pooler", "ip_literal", "localhost", "empty", "other"]),
+});
+export function bindingShape(binding, module) {
+  const user = binding && typeof binding.user === "string" ? binding.user : "";
+  const host = binding && typeof binding.host === "string" ? binding.host.toLowerCase() : "";
+  const own = MODULE_DATABASE[module] ? MODULE_DATABASE[module].role : null;
+  const role = bindingRole(user);
+  const userShape = !user
+    ? "empty"
+    : role && role === own
+      ? user === own
+        ? "module_role"
+        : "module_role_pooler"
+      : /^mv_/.test(user)
+        ? "other_module_role" // another module's role, an owner, or a malformed form of ours
+        : PLATFORM_ROLES.test(user)
+          ? "platform_role"
+          : "opaque";
+  const hostShape = !host
+    ? "empty"
+    : HYPERDRIVE_HOST.test(host)
+      ? "hyperdrive_local_32hex"
+      : HYPERDRIVE_ANY.test(host)
+        ? "hyperdrive_local_other"
+        : /\.pooler\.supabase\.com$/.test(host)
+          ? "supabase_pooler"
+          : /\.supabase\.co$/.test(host)
+            ? "supabase_direct"
+            : /^\d{1,3}(\.\d{1,3}){3}$|^\[?[0-9a-f:]+\]?$/.test(host)
+              ? "ip_literal"
+              : host === "localhost"
+                ? "localhost"
+                : "other";
+  return { user: userShape, host: hostShape };
+}
 
 // The user a binding connects as: the module's role, or, through Supabase's
 // session pooler (Supavisor), "<role>.<project ref>" (20 lowercase letters)
@@ -144,12 +203,18 @@ export function loadConfig(env = {}, { host } = {}) {
       problems.push(`${feature}_binding_invalid`);
       continue;
     }
-    // the module's own role, never another module's, never a platform role
-    if (bindingRole(binding.user) !== role) {
+    // the proxy's properties (see above): strict where they are the real
+    // local values, only what they can tell where they are Hyperdrive's
+    const shape = bindingShape(binding, feature);
+    const local = environment === "development";
+    const wrongRole = local
+      ? bindingRole(binding.user) !== role
+      : shape.user === "other_module_role" || shape.user === "platform_role";
+    if (wrongRole) {
       problems.push(`${feature}_binding_wrong_role`);
       continue;
     }
-    if (!HYPERDRIVE_HOST.test(binding.host)) {
+    if (!(local ? HYPERDRIVE_HOST : HYPERDRIVE_ANY).test(binding.host)) {
       problems.push(`${feature}_binding_not_hyperdrive`);
       continue;
     }

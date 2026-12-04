@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loadConfig, featureEnabled, FEATURES, MODULE_DATABASE, CONFIG_CODES } from "../../backend/shared/config.js";
+import { loadConfig, featureEnabled, FEATURES, MODULE_DATABASE, CONFIG_CODES, bindingShape, SHAPES } from "../../backend/shared/config.js";
 
 // a Hyperdrive binding as the runtime hands it to the Function (locally and
 // remotely alike: <32 hex>.hyperdrive.local:5432)
@@ -47,10 +47,22 @@ test("development, staging and production: each feature with its own Hyperdrive 
 });
 
 test("only a real Hyperdrive binding: not a plain connection object or a direct host", () => {
-  for (const host of ["127.0.0.1", "localhost", "db.abcdefghijklmnopqrst.supabase.co", "aws-0-eu-central-1.pooler.supabase.com", "x.hyperdrive.local", "A24F1290166C052848E2E0F8FB7F5746.hyperdrive.local", "a24f1290166c052848e2e0f8fb7f5746.hyperdrive.local.evil.example"]) {
-    const c = loadConfig({ MV_ENV: "production", MV_FEATURES: "participation", HYPERDRIVE_PARTICIPATION: binding("participation", { host }) });
-    assert.ok(c.problems.includes("participation_binding_not_hyperdrive"), host);
+  const refused = ["127.0.0.1", "localhost", "db.abcdefghijklmnopqrst.supabase.co", "aws-0-eu-central-1.pooler.supabase.com", "A24F1290166C052848E2E0F8FB7F5746.hyperdrive.local", "a24f1290166c052848e2e0f8fb7f5746.hyperdrive.local.evil.example", "hyperdrive.local", ".hyperdrive.local"];
+  // development: Wrangler's exact local form; staging and production: any
+  // Hyperdrive endpoint (the remote form beyond the suffix is not documented)
+  for (const [env, extra, host] of [
+    ...refused.map((h) => ["development", {}, h]),
+    ["development", {}, "x.hyperdrive.local"],
+    ...refused.map((h) => ["production", {}, h]),
+    ...refused.map((h) => ["staging", STAGING_HOST, h]),
+  ]) {
+    const c = loadConfig({ MV_ENV: env, MV_FEATURES: "participation", HYPERDRIVE_PARTICIPATION: binding("participation", { host }), ...extra }, { host: STAGING_HOST.MV_STAGING_HOST });
+    assert.ok(c.problems.includes("participation_binding_not_hyperdrive"), `${env} ${host}`);
     assert.ok(allOff(c), host);
+  }
+  for (const host of ["x.hyperdrive.local", "0123abcd-ef.hyperdrive.local", HD_HOST]) {
+    const c = loadConfig({ MV_ENV: "production", MV_FEATURES: "participation", HYPERDRIVE_PARTICIPATION: binding("participation", { host }) });
+    assert.equal(c.valid, true, host);
   }
 });
 
@@ -68,24 +80,57 @@ test("production: several features at once", () => {
   assert.deepEqual(FEATURES.filter((f) => featureEnabled(ok, f)), ["participation", "research_analytics"]);
 });
 
-test("a binding must connect as its own module's role", () => {
-  for (const user of ["postgres", "service_role", "anon", "mv_contributions_backend", "mv_participation_owner", "authenticator"]) {
-    const c = loadConfig({
-      MV_ENV: "production",
-      MV_FEATURES: "participation",
-      HYPERDRIVE_PARTICIPATION: binding("participation", { user }),
-    });
-    assert.ok(c.problems.includes("participation_binding_wrong_role"), user);
-    assert.ok(allOff(c), user);
+test("a binding must not name another role, in every environment", () => {
+  for (const env of ["development", "staging", "production"]) {
+    for (const user of ["postgres", "service_role", "anon", "mv_contributions_backend", "mv_participation_owner", "authenticator", "supabase_admin", "postgres.abcdefghijklmnopqrst", "mv_participation_backend.abc"]) {
+      const c = loadConfig(
+        { MV_ENV: env, MV_FEATURES: "participation", HYPERDRIVE_PARTICIPATION: binding("participation", { user }), ...(env === "staging" ? STAGING_HOST : {}) },
+        { host: STAGING_HOST.MV_STAGING_HOST }
+      );
+      assert.ok(c.problems.includes("participation_binding_wrong_role"), `${env} ${user}`);
+      assert.ok(allOff(c), user);
+    }
   }
 });
 
-test("through Supabase's session pooler: <role>.<project ref>, nothing looser", () => {
-  const ok = loadConfig({ MV_ENV: "production", MV_FEATURES: "participation", HYPERDRIVE_PARTICIPATION: binding("participation", { user: "mv_participation_backend.abcdefghijklmnopqrst" }) });
+test("development: the binding carries the real local role, so it must be exactly the module's", () => {
+  const ok = loadConfig({ MV_ENV: "development", MV_FEATURES: "participation", HYPERDRIVE_PARTICIPATION: binding("participation", { user: "mv_participation_backend.abcdefghijklmnopqrst" }) });
   assert.equal(ok.valid, true, ok.problems.join(","));
-  for (const user of ["mv_participation_backend.abc", "mv_participation_backend.ABCDEFGHIJKLMNOPQRST", "mv_participation_backend.abcdefghijklmnopqrst.x", "postgres.abcdefghijklmnopqrst", "mv_contributions_backend.abcdefghijklmnopqrst", "xmv_participation_backend"]) {
-    const c = loadConfig({ MV_ENV: "production", MV_FEATURES: "participation", HYPERDRIVE_PARTICIPATION: binding("participation", { user }) });
-    assert.ok(c.problems.includes("participation_binding_wrong_role"), user);
+  for (const user of ["mv_participation_backend.ABCDEFGHIJKLMNOPQRST", "mv_participation_backend.abcdefghijklmnopqrst.x", "xmv_participation_backend", "a1b2c3d4e5f6", ""]) {
+    const c = loadConfig({ MV_ENV: "development", MV_FEATURES: "participation", HYPERDRIVE_PARTICIPATION: binding("participation", { user }) });
+    assert.equal(c.valid, false, user);
+  }
+});
+
+test("staging and production: the proxy's opaque user is accepted, the database checks the login", () => {
+  // what Hyperdrive hands a deployed Worker: credentials of its own proxy
+  for (const user of ["a1b2c3d4e5f6a7b8", "hd_9f8e7d6c", "user-0123456789abcdef", "xmv_participation_backend", "mv_participation_backend", "mv_participation_backend.abcdefghijklmnopqrst"]) {
+    for (const env of ["staging", "production"]) {
+      const c = loadConfig(
+        { MV_ENV: env, MV_FEATURES: "participation", HYPERDRIVE_PARTICIPATION: binding("participation", { user, host: "0123456789abcdef.hyperdrive.local" }), ...(env === "staging" ? STAGING_HOST : {}) },
+        { host: STAGING_HOST.MV_STAGING_HOST }
+      );
+      assert.equal(c.valid, true, `${env} ${user}: ${c.problems}`);
+      assert.ok(featureEnabled(c, "participation"));
+    }
+  }
+});
+
+test("bindingShape: closed categories, never the value", () => {
+  const cases = [
+    [{ user: "mv_participation_backend", host: HD_HOST }, { user: "module_role", host: "hyperdrive_local_32hex" }],
+    [{ user: "mv_participation_backend.abcdefghijklmnopqrst", host: "x.hyperdrive.local" }, { user: "module_role_pooler", host: "hyperdrive_local_other" }],
+    [{ user: "mv_contributions_backend", host: "db.abcdefghijklmnopqrst.supabase.co" }, { user: "other_module_role", host: "supabase_direct" }],
+    [{ user: "postgres.abcdefghijklmnopqrst", host: "aws-1-eu-central-1.pooler.supabase.com" }, { user: "platform_role", host: "supabase_pooler" }],
+    [{ user: "Zx81-opaque", host: "10.0.0.1" }, { user: "opaque", host: "ip_literal" }],
+    [{ user: "", host: "localhost" }, { user: "empty", host: "localhost" }],
+    [{ host: "example.org" }, { user: "empty", host: "other" }],
+    [null, { user: "empty", host: "empty" }],
+  ];
+  for (const [b, expected] of cases) {
+    const shape = bindingShape(b, "participation");
+    assert.deepEqual(shape, expected, JSON.stringify(b));
+    assert.ok(SHAPES.user.includes(shape.user) && SHAPES.host.includes(shape.host));
   }
 });
 

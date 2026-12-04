@@ -279,8 +279,12 @@ niente cache, niente TLS verso l'origine. Verificato in locale: il percorso del 
 rifiuti. **Da verificare dopo la creazione remota**, prima di accendere un modulo:
 
 - connessione diretta IPv6 oppure session pooler (passo 4);
-- forma dell'host del binding remoto (`<id>.hyperdrive.local`): se differisse, il codice
-  rifiuta il binding (fail-closed) e il controllo va aggiornato;
+- **utente del binding remoto: verificato il 4 dicembre, non è il ruolo di origine** (è
+  del proxy di Hyperdrive). Il ruolo lo verifica il database (`session_user`, migration
+  `20261204150000`); il Worker non lo usa più come identità fuori da development
+  ([guida staging § 12.10](backend-staging-guide.md));
+- forma dell'host del binding remoto: il codice richiede `*.hyperdrive.local` in
+  staging e production, e `binding_shape` ne riporta la categoria al secondo tentativo;
 - latenza di una chiamata (`ping`) da Production;
 - comportamento a configurazione in pausa (progetto Supabase Free in pausa): 503;
 - conteggio delle query nella dashboard di Hyperdrive dopo un numero noto di richieste.

@@ -69,9 +69,11 @@ test("only declared functions, only safe names", async () => {
 
 test("a module can't use another module's binding, or any other role", () => {
   const { Client } = fakeClient();
-  for (const user of ["mv_contributions_backend", "postgres", "service_role", "mv_participation_owner"]) {
+  for (const user of ["mv_contributions_backend", "postgres", "service_role", "mv_participation_owner", "postgres.abcdefghijklmnopqrst", "authenticator"]) {
     assert.throws(() => createModuleDatabase(bindingFor(user), { module: "participation", allow: ["ping"], Client }), /binding of another role/, user);
   }
+  // Hyperdrive's own proxy credentials: opaque, accepted (the database checks the login)
+  assert.ok(createModuleDatabase(bindingFor("a1b2c3d4e5f6a7b8"), { module: "participation", allow: ["ping"], Client }));
   // the session pooler's form of the same role is accepted
   assert.ok(createModuleDatabase(bindingFor("mv_participation_backend.abcdefghijklmnopqrst"), { module: "participation", allow: ["ping"], Client }));
   assert.throws(() => createModuleDatabase(bindingFor("mv_contributions_backend.abcdefghijklmnopqrst"), { module: "participation", Client }), /binding of another role/);

@@ -77,7 +77,10 @@ test("1. migrations apply to a clean database, reproducibly", { skip, timeout: 3
   const first = fingerprint();
   supabaseCli(["db", "reset"]);
   assert.equal(fingerprint(), first, "two clean resets give different schemas, roles or default privileges");
-  for (const s of SCHEMAS) assert.equal(sql(`select ${s}.ping();`).out, "ok");
+  // as postgres: the modules without the identity check yet answer "ok";
+  // participation answers only to its backend login (migration
+  // 20261204150000_participation_identity)
+  for (const s of SCHEMAS) assert.equal(sql(`select ${s}.ping();`).out, s === "participation" ? "wrong_identity" : "ok", s);
   // no module schema or ping in "public", no old "api" schema
   assert.equal(sql(`select count(*) from pg_namespace where nspname = 'api';`).out, "0");
 });

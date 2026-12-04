@@ -23,7 +23,7 @@ const SUB2 = "BBBBBBBBBBBBBBBBBBBBBB";
 const BELOW = { available: false, threshold: 20 };
 
 // a database that answers like participation.poll_state / cast_vote
-function fakeDb({ state = "open", vote = null, castStatus = "accepted", results = BELOW, closesAt = null, found = true, marker = "development", enabled = true } = {}) {
+function fakeDb({ state = "open", vote = null, castStatus = "accepted", results = BELOW, closesAt = null, found = true, marker = "development", enabled = true, identity = true } = {}) {
   const calls = [];
   const envs = [];
   return {
@@ -36,6 +36,8 @@ function fakeDb({ state = "open", vote = null, castStatus = "accepted", results 
         const [env, ...params] = all;
         envs.push(env);
         calls.push({ fn, params });
+        // the login first (session_user), then the marker, then the switch
+        if (!identity) return { status: "wrong_identity" };
         if (!marker) return { status: "environment_missing" };
         if (env !== marker) return { status: "environment_mismatch" };
         if (!enabled) return { status: "suspended" };
@@ -498,4 +500,51 @@ test("diagnostics: 'suspended' only from an answer of the database, never from a
     assert.equal(failed.r.json.error.code, "upstream_unavailable", failure);
     assert.equal(failed.blocked.length, 0, `${failure}: no participation_blocked`);
   }
+});
+
+// ------------------------------------------ the login, checked by PostgreSQL
+test("wrong_identity from the database: 'disabled', nothing else, logged as a code; before 'suspended'", async (t) => {
+  const lines = [];
+  t.mock.method(console, "error", (l) => lines.push(l));
+  for (const [path, method, body] of [["/api/participation/poll", "GET"], ["/api/participation/vote", "POST", { choice: "no", submission: SUB }], ["/api/participation/results", "GET"]]) {
+    lines.length = 0;
+    // switch off too: the identity is what the database reports first
+    const r = await api(path, { method, body, env: STAGING, url: ALIAS, db: fakeDb({ marker: "staging", enabled: false, identity: false }) });
+    assert.equal(r.status, 503, path);
+    assert.equal(r.json.error.code, "disabled");
+    assert.equal(r.headers.get("set-cookie"), null);
+    const blocked = lines.filter((l) => l.includes('"event":"participation_blocked"'));
+    assert.equal(blocked.length, 1);
+    assert.match(blocked[0], /"code":"wrong_identity"/);
+  }
+});
+
+test("staging with Hyperdrive's opaque proxy credentials: valid, the database decides", async (t) => {
+  const lines = [];
+  t.mock.method(console, "log", (l) => lines.push(l));
+  t.mock.method(console, "error", (l) => lines.push(l));
+  const proxy = { connectionString: "postgresql://a1b2c3d4e5f6:dev-proxy-PROXYVALUE@0123456789abcdef.hyperdrive.local:5432/postgres", host: "0123456789abcdef.hyperdrive.local", user: "a1b2c3d4e5f6", database: "postgres" };
+  const db = fakeDb({ marker: "staging", enabled: false });
+  const r = await api("/api/participation/poll", { env: { ...STAGING, HYPERDRIVE_PARTICIPATION: proxy }, url: ALIAS, db });
+  assert.equal(r.status, 503);
+  assert.equal(db.calls.length, 1, "the database was asked");
+  assert.ok(lines.some((l) => /"event":"participation_blocked".*"code":"suspended"/.test(l)));
+  assert.ok(!lines.some((l) => l.includes("config_invalid")));
+  // the shape of the binding, in categories only
+  const shape = JSON.parse(lines.find((l) => l.includes('"event":"binding_shape"')));
+  assert.deepEqual(shape, { level: "info", event: "binding_shape", requestId: shape.requestId, feature: "participation", userShape: "opaque", hostShape: "hyperdrive_local_other" });
+  for (const value of ["a1b2c3d4e5f6", "PROXYVALUE", "0123456789abcdef", "hyperdrive.local", "postgresql"]) assert.ok(!lines.join("\n").includes(value), value);
+});
+
+test("binding_shape: logged on staging and on an invalid configuration, not on a valid production or preview", async (t) => {
+  const lines = [];
+  t.mock.method(console, "log", (l) => lines.push(l));
+  t.mock.method(console, "error", (l) => lines.push(l));
+  const shapes = () => lines.filter((l) => l.includes('"event":"binding_shape"'));
+  await api("/api/participation/poll", { env: { ...ENV, MV_ENV: "production" }, db: fakeDb({ marker: "production" }) });
+  await api("/api/participation/poll", { env: { MV_ENV: "preview" }, url: "https://lab-facciata.mv-duomo.pages.dev" });
+  assert.equal(shapes().length, 0);
+  await api("/api/participation/poll", { env: { ...ENV, MV_ENV: "production", HYPERDRIVE_PARTICIPATION: { ...BINDING, user: "postgres" } } });
+  assert.equal(shapes().length, 1);
+  assert.match(shapes()[0], /"userShape":"platform_role"/);
 });
