@@ -1042,7 +1042,127 @@ integrato, un browser che **non** ha votato):
 | Richieste di terze parti | nessuna: tutte le risorse della pagina vengono dall'alias stesso |
 | Intestazioni | `Content-Security-Policy`, `Referrer-Policy`, `X-Content-Type-Options`, `Cross-Origin-Resource-Policy` presenti. **Da segnalare all'audit privacy:** Cloudflare aggiunge `NEL` e `Report-To` (Network Error Logging verso Cloudflare). Non viene dal nostro codice ed è attivo per impostazione predefinita sulla piattaforma |
 
-**Da verificare a mano** (il pannello non può leggere i cookie `HttpOnly`): § 13.12.
+**Verifiche manuali** (§ 13.12), confermate dall'utente il 4 dicembre:
+- cookie `mv_poll` in Chrome conforme agli attributi previsti;
+- Safari su iPhone: layout, interazione, invio, conferma e riconoscimento del voto alla
+  ricarica funzionano.
+
+**Gruppo 1 completato.**
+
+**Gruppo 2: soglia** (4 dicembre):
+- passi 0–1 (utente): 2 voti sintetici, 0 reali; inseriti come owner fino a 19, tutti
+  sintetici; risultati ancora nascosti;
+- passo 2: ventesimo voto dal pannello del browser integrato («occasioni», un clic):
+  `POST /vote` 200 → «Grazie per aver risposto.»;
+- risultati visibili, con la risposta data marcata «La tua risposta»: permanente 30%,
+  occasioni 30%, no 20%, indeciso 20%, somma 100%, «20 risposte raccolte.»;
+- `GET /results` conferma i conteggi 6/6/4/4 su 20, `available: true`, soglia 20;
+- nessuno storage, nessun cookie leggibile dalla pagina.
+
+Con 20 voti le percentuali sono esatte: i resti maggiori non intervengono, e restano
+coperti dai test unitari.
+
+**Gruppo 2: sondaggio chiuso** (utente: `closed = true`):
+- pagina: titolo «Il sondaggio è chiuso.», form nascosto, pulsante disabilitato;
+  risultati visibili e invariati (30/30/20/20 %, «20 risposte raccolte.», «La tua
+  risposta» sulla scelta del pannello);
+- API: `GET /poll` → `state: closed`; `GET /results` → 6/6/4/4 su 20;
+- un `POST /vote` dal pannello, con una nuova `submission`, è rifiutato: 409
+  `poll_closed`; conteggi invariati, nessuna scrittura.
+
+**Gruppo 2: apertura futura** (utente: `closed = false`, poi `opens_at` a domani):
+- pagina: «Il sondaggio aprirà a breve.», form e pulsante disabilitati, risultati nascosti
+  (anche per questo browser, che aveva votato);
+- API: `GET /poll` → `state: not_open`; `GET /results` → 6/6/4/4 su 20, invariati;
+- un `POST /vote` con una nuova `submission` è rifiutato (409), conteggi invariati,
+  nessuna scrittura.
+
+**Osservazione (non bloccante):** per `not_open` l'API risponde con lo stesso codice del
+sondaggio chiuso (`poll_closed`, «The poll is closed.»;
+`backend/modules/participation/routes.js`). Il caricamento della pagina usa lo stato e
+mostra il testo giusto. Ma se un visitatore avesse la pagina aperta mentre l'apertura
+viene spostata nel futuro e poi votasse, leggerebbe «Il sondaggio è chiuso.» invece di
+«Il sondaggio aprirà a breve.». Correzione possibile: un codice `poll_not_open` distinto
+e il testo corrispondente nella pagina. Da decidere.
+
+**Gruppo 2 completato** (utente): `opens_at = null`, sondaggio di nuovo
+`riaccendere-2026 | false | null | null | 60`.
+**Da correggere prima del lancio** (decisione dell'utente): distinguere `poll_not_open`
+da `poll_closed` nell'API e nella pagina.
+
+Altra osservazione: `GET /results` è pubblico e restituisce i conteggi anche a sondaggio
+non ancora aperto, se superano la soglia. È coerente con il disegno (risultati uguali per
+tutti sopra la soglia); in produzione un sondaggio non ancora aperto non ha voti.
+
+**Gruppo 3** (4 dicembre, nel Chrome dell'utente, cancellando `mv_poll` prima di ogni
+test):
+
+| Test | Esito |
+|---|---|
+| 1. Doppio clic | una sola richiesta, un solo voto |
+| 2. Connessione lenta | indicazione di invio e pulsante disabilitato corretti |
+| 3. Connessione assente e ripristino | errore gestito, scelta conservata, nuovo invio riuscito |
+| 4. Risposta persa dopo la registrazione | primo invio registrato (verificato in SQL), corpo scartato e cookie cancellato; nuovo invio con la stessa `submission` e una risposta diversa → `accepted` con la risposta **originale**; nessuna seconda riga |
+| 5. Deduplicazione tramite cookie | dal pannello, che ha il cookie: nuova `submission` e risposta diversa → `already_voted` con la risposta originale, conteggi invariati; alla ricarica «Hai già espresso la tua opinione.» |
+
+Totale dopo il test 5: 25 voti, tutti sintetici; uno in più del previsto, verificato
+dall'utente con i conteggi in SQL prima del test 6.
+
+| Test | Esito |
+|---|---|
+| 6A. Dieci richieste parallele, `submission` diverse, senza cookie | 10/10 `accepted`, esattamente 10 voti nuovi, latenza media 164 ms |
+| 6B. Dieci richieste parallele, stessa `submission`, senza cookie | 10/10 `accepted` con la stessa risposta (la prima arrivata), un solo voto nuovo, latenza media 332 ms |
+| Connessioni durante il test | 5 connessioni `mv_participation_backend` (il limite di Hyperdrive), tutte TLS 1.3 |
+| Database dopo il test 6 | 36 voti, 36 sintetici, 0 reali |
+
+**Test 7: saturazione del limite di scrittura** (limite abbassato a 5 dall'utente). Dieci
+richieste parallele all'inizio di un minuto: **7 accettate** invece di 5. Il database lo
+conferma: 43 voti (36 + 7), 0 reali; `vote_rate` per minuto `13:32=10, 13:34=1,
+13:39=7`.
+
+**Difetto confermato.** Il limite veniva applicato in tre passi (lettura del contatore,
+scrittura del voto, aumento del contatore). Le transazioni concorrenti leggevano tutte lo
+stesso conteggio prima che una di loro lo aumentasse. Il test locale P9 era sequenziale e
+non poteva vederlo.
+
+**Correzione: migration 7** `20261204180000_participation_rate_atomic.sql`, preparata e
+applicata solo in locale.
+- Per un nuovo votante il voto viene scritto prima.
+- Poi **una sola istruzione** prende un posto nel contatore del minuto, e solo sotto il
+  limite: `insert … on conflict (poll_id, minute) do update set votes = votes + 1 where
+  votes < max_votes_per_minute`. La riga in conflitto viene bloccata e la condizione
+  valutata sull'ultima versione confermata, quindi i votanti concorrenti prendono i posti
+  uno alla volta.
+- Senza posto, il voto appena scritto viene cancellato nella stessa transazione e la
+  risposta è `rate_limited`.
+- Un duplicato non consuma mai un posto: la copia concorrente della stessa chiave aspetta
+  sull'indice unico e diventa duplicato.
+- Firma, ordine dei primi controlli (login, marcatore, interruttore), risposte, owner,
+  privilegi, SECURITY DEFINER e `search_path` sono invariati (catalogo confrontato prima e
+  dopo).
+
+**Test nuovi** (`tests/local/participation-db.test.js`):
+
+| Test | Cosa verifica |
+|---|---|
+| C1 | 5 round da 30 voti, 6 alla volta (il pool), limite 5: per ogni minuto mai oltre il limite; righe = accettati = contatore. **Fallisce** con la funzione precedente (6 voti in un minuto con limite 5), passa con la migration 7, anche ripetuto 3 volte (15 round) |
+| C2 | la stessa chiave 12 volte in parallelo con limite 5: un `accepted`, 11 `duplicate`, una riga, contatore 1 |
+| C3 | al limite, un votante nuovo è rifiutato e non lascia righe; chi ha già votato riceve la sua risposta (`duplicate`), mai `rate_limited` |
+
+**Sequenza remota proposta (da autorizzare):**
+
+1. Ripristino del limite a 60 sullo staging (§ 13.13, test 7.5), se non già fatto.
+2. `scripts/remote/migrate.sh staging --check`: in sospeso solo
+   `20261204180000_participation_rate_atomic.sql`.
+3. `scripts/remote/migrate.sh staging --apply`. Non serve alcun deploy: il codice del
+   Worker non cambia.
+4. Ripetizione del test 7: limite a 5, dieci richieste parallele all'inizio di un minuto.
+   Attesi esattamente 5 `accepted` e 5 `rate_limited` (429, `Retry-After: 60`); `vote_rate`
+   di quel minuto = 5. Poi il messaggio nell'interfaccia nello stesso minuto e il
+   ripristino a 60.
+
+Rollback: una nuova migration che ripristina la funzione precedente. Non è mai urgente:
+la correzione rende il limite solo più stretto.
 
 ### 13.12 Verifiche manuali del gruppo 1
 
@@ -1197,7 +1317,7 @@ Atteso:
 5. Ripristino del § 13.3, poi la fotografia di nuovo: `0 | 0 | 0 | 0 | 0` e il sondaggio
    come all'inizio.
 
-## Requisiti obbligatori prima del lancio pubblico (invariati)
+## Requisiti obbligatori prima del lancio pubblico
 
 | # | Requisito | Stato |
 |---|---|---|
@@ -1210,4 +1330,5 @@ Atteso:
 | 7 | Produzione: migration con `migrate.sh` esteso a production, password con `\password`, Hyperdrive caching off e limite 5, pepper, marcatore `production` | da fare |
 | 8 | Produzione: `nodejs_compat` (dashboard o `wrangler.toml` sul branch) | da fare |
 | 9 | Monitoraggio delle quote Workers e Hyperdrive | da definire |
-| 10 | Collaudo completo sullo staging, desktop e telefono | dopo lo staging |
+| 10 | Collaudo completo sullo staging, desktop e telefono | in corso (fase 2, § 13.11) |
+| 11 | API: codice `poll_not_open` distinto da `poll_closed`, con il testo «Il sondaggio aprirà a breve.» nella pagina (collaudo staging, gruppo 2) | da fare |

@@ -734,3 +734,55 @@ test("I7. the migration: privileges, owners, definer flags and search_path uncha
   // applied once, tracked
   assert.equal(sql("select count(*) from supabase_migrations.schema_migrations where version = '20261204150000';").out, "1");
 });
+
+// ------------------------------------------- the write cap under concurrency
+// (migration 20261204180000_participation_rate_atomic). Found in staging on
+// 4 December: ten parallel votes with max_votes_per_minute = 5 let 7 through,
+// because the count was read, then the vote written, then the counter
+// raised, in three steps. The cap must hold with the pool's full parallelism.
+const capBuckets = (id) =>
+  sql(`select coalesce(string_agg(votes::text, ',' order by minute), '') from participation.vote_rate where poll_id = '${id}';`).out.split(",").filter(Boolean).map(Number);
+
+test("C1. write cap under concurrency: never more than max_votes_per_minute per minute, nothing written beyond it", { skip, timeout: 240000 }, async () => {
+  for (let round = 0; round < 5; round++) {
+    const id = newPoll(`mv-test-cap-race-${round}`, { cap: 5 });
+    const tasks = Array.from({ length: 30 }, (_, i) => () => db().call("cast_vote", [id, CHOICES[i % 4], key()]));
+    const done = await pooled(tasks, 6);
+    assert.ok(done.every((d) => d.status === "fulfilled"), "no refusal within the pool's size");
+    const statuses = done.map((d) => d.value.status);
+    const accepted = statuses.filter((s) => s === "accepted").length;
+    assert.ok(statuses.every((s) => s === "accepted" || s === "rate_limited"), statuses.join(","));
+    const buckets = capBuckets(id);
+    // a round may straddle a minute: each minute on its own respects the cap
+    assert.ok(buckets.every((n) => n <= 5), `round ${round}: per-minute counts ${buckets} exceed the cap`);
+    assert.equal(Number(rows(id)), accepted, `round ${round}: rows = accepted`);
+    assert.equal(buckets.reduce((a, b) => a + b, 0), accepted, `round ${round}: counter = accepted`);
+    assert.ok(accepted >= 5 && accepted <= 5 * buckets.length, `round ${round}: ${accepted} accepted in ${buckets.length} minute(s)`);
+  }
+});
+
+test("C2. same key in parallel under a cap: one vote, the others duplicates, the counter raised once", { skip, timeout: 120000 }, async () => {
+  const id = newPoll("mv-test-cap-samekey", { cap: 5 });
+  const k = key();
+  const done = await pooled(Array.from({ length: 12 }, (_, i) => () => db().call("cast_vote", [id, CHOICES[i % 4], k])), 6);
+  const statuses = done.map((d) => d.value.status);
+  assert.equal(statuses.filter((s) => s === "accepted").length, 1, statuses.join(","));
+  assert.equal(statuses.filter((s) => s === "duplicate").length, 11, statuses.join(","));
+  assert.equal(rows(id), "1");
+  assert.deepEqual(capBuckets(id), [1]);
+});
+
+test("C3. at the cap: a new voter is refused and leaves no row; a voter already counted still gets their answer", { skip }, async () => {
+  const id = newPoll("mv-test-cap-full", { cap: 3 });
+  const keys = [key(), key(), key()];
+  for (const k of keys) assert.equal((await db().call("cast_vote", [id, "no", k])).status, "accepted");
+  const refused = await db().call("cast_vote", [id, "occasioni", key()]);
+  assert.equal(refused.status, "rate_limited");
+  assert.equal(rows(id), "3");
+  assert.deepEqual(capBuckets(id), [3]);
+  // a retry of a counted vote is answered, writes nothing, is never rate limited
+  const again = await db().call("cast_vote", [id, "indeciso", keys[0]]);
+  assert.equal(again.status, "duplicate");
+  assert.equal(again.vote, "no");
+  assert.equal(rows(id), "3");
+});

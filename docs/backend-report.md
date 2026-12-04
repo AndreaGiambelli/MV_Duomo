@@ -1,5 +1,25 @@
 # Backend — report
 
+## Limite di scrittura non atomico: trovato nello staging, corretto in locale (4 dicembre 2026)
+
+**Collaudo, gruppo 3:**
+- test 1–6 superati: doppio clic, rete lenta e assente, risposta persa con la stessa
+  `submission`, deduplicazione tramite cookie, 10 voti paralleli (+10), 10 copie dello
+  stesso invio (+1);
+- 5 connessioni TLS 1.3.
+
+**Test 7:** con il limite a 5 ne sono passati 7 (`vote_rate 13:39=7`). Il controllo era in
+tre passi non atomici.
+
+**Correzione:** migration 7 `20261204180000_participation_rate_atomic.sql`. Il posto nel
+minuto si prende con un solo upsert condizionato; senza posto, il voto viene cancellato
+nella stessa transazione.
+
+**Test nuovi:** C1–C3, concorrenti. C1 fallisce con la funzione precedente e passa con la
+nuova.
+
+**Stato:** solo locale. Migration non applicata allo staging, nessun push.
+
 ## Fase 2: primo voto remoto riuscito (4 dicembre 2026)
 
 - **Deployment** `396e8415` (`7dfcda2`): `MV_POLL_MODE` arriva al build da
