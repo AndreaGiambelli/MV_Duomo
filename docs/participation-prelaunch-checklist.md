@@ -13,7 +13,7 @@ obbligatori»): nessun requisito di quell'elenco è stato tolto.
 | # | Requisito | Origine | Stato | Note |
 |---|---|---|---|---|
 | B1 | Collaudo completo in staging, desktop e telefono | elenco originale (10) | **fatto** il 4 dicembre | 5 gruppi superati |
-| B2 | Distinguere `poll_not_open` da `poll_closed` (API e testo della pagina) | collaudo, gruppo 2 | da fare | piccola modifica a `routes.js`, `participation-service.js`, `participation.js` e ai test |
+| B2 | Distinguere `poll_not_open` da `poll_closed` (API e testo della pagina) | collaudo, gruppo 2 | **preparato in locale** il 4 dicembre | API `409 poll_not_open`; pagina «Il sondaggio aprirà a breve.»; test unitari e browser B8 (pagina aperta, poi stato cambiato); da pubblicare e provare in staging |
 | B3 | Turnstile: configurazione, prova, valutazione privacy, **o** decisione motivata di non usarlo | elenco originale (2) | predisposto lato server, spento | serve la tua decisione; se attivo, nuova chiave e prova in staging |
 | B4 | Rate limiting al bordo su `/api/participation/*` | elenco originale (3) | da fare | richiede la decisione sulla zona Cloudflare (dominio); il limite nel database è già atomico |
 | B5 | Testi definitivi | elenco originale (4) | approvati con le modifiche del 4 dicembre | conferma finale, anche del nuovo testo di B2 |
@@ -36,28 +36,24 @@ obbligatori»): nessun requisito di quell'elenco è stato tolto.
 | F5 | Allineare Wrangler locale (4.170) e Cloudflare (3.114.17) | oggi entrambi verificati; Wrangler 3 è segnalato come vecchio |
 | F6 | Controllo d'identità per `contributions.ping()` e `research_analytics.ping()` | obbligatorio alla prima migration applicativa di quei moduli, non prima |
 
-## 3. Piano della prossima fase del backend
+## 3. Roadmap decisa (4 dicembre 2026)
 
-In ordine, ogni passo con autorizzazione separata:
+Ordine scelto dall'utente. Nessuna configurazione di produzione prima del punto 6.
+Tutti i requisiti di questa checklist restano validi.
 
-1. **Pubblicare i commit locali** di `duomo-2026`: la migration 7 è già sullo staging ma
-   non su `origin`. Il deploy che ne risulta cambia solo la documentazione e i test: il
-   codice del Worker resta quello di `7dfcda2`.
-2. **B2** (`poll_not_open`): modifica locale con test, poi push e verifica in staging
-   (`--enable` breve, stato «non ancora aperto», `--disable`, pulizia).
-3. **Decisioni:** B3 (Turnstile) e B4 (rate limiting al bordo, dominio). Determinano se
-   servono altre modifiche al codice.
-4. **B6–B8:** audit, backup, retention pianificata. Sono documenti e procedure, pochi
-   cambiamenti al codice.
-5. **Produzione (B9–B12):**
-   - progetto e Hyperdrive di produzione;
-   - `migrate.sh` esteso a production, con le stesse protezioni (identità del
-     bersaglio, conferma, verify-full);
-   - configurazione di produzione versionata;
-   - prova di connettività con il sondaggio spento.
+1. **Consolidamento di Participation e correzione B2.** Push dei commit del collaudo
+   fatto (`5909421`, deployment `f1c81843`); B2 preparato in locale (codice
+   `poll_not_open`, test B8).
+2. **Contributions: implementazione e collaudo.** Prima una proposta architetturale da
+   discutere ([backend-contributions-proposal.md](backend-contributions-proposal.md)),
+   nessuna implementazione prima della decisione.
+3. **Research Analytics: implementazione e collaudo.**
+4. **Dashboard amministrativa.**
+5. **Hardening trasversale dei tre moduli:** Turnstile (B3), rate limiting al bordo (B4),
+   privacy e audit (B6), backup (B7), retention automatica (B8), monitoraggio (B11).
+6. **Configurazione e collaudo di produzione** (B9, B10, B12).
+7. **Pubblicazione.**
 
-   L'attivazione pubblica è una decisione a parte.
-6. **Contributions** (non prima di aver chiuso 1–5, salvo tua diversa decisione): privacy
-   by design, poi schema e migration con la checklist di
-   [backend-lessons.md](backend-lessons.md) § 7, poi collaudo in staging con lo stesso
-   metodo.
+Ogni passo con effetti remoti richiede un'autorizzazione separata. Ogni modulo nuovo
+segue la checklist di [backend-lessons.md](backend-lessons.md) § 7 e lo stesso metodo di
+collaudo in staging.

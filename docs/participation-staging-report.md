@@ -92,7 +92,7 @@ Dati di collaudo: al massimo 98 voti, **tutti sintetici** (classificazione del d
 | ruoli `ping` di Contributions e Research Analytics senza controllo d'identità | moduli futuri | alla loro prima migration applicativa |
 | anteprime vecchie di `duomo-2026` | Pages | non raggiungono il database (controllo dell'host); eliminazione facoltativa |
 | `fix/svg-rendering-compatibility`, `lab-facciata` | branch | non vanno fusi con `duomo-2026` senza rimuovere la configurazione di staging (il build lo rifiuterebbe) |
-| 4 commit locali non pubblicati | repository | push consigliato: la migration 7 è già sullo staging ma non su `origin` |
+| commit del collaudo | repository | pubblicati il 4 dicembre (`5909421`) |
 
 ## 7. Cosa non è stato collaudato
 
@@ -104,5 +104,6 @@ Dati di collaudo: al massimo 98 voti, **tutti sintetici** (classificazione del d
 
 ## 8. Prossima fase
 
-Piano in [participation-prelaunch-checklist.md](participation-prelaunch-checklist.md)
-§ 3.
+Roadmap decisa il 4 dicembre: [participation-prelaunch-checklist.md](participation-prelaunch-checklist.md)
+§ 3. Prima il consolidamento di Participation (B2), poi Contributions, Research
+Analytics, dashboard amministrativa, hardening, produzione, pubblicazione.
