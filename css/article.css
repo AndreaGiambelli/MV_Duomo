@@ -268,22 +268,15 @@ body[data-backdrop="blur"] .backdrop {
 }
 
 /* the austerity of 1973: the year's signs all there but switched off --
-   grey, dim, no glow or flicker -- over the empty street, no crowd or cars */
-/* the switch-off itself: a short fade, not a cut */
-#Logos {
-  transition: filter 0.9s ease;
-}
-
-body.facade-off #Logos {
-  /* sRGB, or brightness() on an SVG element works in linear light and
-     leaves the white tubes looking half lit */
-  color-interpolation-filters: sRGB;
-  filter: grayscale(1) brightness(0.22);
-}
-
+   grey, dim, no glow or flicker -- over the empty street, no crowd or cars.
+   The switch-off itself, grey and dim (grayscale 1, brightness 0.22) in a
+   0.9 s fade, is an SVG filter on #Logos animated by js/article.js
+   (setFacadeDim): a CSS filter on an element inside the SVG isn't drawn by
+   WebKit. Glow and dimming are inline SVG filters (js/duomoLights.js),
+   hence !important to switch them off here. */
 body.facade-off #Logos .glow-unit,
 body.facade-off #Logos .unlit {
-  filter: none;
+  filter: none !important;
   animation: none;
 }
 
@@ -1321,11 +1314,7 @@ body.show-dock .dock {
   overflow: visible;
 }
 
-.logo-figure .glow-unit {
-  filter: drop-shadow(0 0 0.4px var(--glow-color, #fff))
-    drop-shadow(0 0 3px color-mix(in srgb, var(--glow-color, #fff) 75%, transparent))
-    drop-shadow(0 0 8px color-mix(in srgb, var(--glow-color, #fff) 45%, transparent));
-}
+/* its glow (3 layers) is an SVG filter: js/duomoLights.js, GLOW_LAYERS.figure */
 
 /* ---------- full-bleed bands (logo wall, gallery) ---------- */
 
@@ -1427,14 +1416,14 @@ body.show-dock .dock {
   fill: color-mix(in srgb, var(--c) 7%, transparent);
   stroke: var(--c);
   stroke-width: 2.5;
-  filter: drop-shadow(0 0 2px var(--c)) drop-shadow(0 0 9px var(--c));
+  /* glow: an SVG filter set by js/article.js (TREEMAP_GLOW.tube) */
 }
 
 .tm-cat rect.tm-leaf {
   fill: color-mix(in srgb, var(--lc) 16%, transparent);
   stroke: var(--lc);
   stroke-width: 1.5;
-  filter: drop-shadow(0 0 1px var(--lc)) drop-shadow(0 0 4px var(--lc));
+  /* glow: an SVG filter set by js/article.js (TREEMAP_GLOW.leaf) */
   transition: fill 0.15s ease;
 }
 
@@ -1468,7 +1457,7 @@ body.show-dock .dock {
 .tm-cat .tm-name {
   font-family: var(--f-display);
   font-size: 26px;
-  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--c) 70%, transparent));
+  /* glow: an SVG filter set by js/article.js (TREEMAP_GLOW.name) */
 }
 
 @media (max-width: 600px) {

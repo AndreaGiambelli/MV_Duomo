@@ -248,3 +248,8 @@ Non c'è ancora: il browser la chiede da solo e riceve un 404. Verrà fornita da
   Byte trasferiti, richieste e tempi. `npm install` in `render/` la prima volta.
 - **`render/compare-facade.mjs`** e **`scripts/diff-screenshots.py`:** il confronto visivo
   della facciata.
+- **`render/compare-article.mjs <url> <before|after> <cartella>`:** screenshot delle parti
+  luminose dell'articolo (desktop e telefono) e tempi di fotogramma (scroll, cambi d'anno
+  rapidi, spegnimenti del 1973 interrotti), per confrontare due build con
+  `scripts/diff-screenshots.py`. Perché bagliori e spegnimenti sono filtri SVG:
+  [rendering-svg-webkit.md](rendering-svg-webkit.md).

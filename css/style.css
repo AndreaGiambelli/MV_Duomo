@@ -273,42 +273,13 @@ body {
   transition: opacity 0.35s ease;
 }
 
-/* Scoped to #Logos only -- the main facade. The logo wall below clones
-   these same glow-unit elements by the hundred, and the round timeline
-   draws hundreds of its own arcs; giving every one of those the full
-   4-layer color-mix() glow measurably slowed the page down (~37ms per
-   forced style recalc), so they get the cheaper rule further down
-   instead. Full glow stays here since the facade only ever shows a
-   handful of signs lit at once. */
-#Logos .glow-unit {
-  /* innermost layer stays small and fully opaque so the sign's actual
-     outline reads crisp; the outer layers reach further out (up to 5px)
-     but fade toward transparent, so the extra spatial glow sits behind
-     the artwork as a soft halo instead of blurring it into a blob. */
-  filter: drop-shadow(0 0 0.2px var(--glow-color, #fff))
-    drop-shadow(0 0 1.5px color-mix(in srgb, var(--glow-color, #fff) 75%, transparent))
-    drop-shadow(0 0 3.5px color-mix(in srgb, var(--glow-color, #fff) 50%, transparent))
-    drop-shadow(0 0 7px color-mix(in srgb, var(--glow-color, #fff) 28%, transparent));
-}
-
-/* Signs in duomoLights.js's NO_GLOW_LOGOS aren't self-illuminated (painted
-   or printed, lit only by the street), so on the facade they sit at a lower
-   exposure than the glowing neon around them. Facade only -- the logo wall
-   is a catalog, where every sign stays at full brightness. */
-#Logos .unlit {
-  filter: brightness(0.55) saturate(0.85);
-}
-
-/* Cheap 2-layer glow (no color-mix, half the drop-shadow layers) for the
-   two high-count views: #logo-wall-grid's ~120 tiles (thousands of cloned
-   paths) and the round timeline's ~270 arcs. Visibly still glows, just
-   far less expensive to paint at this volume. */
-#logo-wall-grid .glow-unit,
-.timeBand,
-.timeBand__overlay {
-  filter: drop-shadow(0 0 1px var(--glow-color, #fff))
-    drop-shadow(0 0 3px var(--glow-color, #fff));
-}
+/* The signs' glow (4 layers on the facade, 2 on the logo wall and the
+   round timeline, 3 on the figures between chapters) and the dimming of
+   the painted signs (brightness 0.55, saturation 0.85, facade only) are SVG
+   filters, set once per element by js/duomoLights.js (GLOW_LAYERS,
+   glowFilterUrl, unlitFilterUrl): CSS filter functions on elements inside
+   an SVG are not drawn by WebKit (Safari, every browser on iPhone). No
+   filter rule for them here, on purpose. */
 
 /* .flicker-unit: the same flicker without any glow (the blurred title
    signs in the storyboard intro) */
