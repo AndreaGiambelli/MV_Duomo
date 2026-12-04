@@ -167,13 +167,17 @@ def deployment_guard():
 
 
 def poll_mode():
+    """The poll page's mode. On Cloudflare Pages, live only on the staging
+    branch: production, lab-facciata, any other or unknown branch refuse the
+    build (fail-closed and visible, rather than a page quietly switched on).
+    Locally, live is allowed (npm run poll:dev)."""
     mode = os.environ.get("MV_POLL_MODE", "")
     if mode not in POLL_MODES:
         sys.exit(f"MV_POLL_MODE: unknown value {mode!r} (allowed: live, or unset)")
     if mode == "live" and os.environ.get("CF_PAGES") == "1":
         branch = os.environ.get("CF_PAGES_BRANCH", "")
-        if branch in ("", "production"):
-            sys.exit("MV_POLL_MODE=live is refused on the production branch (or an unknown one)")
+        if branch != STAGING_BRANCH:
+            sys.exit(f"MV_POLL_MODE=live is refused on {branch or 'an unknown branch'}: only {STAGING_BRANCH} (staging) may build the live poll")
     return mode
 
 

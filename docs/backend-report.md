@@ -1,5 +1,28 @@
 # Backend — report
 
+## Commit C: pagina live solo per lo staging (4 dicembre 2026)
+
+Commit locale, non pushato. Nessun deployment, `--enable`, voto o scrittura remota.
+
+- **Configurazione:** `MV_POLL_MODE = "live"` in `[env.preview.vars]`, l'unica
+  occorrenza nel file.
+- **Build:** su Pages `build.py` accetta `live` solo da `duomo-2026`. Production,
+  `lab-facciata`, `master` e i branch derivati falliscono il build.
+- **Host Hyperdrive:** controllo invariato sul suffisso `*.hyperdrive.local`.
+- **Incertezza:** non è documentato che Pages passi al build le variabili di
+  `wrangler.toml`. La prova è la riga `poll: live (real API)` nel log; se manca, la
+  pagina resta spenta. Il fallback in dashboard è documentato e non applicato
+  ([guida § 13.2](backend-staging-guide.md)).
+- **Piano della fase 2 esteso** (guida § 13.3–13.10):
+  - fotografia iniziale e ripristino esatto, solo su dati sintetici;
+  - cookie e storage;
+  - doppio clic, richieste lente, interruzioni e risposta persa;
+  - Safari/iPhone;
+  - retention completa;
+  - kill switch a pagina aperta;
+  - `pg_stat_activity` / `pg_stat_ssl`;
+  - concorrenza moderata dietro Access.
+
 ## Fase 1 superata: lo staging risponde attraverso Hyperdrive (4 dicembre 2026)
 
 Commit B `ee33459` pubblicato (deployment `409d9ea7`) dopo la migration 6 sullo staging.

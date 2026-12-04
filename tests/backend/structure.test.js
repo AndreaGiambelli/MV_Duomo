@@ -117,8 +117,9 @@ test("wrangler.toml: one date, nodejs_compat; Preview = staging (Participation o
   assert.equal((preview.match(/\[\[env\.preview\.hyperdrive\]\]/g) || []).length, 1);
   assert.match(preview, /\[\[env\.preview\.hyperdrive\]\]\s*\nbinding = "HYPERDRIVE_PARTICIPATION"\s*\nid = "efc349d680624a40a7ea451c03789e20"/);
   assert.ok(!/localConnectionString|HYPERDRIVE_CONTRIBUTIONS|HYPERDRIVE_RESEARCH_ANALYTICS/.test(preview));
-  assert.match(preview, /\[env\.preview\.vars\]\s*\nMV_ENV = "staging"\s*\nMV_FEATURES = "participation"\s*\nMV_STAGING_HOST = "duomo-2026\.mv-duomo\.pages\.dev"\s*$/);
-  assert.ok(!/MV_POLL_MODE/.test(code), "the poll page is not switched on here");
+  assert.match(preview, /\[env\.preview\.vars\]\s*\nMV_ENV = "staging"\s*\nMV_FEATURES = "participation"\s*\nMV_STAGING_HOST = "duomo-2026\.mv-duomo\.pages\.dev"\s*\nMV_POLL_MODE = "live"\s*$/);
+  // the live page: only in Preview (staging), never at the top level or in Production
+  assert.equal((code.match(/MV_POLL_MODE/g) || []).length, 1);
   // Production: no binding, no feature, its own MV_ENV
   const production = code.slice(code.indexOf("[env.production]"));
   assert.match(production, /^\[env\.production\]\s*\nhyperdrive = \[\]/);

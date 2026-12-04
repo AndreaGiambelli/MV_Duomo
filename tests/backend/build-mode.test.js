@@ -61,9 +61,14 @@ test("MV_POLL_MODE=live: live locally and on a preview branch, with its own asse
   }
 });
 
-test("the production build can't turn the poll live, nor can an unknown branch or value", () => {
+test("only duomo-2026 can build the live poll on Pages: not production, lab-facciata or any other branch", () => {
   for (const vars of [
     { MV_POLL_MODE: "live", CF_PAGES: "1", CF_PAGES_BRANCH: "production" },
+    { MV_POLL_MODE: "live", CF_PAGES: "1", CF_PAGES_BRANCH: "lab-facciata" },
+    { MV_POLL_MODE: "live", CF_PAGES: "1", CF_PAGES_BRANCH: "master" },
+    { MV_POLL_MODE: "live", CF_PAGES: "1", CF_PAGES_BRANCH: "duomo-2026-test" },
+    { MV_POLL_MODE: "live", CF_PAGES: "1", CF_PAGES_BRANCH: "feature/from-duomo-2026" },
+    { MV_POLL_MODE: "live", CF_PAGES: "1", CF_PAGES_BRANCH: "Duomo-2026" },
     { MV_POLL_MODE: "live", CF_PAGES: "1" },
     { MV_POLL_MODE: "live", CF_PAGES: "1", CF_PAGES_BRANCH: "" },
     { MV_POLL_MODE: "demo" },
@@ -127,4 +132,19 @@ test("what counts as the staging configuration", () => {
   const commented = PLAIN_TOML.replace("[env.preview]\nhyperdrive = []", '[env.preview]\nhyperdrive = []\n# id = "efc349d680624a40a7ea451c03789e20"');
   assert.notEqual(commented, PLAIN_TOML);
   assert.equal(build({ CF_PAGES: "1", CF_PAGES_BRANCH: "lab-facciata" }, { toml: commented }).status, 0);
+});
+
+test("the committed wrangler.toml asks for the live page only in Preview, and the staging build honours it", () => {
+  // what Pages would pass to the build if it exposes the file's variables
+  const live = /^MV_POLL_MODE = "(\w+)"$/m.exec(STAGING_TOML.slice(STAGING_TOML.indexOf("[env.preview.vars]"), STAGING_TOML.indexOf("[env.production]")));
+  assert.ok(live && live[1] === "live");
+  const b = build({ CF_PAGES: "1", CF_PAGES_BRANCH: "duomo-2026", MV_POLL_MODE: live[1] });
+  assert.equal(b.status, 0, b.out);
+  assert.equal(b.mode, "live");
+  assert.match(b.out, /poll: live \(real API\)/, "the line to look for in Cloudflare's build log");
+  // and if Pages does not pass it: the page stays off (auto), nothing breaks
+  const none = build({ CF_PAGES: "1", CF_PAGES_BRANCH: "duomo-2026" });
+  assert.equal(none.status, 0, none.out);
+  assert.equal(none.mode, "auto");
+  assert.ok(!/poll: live/.test(none.out));
 });

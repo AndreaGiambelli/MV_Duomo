@@ -773,7 +773,7 @@ Inoltre: le anteprime già pubblicate di `lab-facciata` restano come sono (codic
 precedente, nessun binding). L'alias `duomo-2026` punta sempre all'ultimo deployment:
 un deployment fallito non lo sposta.
 
-## 13. Fase 2: sondaggio attivo nello staging (piano, da approvare)
+## 13. Fase 2: sondaggio attivo nello staging (piano approvato; commit C locale)
 
 Obiettivo: il sondaggio funziona da capo a fondo sull'anteprima `duomo-2026`, dietro
 Access, con dati **solo sintetici**. Ogni passo con effetti remoti richiede la tua
@@ -789,119 +789,219 @@ autorizzazione esplicita; quelli marcati «tu» li esegui tu. Produzione esclusa
 | | nessun log persistente (solo Real-time logs durante i test) |
 | | Turnstile spento (`PARTICIPATION_BOT_CHECK` assente = `off`): resta un requisito pre-lancio |
 
-### 13.2 Commit C: la pagina in modalità live (locale, poi push)
+### 13.2 Commit C: la pagina in modalità live (preparato in locale)
 
-- `MV_POLL_MODE = "live"` in `[env.preview.vars]` di `wrangler.toml`, così la modalità è
-  versionata e passa da un commit. Va però verificato che Pages passi a `build.py` le
-  variabili di `wrangler.toml`: la documentazione dice che le variabili sono disponibili
-  «at build time and at runtime», ma non lo conferma per quelle del file.
-  - **Prova:** il log del build deve contenere `poll: live (real API)`.
-  - **Se manca:** il build esce in `auto` e la pagina resta spenta (fail-closed). In quel
-    caso la variabile di build va in dashboard, *Preview*. Vale per tutte le anteprime,
-    ma il `build.py` di `lab-facciata` la ignora; quello di `duomo-2026` e dei branch
-    derivati è comunque fermato dal controllo del branch.
-- In `build.py`, `live` su Pages solo da `duomo-2026` (oggi è rifiutato solo su
-  `production` e sul branch vuoto), con il test relativo.
-- Aggiornamento del test di struttura (oggi vieta `MV_POLL_MODE` in `wrangler.toml`) e
-  del test di build.
-- **Effetto dopo il push, con l'interruttore ancora spento:** la pagina mostra il
-  sondaggio, ma l'API risponde 503 e il form dice «non disponibile». Nessun voto
-  possibile. Questo stato è la prova intermedia.
+- `wrangler.toml`, `[env.preview.vars]`: `MV_POLL_MODE = "live"`. È l'unica occorrenza:
+  nessuna al livello principale né in Production (test di struttura).
+- `scripts/build.py`: su Pages `live` è accettato **solo** con `CF_PAGES_BRANCH` esattamente
+  `duomo-2026`. Su `production`, `lab-facciata`, `master`, branch derivati
+  (`duomo-2026-test`, `feature/from-duomo-2026`, `Duomo-2026`), branch vuoto o assente il
+  build **fallisce**: rifiuto fail-closed e visibile, invece di una pagina accesa in
+  silenzio. In locale `live` resta possibile (`npm run poll:dev`).
+- Il controllo del branch per la configurazione di staging (§ 12.3) resta invariato e
+  indipendente.
+- Nessuna modifica grafica o di testo: `js/participation-config.js` resta `auto` nel
+  repository; il build riscrive solo la copia in `dist/`.
+- Verificato: Wrangler 3.114.17 e 4.170.0 leggono `MV_POLL_MODE` e il solo binding di
+  Participation in Preview; un build simulato di Pages su `duomo-2026` con la variabile
+  produce `mode: "live"` e la riga `poll: live (real API)`; senza la variabile produce
+  `auto` senza errori.
+- Controllo dell'host Hyperdrive: **invariato** sul suffisso `*.hyperdrive.local` (scelta
+  del 4 dicembre: non dipendere dalla forma a 32 esadecimali osservata ma non
+  documentata; l'identità la verifica PostgreSQL).
 
-### 13.3 Sequenza
+**Da verificare al deploy: Pages passa al build le variabili di `wrangler.toml`?** La
+documentazione dice che le variabili sono disponibili «at build time and at runtime», ma
+non lo conferma per quelle definite nel file.
+
+- **Prova:** nel log del build di Cloudflare deve comparire `poll: live (real API)`.
+- **Se non compare:** il build riesce in `auto` e la pagina resta spenta. Nessun danno,
+  ma la fase 2 si ferma lì.
+- **Fallback, documentato e non applicato:** variabile di build `MV_POLL_MODE=live` in
+  dashboard, *Settings → Variables and Secrets → Preview*. Conseguenze da accettare prima:
+  - vale per **tutte** le anteprime (Pages non ha variabili per branch);
+  - il `build.py` attuale di `lab-facciata` non conosce `MV_POLL_MODE` e la ignora;
+  - un branch che abbia il `build.py` nuovo e non sia `duomo-2026` vedrebbe il build
+    **fallire** (il rifiuto qui sopra). È voluto, ma rende il fallback incompatibile con
+    anteprime di altri branch aggiornati;
+  - con `wrangler.toml` presente, la dashboard potrebbe mostrare le variabili Preview
+    come sola lettura: in quel caso il fallback non è applicabile e la variabile resta
+    nel file.
+- **Alternativa possibile, non implementata:** far leggere a `build.py` il valore
+  direttamente da `[env.preview.vars]` del file quando gira su `duomo-2026`. Sarebbe
+  deterministica, ma è un meccanismo in più: da valutare solo se la prova fallisce.
+
+### 13.3 Stato iniziale e ripristino, prima di ogni prova amministrativa
+
+**Fotografia dello stato iniziale** (editor SQL di staging, sola lettura), da salvare
+prima delle prove:
+
+```sql
+select id, closed, opens_at, closes_at, max_votes_per_minute, array_to_string(choices, ',') as choices from participation.polls order by id;
+```
+
+```sql
+select environment, operations_enabled from participation.settings;
+```
+
+```sql
+select (select count(*) from participation.votes) as votes, (select count(*) from participation.votes where not synthetic) as real_votes, (select count(*) from participation.vote_rate) as vote_rate, (select count(*) from participation.daily_totals) as totals, (select count(*) from participation.daily_totals where not synthetic) as real_totals;
+```
+
+Atteso oggi: `riaccendere-2026 | false | null | null | 60 | permanente,occasioni,no,indeciso`;
+`staging | false`; `0 | 0 | 0 | 0 | 0`.
+
+**Ripristino esatto** (come owner del modulo; i valori di `opens_at` e `closes_at` sono
+quelli della fotografia, oggi `null`):
+
+```sql
+set role mv_participation_owner;
+update participation.polls set closed = false, opens_at = null, closes_at = null, max_votes_per_minute = 60 where id = 'riaccendere-2026';
+delete from participation.votes where poll_id = 'riaccendere-2026' and synthetic;
+delete from participation.daily_totals where poll_id = 'riaccendere-2026' and synthetic;
+delete from participation.vote_rate where poll_id = 'riaccendere-2026';
+reset role;
+```
+
+- La pulizia tocca **solo** dati sintetici dello staging: voti e aggregati hanno il flag
+  (`synthetic`), e in staging il trigger lo impone a ogni riga. Comprende anche gli
+  aggregati prodotti dal test di retention.
+- `vote_rate` non ha flag: sono solo contatori per minuto, senza chiavi né scelte, e in
+  staging nascono esclusivamente da voti sintetici.
+- Dopo il ripristino, la query dei conteggi deve tornare a `0 | 0 | 0 | 0 | 0` e quella
+  del sondaggio ai valori della fotografia.
+- Prima di qualunque `delete`, `select count(*) from participation.votes where not
+  synthetic;` deve dare 0. Se no, ci si ferma: non è un dato di prova.
+
+### 13.4 Sequenza
 
 | # | Passo | Chi | Atteso |
 |---|---|---|---|
-| 1 | Commit C in locale, test (unitari, locali, browser, `check-modes`) | io | tutto verde |
-| 2 | `git fetch`, verifica, push di `duomo-2026` | io, su autorizzazione | build riuscito, log con `poll: live` |
-| 3 | Pagina sull'alias, interruttore spento | io (pannello autenticato) | sondaggio visibile, «non disponibile», 503, nessun cookie |
-| 4 | Pagina sull'URL con hash | io | 503: l'hash non apre il database |
-| 5 | `scripts/remote/migrate.sh staging --enable` | tu, su autorizzazione | `operations_enabled = true` |
-| 6 | Log in tempo reale aperti; `GET /api/participation/poll` sull'alias | io | 200, stato `open`, 4 risposte, nessun cookie |
-| 7 | **Primo voto sintetico**, un clic dalla pagina | io | risposta `accepted`, conferma «Grazie per aver risposto.», «La tua risposta: …», testo sotto soglia; cookie `mv_poll` con `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/api/participation` |
-| 8 | Editor SQL di staging (sola lettura) | tu | `votes = 1`, `synthetic = true`, `vote_rate = 1`, `daily_totals = 0`; nessuna colonna con IP, user agent o token |
-| 9 | Ricarica della pagina | io | «Hai già espresso la tua opinione.», stessa risposta, nessun secondo voto |
-| 10 | Collaudo funzionale, sicurezza e concorrenza (§ 13.4–13.6) | io e tu | come indicato |
-| 11 | Fine collaudo: `migrate.sh staging --disable` | tu | 503 `suspended` subito, anche con il pool aperto |
+| 1 | Commit C in locale e test | io | **fatto** (§ 13.2) |
+| 2 | `git fetch`, verifica, push di `duomo-2026` | io, su autorizzazione | build riuscito; nel log `poll: live (real API)` (altrimenti § 13.2, fallback) |
+| 3 | Pagina sull'alias, interruttore spento | io (pannello autenticato) | sondaggio visibile, «non disponibile», 503 `suspended` nei log, **nessun cookie** |
+| 4 | Pagina sull'URL con hash | io | 503 `staging_host_mismatch` |
+| 5 | Fotografia dello stato iniziale (§ 13.3) | tu | valori attesi |
+| 6 | `scripts/remote/migrate.sh staging --enable` | tu, su autorizzazione | `operations_enabled = true` |
+| 7 | Log in tempo reale aperti; pagina sull'alias | io | `GET /poll` 200, `open`, 4 risposte; **nessun cookie prima del voto**; niente in `localStorage` / `sessionStorage` legato al sondaggio |
+| 8 | **Primo voto sintetico**, un clic | io | `accepted`; «Grazie per aver risposto.», «La tua risposta: …», testo sotto soglia |
+| 9 | Cookie dopo il voto | io | solo `mv_poll`: `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/api/participation`, `Max-Age` effettivo ≤ 90 giorni (scadenza letta dall'intestazione `Set-Cookie`), nessun altro cookie applicativo; storage ancora vuoti |
+| 10 | Editor SQL | tu | `votes = 1`, `synthetic = true`, `vote_rate = 1`; nessuna colonna con IP, user agent o token |
+| 11 | Ricarica | io | «Hai già espresso la tua opinione.», stessa risposta, nessun secondo voto |
+| 12 | Collaudo (§ 13.5–13.8) | io e tu | come indicato |
+| 13 | Kill switch con la pagina aperta (§ 13.7) | tu e io | blocco immediato |
+| 14 | Verifica finale: tutto sintetico, poi ripristino (§ 13.3) e `--disable` | tu | `real_votes = 0`, `real_totals = 0`; poi conteggi a 0 |
 
-### 13.4 Collaudo funzionale
+### 13.5 Collaudo funzionale
 
-- **Stati della pagina:** aperto, già votato, sotto soglia, sopra soglia (percentuali
-  con il metodo dei resti maggiori, totale «N risposte raccolte.»), chiuso, non ancora
-  aperto, saturazione, servizio non disponibile.
-- **Soglia (20 risposte):** un solo browser produce un solo voto. Per arrivare a 20 si
-  inseriscono 19 voti direttamente nell'editor SQL, come owner del modulo
-  (`set role mv_participation_owner; insert into participation.votes …` con chiavi
-  casuali). Il trigger li rende sintetici. È una scrittura amministrativa di prova,
-  solo nello staging; il ventesimo arriva dalla pagina.
-- **Chiuso / non ancora aperto:** `update participation.polls set closed = true` (poi
-  `false`) e `opens_at` nel futuro (poi `null`), come owner. Atteso: i testi giusti, il
-  form disabilitato, i risultati solo a sondaggio chiuso.
-- **Nuovo tentativo idempotente:** la stessa `submission` inviata due volte → un solo
-  voto (già coperto dai test locali; qui si ripete una volta).
-- **Telefono:** la stessa pagina da un telefono autenticato in Access. Un voto, testi e
-  layout.
-- **Retention (facoltativa):** voti sintetici con `cast_on` vecchio di 100 giorni, inseriti
-  come owner, poi `select participation.aggregate_expired('riaccendere-2026');`. Atteso:
-  risultati invariati e aggregati con `synthetic = true`.
+1. **Stati della pagina:** aperto, già votato, sotto soglia, sopra soglia (percentuali con
+   il metodo dei resti maggiori, «N risposte raccolte.»), chiuso, non ancora aperto,
+   saturazione, servizio non disponibile.
+2. **Soglia (20):** 19 voti inseriti come owner nell'editor SQL, con chiavi casuali (il
+   trigger li rende sintetici), più il ventesimo dalla pagina.
+3. **Chiuso / non ancora aperto:** `closed = true`, poi `opens_at` nel futuro, come owner;
+   testi giusti, form disabilitato, risultati solo a sondaggio chiuso. Poi ripristino.
+4. **Doppio clic:** due clic rapidi sul pulsante. Atteso un solo voto: il pulsante si
+   disabilita, e comunque la stessa `submission` non conta due volte.
+5. **Richiesta lenta:** manuale, con la limitazione di rete degli strumenti per
+   sviluppatori di Chrome (*Slow 3G*). La pagina resta in attesa senza doppi invii; al
+   timeout del client compare il messaggio di errore temporaneo e il form resta com'era.
+6. **Interruzione durante l'invio e risposta persa:** dalla console della pagina, un
+   `POST` con una `submission` fissata, interrotto da `AbortController` subito dopo
+   l'invio; poi lo stesso `POST` con la **stessa** `submission`. Atteso: in ogni caso un
+   solo voto. Se il database l'aveva già registrato, la seconda risposta è `duplicate`
+   con la stessa scelta. Nessuna seconda riga.
+7. **Nuovo tentativo dalla pagina:** con la connessione interrotta (modalità offline degli
+   strumenti per sviluppatori) il clic mostra l'errore; al ritorno della connessione lo
+   stesso clic riusa la stessa `submission` (in memoria, per pagina) → un solo voto.
+8. **Safari/iPhone (manuale):** su un iPhone autenticato in Access, un voto. Controllare
+   testi, layout, conferma, «già votato» alla ricarica. Se l'iPhone ha già un cookie
+   `mv_poll` dalla prova desktop, nessuno: i cookie sono per dispositivo.
+9. **Retention** (§ 13.6).
 
-### 13.5 Sicurezza
+### 13.6 Retention, nello staging
 
-- Access su entrambi gli URL (di nuovo, a sondaggio attivo).
-- URL con hash: 503 `staging_host_mismatch`, nessun voto possibile.
-- Editor SQL: `select participation.ping();` come `postgres` → `wrong_identity`;
+Come owner, nell'editor SQL:
+
+1. 25 voti sintetici con `cast_on` di 100 giorni fa (oltre i 92 di conservazione), chiavi
+   casuali, scelte note; più quelli recenti già presenti.
+2. Conteggi prima: `select participation.counts_of('riaccendere-2026');`
+3. `select participation.aggregate_expired('riaccendere-2026');`. Atteso:
+   `votes_aggregated = 25`, `results_unchanged = true`, ambiente `staging`.
+4. Verifiche:
+   - conteggi identici a prima;
+   - nessuna chiave individuale con `cast_on` oltre il limite (`select count(*) from
+     participation.votes where cast_on <= (now() at time zone 'utc')::date - 92;` → 0);
+   - i voti recenti intatti;
+   - `daily_totals` con le righe di quel giorno, `synthetic = true`.
+5. Seconda esecuzione: `votes_aggregated = 0`, conteggi identici (idempotenza).
+6. La pagina mostra gli stessi risultati di prima.
+
+La pulizia del § 13.3 rimuove anche questi aggregati.
+
+### 13.7 Kill switch dopo l'attivazione
+
+1. Pagina aperta sull'alias, voto già dato; log aperti.
+2. `pg_stat_activity` (§ 13.8): connessioni di Hyperdrive ancora aperte.
+3. `scripts/remote/migrate.sh staging --disable`.
+4. Senza ricaricare, un'azione che chiama l'API (per esempio un nuovo `GET /poll` dalla
+   console). Poi una ricarica. Atteso: 503, nei log `participation_blocked` /
+   `suspended`, anche se le connessioni del pool erano già aperte. Nessuna scrittura.
+5. Se il collaudo continua, `--enable`.
+
+### 13.8 Sicurezza, connessioni e concorrenza
+
+**Sicurezza**
+
+- Access su entrambi gli URL, a sondaggio attivo.
+- URL con hash: 503, nessun voto possibile.
+- Editor SQL, come `postgres`: `select participation.ping();` → `wrong_identity`;
   `select participation.cast_vote('staging', 'riaccendere-2026', 'no', '\x00'::bytea);`
-  come `postgres` → `wrong_identity`, nessuna riga.
-- TLS e connessioni durante il collaudo:
+  → `wrong_identity`, nessuna riga.
+- Pagina: nessuna richiesta verso altri siti; nessun cookie prima del voto, solo `mv_poll`
+  dopo; nessun identificativo in `localStorage` o `sessionStorage`.
+- Log: solo codici e categorie. Nessun log persistente.
 
-  ```sql
-  select a.usename, a.application_name, s.ssl, s.version from pg_stat_activity a join pg_stat_ssl s using (pid) where a.usename = 'mv_participation_backend';
-  ```
+**Connessioni e TLS** (non completate nella fase 1; da ripetere durante il collaudo, a
+pagina appena usata):
 
-  Atteso: `ssl = true`, al massimo 5 connessioni (limite di Hyperdrive), mai oltre 6
-  (limite del ruolo).
-- Pagina: nessuna richiesta verso altri siti, nessun cookie oltre `mv_poll` dopo il voto,
-  nessun `localStorage` del sondaggio.
-- Log: solo codici e categorie (`binding_shape`, `api_request`, eventuali
-  `participation_blocked`); nessun valore. Nessun log persistente.
-- Database: tutti i voti hanno `synthetic = true`.
+```sql
+select a.usename, a.application_name, a.state, s.ssl, s.version, s.cipher from pg_stat_activity a join pg_stat_ssl s using (pid) where a.usename = 'mv_participation_backend';
+```
 
-### 13.6 Concorrenza, moderata
+Atteso: `ssl = true` su ogni riga, al massimo 5 connessioni (limite di Hyperdrive), mai
+oltre 6 (limite del ruolo).
 
-Le richieste devono passare da Access, quindi partono dal browser autenticato, senza
-token di servizio.
+**Concorrenza, moderata**, sempre dal browser autenticato in Access, senza token di
+servizio e senza aggirare Access:
 
-1. **Dieci voti paralleli senza cookie:** da una finestra privata autenticata, dieci POST
-   simultanei con dieci `submission` diverse, prima che il cookie esista. Atteso: dieci
-   righe distinte, conteggi coerenti, nessun errore nei log.
-2. **Stessa `submission` dieci volte in parallelo:** atteso un solo voto.
-3. **Limite di scrittura:** come owner, `max_votes_per_minute` portato temporaneamente a
-   5, poi dieci POST paralleli. Atteso: 5 accettati, gli altri «Stiamo ricevendo molte
-   risposte. Riprova tra un minuto.», nessuna scrittura oltre il limite. Poi il valore
-   torna a 60.
-4. Totale: circa 30 richieste e 30 query, molto sotto le quote giornaliere (100.000).
-   Nessuna prova di carico più grande sul piano gratuito.
+1. Dieci `POST` paralleli dalla console di una finestra privata appena autenticata, prima
+   che esista il cookie, con dieci `submission` diverse. Atteso: dieci righe distinte,
+   conteggi coerenti, nessun errore nei log.
+2. La stessa `submission` dieci volte in parallelo: un solo voto.
+3. Limite di scrittura: `max_votes_per_minute` a 5 (owner), poi dieci `POST` paralleli.
+   Atteso: 5 accettati, gli altri «Stiamo ricevendo molte risposte. Riprova tra un
+   minuto.», nessuna scrittura oltre il limite. Ripristino a 60.
+4. In tutto circa 30 richieste e 30 query.
 
-### 13.7 Pulizia e rollback
+### 13.9 Rollback
 
-- **Fine collaudo:** `migrate.sh staging --disable`.
-- **Pulizia dei dati di prova:** come owner, `delete` da `participation.votes`,
-  `participation.vote_rate` e `participation.daily_totals` (tutto sintetico).
-  Ripristinare `closed`, `opens_at` e `max_votes_per_minute`.
-- **Rollback, dal più rapido:**
-  1. `migrate.sh staging --disable`: tutto bloccato, anche le connessioni aperte;
-  2. revert del commit C e push: la pagina torna `auto`;
-  3. i passi del § 12.8 (Hyperdrive, secret, branch control, deployment).
-- La produzione non è toccata da nessun passo.
+1. `scripts/remote/migrate.sh staging --disable`: tutto bloccato, anche le connessioni
+   aperte.
+2. Ripristino dei dati (§ 13.3).
+3. Revert del commit C e push: la pagina torna `auto`.
+4. I passi del § 12.8 (Hyperdrive, secret, branch control, deployment).
 
-### 13.8 Autorizzazioni richieste, in ordine
+La produzione non è toccata da nessun passo.
 
-1. Commit C in locale (nessun effetto remoto).
+### 13.10 Autorizzazioni richieste, in ordine
+
+1. ~~Commit C in locale~~ (fatto).
 2. Push del commit C.
 3. `--enable` (tu) e primo voto sintetico.
-4. Scritture amministrative di prova nello staging: soglia, stati, limite di scrittura,
-   retention facoltativa.
-5. `--disable` e pulizia.
+4. Scritture amministrative di prova nello staging (soglia, stati, limite di scrittura,
+   retention), dopo la fotografia del § 13.3.
+5. Kill switch, verifica finale, ripristino e `--disable`.
 
 ## Requisiti obbligatori prima del lancio pubblico (invariati)
 

@@ -69,7 +69,9 @@ localConnectionString = "postgresql://mv_research_analytics_backend:dev-placehol
 # Branches whose own wrangler.toml has no binding (lab-facciata) stay
 # previews without a database. The id is the Hyperdrive configuration
 # mv-staging-participation: not a credential (the password lives only in
-# Hyperdrive). The poll page stays off: MV_POLL_MODE is not set.
+# Hyperdrive). MV_POLL_MODE = "live" builds the poll page in live mode
+# (scripts/build.py, which accepts it on Pages only from duomo-2026); with
+# the database's switch off the page says "not available".
 [env.preview]
 [[env.preview.hyperdrive]]
 binding = "HYPERDRIVE_PARTICIPATION"
@@ -79,6 +81,7 @@ id = "efc349d680624a40a7ea451c03789e20"
 MV_ENV = "staging"
 MV_FEATURES = "participation"
 MV_STAGING_HOST = "duomo-2026.mv-duomo.pages.dev"
+MV_POLL_MODE = "live"
 
 # Production: no binding until the remote Hyperdrive configurations exist
 # and are approved (docs/backend-hyperdrive-setup.md); then their ids go
