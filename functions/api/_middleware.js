@@ -3,7 +3,9 @@
 //   1. no CORS: OPTIONS (a preflight) is refused, and so is any request
 //      from another site's page (backend/shared/http.js, checkOrigin)
 //   2. the configuration is read and validated (backend/shared/config.js)
-//      and handed to the route in context.data.config
+//      and handed to the route in context.data.config. The host it gets is
+//      the request URL's own host name, never a header; an invalid
+//      configuration logs its codes (closed list, no values)
 //   3. the route runs; whatever it throws becomes the uniform JSON error,
 //      never a stack trace or an internal message
 //   4. security headers on every answer, one minimal log line
@@ -11,7 +13,7 @@
 // Static pages are not affected: Pages runs functions only for /api/*.
 
 import { ApiError, API_HEADERS, checkOrigin, errorResponse } from "../../backend/shared/http.js";
-import { loadConfig } from "../../backend/shared/config.js";
+import { loadConfig, problemCodes } from "../../backend/shared/config.js";
 import { log, routeLabel } from "../../backend/shared/log.js";
 
 export async function onRequest(context) {
@@ -27,7 +29,9 @@ export async function onRequest(context) {
     }
     checkOrigin(request);
     context.data.requestId = requestId;
-    context.data.config = loadConfig(context.env);
+    const config = loadConfig(context.env, { host: new URL(request.url).hostname });
+    if (!config.valid) log("error", "config_invalid", { requestId, route, code: problemCodes(config) });
+    context.data.config = config;
     response = await context.next();
   } catch (err) {
     code = err instanceof ApiError ? err.code : "internal";

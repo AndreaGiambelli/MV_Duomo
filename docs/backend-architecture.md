@@ -169,7 +169,8 @@ le funzionalità. I problemi sono solo codici, mai valori.
 | Ambiente | Ammesso | Come è garantito |
 |---|---|---|
 | `development` | Supabase locale | id Hyperdrive segnaposto in `wrangler.toml`; stringhe di connessione locali solo in variabili d'ambiente sul Mac |
-| `preview` | **nessuno** | `[env.preview] hyperdrive = []`; il codice rifiuta qualunque binding con `MV_ENV=preview` |
+| `preview` | **nessuno** | branch con il proprio `wrangler.toml` senza binding (`lab-facciata`); il codice rifiuta qualunque binding con `MV_ENV=preview` |
+| `staging` | Supabase `mv-duomo-staging`, solo dati sintetici | `[env.preview]` di `duomo-2026` (commit A): solo `HYPERDRIVE_PARTICIPATION`, `MV_ENV=staging`, `MV_STAGING_HOST`; build consentito solo da `duomo-2026`; backend attivo solo sull'alias esatto ([guida staging § 12](backend-staging-guide.md)) |
 | `production` | Supabase `le-luci-in-duomo` | `[env.production] hyperdrive = []` finché non approvi; poi solo gli id remoti in quell'ambiente |
 
 **Limite verificato:** dall'interno del Worker un binding locale e uno remoto sono

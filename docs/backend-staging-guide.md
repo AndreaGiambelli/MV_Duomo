@@ -19,7 +19,7 @@ Eseguito a mano dall'utente, passi 4–6 di questa guida:
 | Hyperdrive `mv-staging-participation` | id `efc349d680624a40a7ea451c03789e20`; origine **diretta** `db.pyfjaexoqxlwbxgkomlg.supabase.co:5432`, database `postgres`, utente `mv_participation_backend`; caching off; max 5 connessioni; SSL **verify-full** con la CA `mv-supabase-staging-ca` (id `54509806-92ca-4ea6-a505-c5d80aeb2068`); nessun client certificate |
 | Wrangler | login OAuth solo per caricare la CA, poi `wrangler logout`; nessun API token |
 | Locale | `.remote-projects` e `.remote-certs/prod-ca-2021.crt` (Supabase Root 2021 CA, fino al 26/4/2031), entrambi ignorati da git |
-| Pages | **invariato**: anteprime senza database (`MV_ENV=preview`, `hyperdrive = []`), nessun secret Participation, nessuna variabile di build |
+| Pages | **invariato** online: anteprime senza database, nessun secret Participation, nessuna variabile di build. Il commit A (locale, non pushato) collega Preview allo staging: § 12.3 |
 | Produzione | invariata |
 
 Prossimo passo: § 12 (collegamento dello staging), da approvare.
@@ -338,11 +338,15 @@ La produzione non è toccata da nessun passo.
 5. Commit di attivazione (`wrangler.toml`), push, `migrate.sh --enable`, collaudo
    (passi 6 e 9). → § 12.7, in due fasi
 
-## 12. Collegamento dello staging a Hyperdrive (piano, da approvare)
+## 12. Collegamento dello staging a Hyperdrive
 
-Obiettivo: il backend Participation dell'anteprima `duomo-2026` raggiunge il database di
-staging attraverso Hyperdrive, **solo** dietro Cloudflare Access, con il sondaggio
-ancora spento (`operations_enabled = false`). Nulla di quanto segue è stato eseguito.
+Obiettivo: il backend dell'anteprima `duomo-2026` raggiunge il database di staging
+attraverso Hyperdrive, **solo** dietro Cloudflare Access, con il sondaggio ancora spento
+(`operations_enabled = false`).
+
+**Stato:** piano approvato il 4 dicembre con integrazioni; **commit A preparato in
+locale** (§ 12.3), non pushato. Nessun deployment, login, secret o modifica alla
+dashboard è stato fatto.
 
 ### 12.1 Pages e branch multipli: cosa può raggiungere lo staging
 
@@ -368,9 +372,9 @@ Branch presenti su GitHub (refs locali, senza `git fetch`): `duomo-2026`,
 | Branch | Cosa ha | Può toccare lo staging? |
 |---|---|---|
 | `lab-facciata`, `fix/svg-rendering-compatibility` | `wrangler.toml` con `[env.preview] hyperdrive = []` e `MV_ENV = "preview"`; codice **precedente** al marcatore | no, per tre barriere indipendenti: (1) il loro `wrangler.toml` non ha binding; (2) anche se ricevessero la configurazione di `duomo-2026`, il loro codice non conosce `MV_ENV=staging` (`ENVIRONMENTS` senza `staging`) e spegne tutto; (3) le funzioni SQL che chiamano (firme senza ambiente) **non esistono più** sullo staging |
-| un **nuovo** branch creato da `duomo-2026` dopo il collegamento, o `duomo-2026` fuso in un altro branch | lo stesso `wrangler.toml` e lo stesso codice: binding e `MV_ENV=staging` | **sì, oggi**. Va chiuso: § 12.3, punto 2 (controllo dell'host) e branch control |
-| vecchi deployment di `duomo-2026` (URL con hash) | la configurazione del loro commit | con il controllo dell'host, no: solo l'alias, quindi solo l'ultimo deployment |
-| `production` | nessun `wrangler.toml`; dashboard Production, nessun binding | no |
+| un **nuovo** branch creato da `duomo-2026`, o `duomo-2026` fuso in `lab-facciata` | lo stesso `wrangler.toml` e lo stesso codice: binding e `MV_ENV=staging` | no, con il commit A: (1) `build.py` rifiuta il build fuori da `duomo-2026`, quindi nessun deployment; (2) se un deployment esistesse comunque, il suo alias non è `MV_STAGING_HOST` e il backend non apre il database; (3) branch control |
+| vecchi deployment di `duomo-2026` (URL con hash) | la configurazione del loro commit | no: il controllo dell'host accetta solo l'alias, quindi solo l'ultimo deployment del branch |
+| `production` | nessun `wrangler.toml`; dashboard Production, nessun binding | no; e se `duomo-2026` vi fosse fuso, `build.py` rifiuterebbe il build |
 
 ### 12.2 Variabili per ambiente
 
@@ -379,7 +383,7 @@ Branch presenti su GitHub (refs locali, senza `git fetch`): `duomo-2026`,
 | Fonte | `wrangler.toml` (radice) + `.dev.vars` | il loro `wrangler.toml`, `[env.preview]` | `wrangler.toml` di `duomo-2026`, `[env.preview]` | dashboard Production (il branch non ha `wrangler.toml`) |
 | `MV_ENV` (runtime) | `development` | `preview` | `staging` | `production` |
 | `MV_FEATURES` (runtime) | `participation` (`.dev.vars`) | — | `participation` | — |
-| `MV_STAGING_HOST` (runtime, proposta) | — | — | `duomo-2026.mv-duomo.pages.dev` | — |
+| `MV_STAGING_HOST` (runtime) | — (se presente: configurazione non valida) | — (idem) | `duomo-2026.mv-duomo.pages.dev`, obbligatoria | — (idem) |
 | Hyperdrive | id segnaposto, stringhe locali | nessuno | `HYPERDRIVE_PARTICIPATION` = `efc349d680624a40a7ea451c03789e20` | nessuno |
 | `PARTICIPATION_PEPPER` (secret) | `.dev.vars`, generato in locale | il secret Preview arriva anche qui, inutilizzato | secret Preview | — |
 | `PARTICIPATION_POLL_ID` | predefinito | — | predefinito (`riaccendere-2026`) | — |
@@ -387,11 +391,12 @@ Branch presenti su GitHub (refs locali, senza `git fetch`): `duomo-2026`,
 | `MV_POLL_MODE` (build) | `live` con `npm run poll:dev` | — | **assente nella fase 1**; `live` solo nella fase 2, su autorizzazione | rifiutato da `build.py` |
 | `nodejs_compat` | `wrangler.toml` | il loro `wrangler.toml` | `wrangler.toml` (ereditato) | requisito pre-lancio n. 8 |
 
-### 12.3 Modifiche al repository proposte (commit A, locale, da approvare)
+### 12.3 Commit A: cosa contiene (preparato in locale)
 
-1. **`wrangler.toml`**, solo la sezione Preview (verificata con Wrangler 3.114.17 e
+1. **`wrangler.toml`**, solo la sezione Preview. Verificata con Wrangler 3.114.17 e
    4.170.0: Preview ha il solo `HYPERDRIVE_PARTICIPATION`, Production nessun binding;
-   gli avvisi sui binding di sviluppo mancanti negli ambienti sono quelli voluti):
+   gli avvisi sui binding di sviluppo mancanti negli ambienti sono quelli voluti.
+   Wrangler 3 compila le Functions (336 KB).
 
    ```toml
    [env.preview]
@@ -405,29 +410,58 @@ Branch presenti su GitHub (refs locali, senza `git fetch`): `duomo-2026`,
    MV_STAGING_HOST = "duomo-2026.mv-duomo.pages.dev"
    ```
 
-   L'id di Hyperdrive non è una credenziale: senza l'account Cloudflare non serve a
-   nulla. `[env.production]` resta com'è.
-2. **Controllo dell'host per lo staging** (codice, `backend/shared/config.js` e
-   middleware): con `MV_ENV=staging` la configurazione è valida solo se la richiesta
-   arriva a `MV_STAGING_HOST`; altrimenti `staging_host_mismatch`, tutto spento, nessuna
-   connessione al database. Effetti:
-   - un branch nuovo che eredita il `wrangler.toml` ha un altro alias e viene rifiutato;
-   - i vecchi deployment di `duomo-2026` (solo URL con hash) non raggiungono più il
-     database: solo l'ultimo deployment lo fa, quindi un rollback con un nuovo push
-     scollega automaticamente quelli precedenti;
-   - senza `MV_STAGING_HOST`, lo staging resta spento (`staging_host_missing`).
-3. **Log dei problemi di configurazione** (solo codici, mai valori): oggi una
-   configurazione non valida risponde `disabled` senza dire perché. Serve per leggere il
-   test di connettività, in particolare la forma dell'host del binding remoto
-   (`<32 hex>.hyperdrive.local`, verificata solo in locale: se differisse il codice
-   rifiuterebbe il binding con `participation_binding_not_hyperdrive`).
-4. Test: unitari per il controllo dell'host e per il log; aggiornamento dei test che
-   oggi richiedono `hyperdrive = []` in Preview (struttura e Wrangler locale) perché
-   verifichino invece: un solo binding, quello di Participation, con l'id di staging,
-   `MV_ENV=staging`, nessun binding in Production.
+   L'id di Hyperdrive non è una credenziale. `[env.production]` è invariato. Nessun
+   `MV_POLL_MODE`: la pagina resta `auto`, sondaggio non attivo online.
+2. **Controllo dell'host** (`backend/shared/config.js`, chiamato dal middleware di
+   `/api/*`): vale per **tutti i moduli**, perché decide la validità dell'intera
+   configurazione e quindi ogni binding. Con `MV_ENV=staging`:
+   - l'host confrontato è quello dell'URL della richiesta (`new URL(request.url).hostname`),
+     **mai** un header (`X-Forwarded-Host`, `Forwarded`, `Origin`, `Referer`);
+   - confronto esatto con `MV_STAGING_HOST` (l'URL normalizza le maiuscole; un punto
+     finale, un prefisso o un suffisso non coincidono);
+   - altrimenti `staging_host_mismatch`: tutti i moduli spenti, nessun database
+     consegnato al codice, nessuna connessione;
+   - `MV_STAGING_HOST` mancante o malformato: `staging_host_missing` /
+     `staging_host_invalid`; presente in un altro ambiente: `staging_host_unexpected`.
+     Sempre fail-closed.
+   - Development: nessun controllo dell'host (indirizzi locali).
+3. **Controllo nel build** (`scripts/build.py`, prima di ogni altra cosa): su Cloudflare
+   Pages (`CF_PAGES=1`), un `wrangler.toml` con la configurazione di staging
+   (`MV_ENV = "staging"`, oppure un id Hyperdrive non segnaposto al livello principale o
+   in `[env.preview]`) si costruisce **solo** se `CF_PAGES_BRANCH` è esattamente
+   `duomo-2026`. Altrimenti il build termina con errore prima di produrre qualunque
+   file. Si applica alla configurazione distribuita, non solo al frontend: Pages esegue
+   il comando di build **prima** di compilare le Functions e di pubblicare la
+   configurazione, e un build fallito non crea alcun deployment (comportamento
+   documentato e già osservato con il deployment fallito di `6b9d75e`). Branch senza la
+   configurazione di staging (`lab-facciata`, `production`) costruiscono come prima. In
+   locale il controllo non si applica.
+4. **Diagnostica a tassonomia chiusa:** con una configurazione non valida il middleware
+   scrive `config_invalid` con i soli codici di `CONFIG_CODES` (elenco chiuso; qualunque
+   altro valore diventerebbe `unlisted`). Campi della riga: `level`, `event`,
+   `requestId`, `route`, `code`. Mai valori di configurazione, credenziali, stringhe di
+   connessione, IP, header, URL completi, query, cookie o payload. Le righe esistono solo
+   nel monitoraggio live (*Real-time logs*): nessun Workers Logs, nessun Logpush.
+5. **`suspended` senza falsi positivi:** `participation_blocked` (con `suspended`,
+   `environment_mismatch` o `environment_missing`) è scritto solo leggendo lo stato
+   nella riga restituita da una query riuscita. Una connessione o una query fallita
+   produce invece `database_unreachable` / `database_error` e la risposta
+   `upstream_unavailable`, mai `participation_blocked`. Verificato con l'adapter reale e
+   un client `pg` simulato.
 
-Nessuna modifica grafica o funzionale al frontend: nella fase 1 la pagina resta `auto`
-(sondaggio non attivo online).
+**Test nuovi o aggiornati**
+
+| Test | Cosa verifica |
+|---|---|
+| `tests/backend/participation.test.js`, host | alias `duomo-2026` sì; URL con hash, alias `lab-facciata`, branch derivati (`duomo-2026-test`, altro alias), `mv-duomo.pages.dev`, dominio di produzione, alias come prefisso o suffisso, punto finale, `127.0.0.1` no, su `poll`, `vote` e `results`, senza chiamate al database |
+| idem, header | `X-Forwarded-Host`, `X-Original-Host`, `Forwarded`, `Referer` non spostano il controllo |
+| idem, fail-closed | host mancante, vuoto, con schema, maiuscolo, con porta, con punto finale; host in production o preview; binding mancante; pepper mancante |
+| idem, sviluppo | `127.0.0.1`, `localhost`, `[::1]` funzionano senza controllo |
+| idem, diagnostica | solo codici dell'elenco chiuso, nessun valore (password, host, IP, cookie, query, feature sconosciuta); nessuna riga con configurazione valida; `suspended` solo da una risposta del database |
+| `tests/backend/config.test.js` | host esatto obbligatorio in staging; ogni codice prodotto è in `CONFIG_CODES` |
+| `tests/backend/build-mode.test.js` | la configurazione di staging si costruisce su Pages solo da `duomo-2026`; rifiutati `lab-facciata`, `duomo-2026-test`, `feature/from-duomo-2026`, `Duomo-2026`, `production`, `master`, branch vuoto o assente, senza produrre `dist/`; `lab-facciata` e `production` con il loro `wrangler.toml` costruiscono; build locali liberi; cosa conta come configurazione di staging (anche commentata: no) |
+| `tests/backend/structure.test.js` | Preview: un solo binding, quello di Participation con l'id di staging, le tre variabili; Production senza binding, feature né host; livello principale solo segnaposto; nessun `MV_POLL_MODE` |
+| `tests/local/participation-wrangler.test.js` W10, W12 | in workerd: con l'host sbagliato nessuna connessione al database e `staging_host_mismatch` nel log; con l'host giusto la richiesta arriva al database, che la rifiuta per il marcatore |
 
 ### 12.4 `PARTICIPATION_PEPPER` senza esporlo
 
@@ -436,8 +470,21 @@ Per lo staging non va conservato: perderlo azzera solo la deduplicazione dei vot
 sintetici. Deve essere **diverso** da quello futuro di produzione. Va impostato **prima**
 del deployment che lo usa.
 
-Opzione consigliata, senza appunti: il valore va da `openssl` a Wrangler in una pipe,
-mai visualizzato (login OAuth temporaneo, come per la CA):
+Metodo approvato: il valore va da `openssl` a Wrangler in una pipe, senza essere mai
+mostrato. Serve un login OAuth temporaneo, come per la CA, da fare **solo su
+autorizzazione**.
+
+**Sintassi verificata nella CLI locale (Wrangler 4.170.0, codice sorgente e prova):**
+- `wrangler pages secret put` accetta `--env` (opzione globale nascosta dall'help) con
+  due soli valori, `production` e `preview`. Un valore diverso è rifiutato **prima** di
+  qualunque autenticazione (provato con `--env staging`: «Only "production" and
+  "preview" are valid»).
+- **Senza `--env` l'ambiente predefinito è `production`.** Va quindi sempre scritto
+  `--env preview`.
+- Senza terminale interattivo il valore è letto dallo standard input, e lo spazio
+  finale (il ritorno a capo di `openssl`) viene tolto.
+- Prima di inviare, Wrangler stampa `Creating the secret for the Pages project
+  "mv-duomo" (preview)`. Se tra parentesi non compare `preview`, interrompere.
 
 ```bash
 cd /Users/andreagiambelli/Documents/gitProjects/MV_Duomo && source scripts/local-env/env.sh
@@ -455,13 +502,15 @@ openssl rand -hex 32 | wrangler pages secret put PARTICIPATION_PEPPER --project-
 wrangler logout
 ```
 
+`env.sh` disattiva le metriche di Wrangler. Wrangler controlla però la disponibilità di
+aggiornamenti: una richiesta al registro npm, senza dati del progetto.
+
 Alternativa dalla dashboard (*Settings → Variables and Secrets → Preview → Add*, tipo
 **Secret**, nome `PARTICIPATION_PEPPER`): il valore passa dagli appunti, che vanno
-svuotati subito (e attenzione ai gestori di cronologia degli appunti):
+svuotati subito (attenzione anche ai gestori di cronologia degli appunti):
 
 ```bash
-openssl rand -hex 32 | tr -d '
-' | pbcopy
+openssl rand -hex 32 | tr -d '\n' | pbcopy
 ```
 
 ```bash
@@ -469,17 +518,18 @@ pbcopy < /dev/null
 ```
 
 Verifica: in dashboard compare solo il nome, come secret cifrato. Il backend controlla
-la forma (64–128 esadecimali) e, se manca o è errato, risponde `disabled` con il codice
-`pepper_missing` o `pepper_invalid` nei log.
+la forma (64–128 esadecimali); se manca o non è valido risponde `disabled` e nel log
+compare `participation_misconfigured` con `pepper_missing` o `pepper_invalid`.
 
 ### 12.5 Operazioni manuali nella dashboard Cloudflare
 
 1. **Branch control** (*Settings → Builds → Branch control*), **prima** del push:
    - Production branch: `production`, invariato;
-   - Preview: **Custom branches**, Include `duomo-2026`. Aggiungere `lab-facciata` (ed
-     eventualmente `fix/svg-rendering-compatibility`, già fuso in `duomo-2026`) solo se
-     se ne vogliono ancora le anteprime: sono sicure per le barriere del § 12.1. Tutto il
-     resto non viene costruito.
+   - Preview: **Custom branches**, Include `duomo-2026` e `lab-facciata` (le cui
+     anteprime restano disponibili, senza database: § 12.1). `fix/svg-rendering-compatibility`
+     è già fuso in `duomo-2026`: includerlo solo se servono ancora le sue anteprime.
+     Tutto il resto non viene costruito. È una riduzione del rumore: la protezione vera
+     sono il controllo nel build e quello dell'host.
 2. **Secret** `PARTICIPATION_PEPPER` in Preview (§ 12.4).
 3. **Access**: la policy deve coprire sia `*.mv-duomo.pages.dev` (URL con hash) sia
    `duomo-2026.mv-duomo.pages.dev`; verifica in finestra privata dopo il deploy.
@@ -498,17 +548,20 @@ leggere o scrivere qualunque dato.
 3. Dopo l'accesso, `https://duomo-2026.mv-duomo.pages.dev/api/health` → `{"status":"ok"}`.
 4. `https://duomo-2026.mv-duomo.pages.dev/api/participation/poll` → **503 `disabled`**.
    Nei log in tempo reale delle Functions (*Deployments → deployment → Functions →
-   Real-time logs*) deve comparire `participation_blocked` con codice **`suspended`**:
+   Real-time logs*, aperti solo per la durata del test: nessun log persistente) deve
+   comparire `participation_blocked` con codice **`suspended`**:
    è la prova dell'intera catena (Worker → Hyperdrive → TLS verify-full → Supabase →
    ruolo → funzione → marcatore `staging` riconosciuto). Altri esiti:
    - `upstream_unavailable` (503) e `database_unreachable` nei log: connessione fallita
      (TLS, password, rete);
    - `participation_blocked` con `environment_mismatch`: il database non dichiara
      `staging`;
-   - un codice di configurazione (punto 3 del § 12.3): il binding o le variabili non
-     sono come previsto.
-5. Stesso percorso sull'URL con hash → 503 `disabled`, codice `staging_host_mismatch`,
-   nessuna connessione.
+   - `config_invalid` con un codice (§ 12.3, punto 4), per esempio
+     `participation_binding_not_hyperdrive` se l'host del binding remoto non avesse la
+     forma `<32 hex>.hyperdrive.local` verificata in locale.
+5. Stesso percorso sull'URL con hash → 503 `disabled`, `config_invalid` con
+   `staging_host_mismatch`, nessuna connessione. Facoltativo: un'anteprima di
+   `lab-facciata`, `/api/participation/poll` → 503 `disabled`, nessuna riga di database.
 6. Editor SQL dello staging: la query TLS del § 6 mostra le connessioni di
    `mv_participation_backend` con `ssl = true`; `select count(*) from
    participation.votes;` e `select count(*) from participation.vote_rate;` danno 0.
@@ -518,8 +571,9 @@ leggere o scrivere qualunque dato.
 
 | Fase | Passo | Chi | Autorizzazione |
 |---|---|---|---|
-| 0 | Revisione di questo piano | tu | ora |
-| 1 | Commit A in locale (§ 12.3), test locali | io | richiesta |
+| 0 | Revisione di questo piano | tu | fatto |
+| 1 | Commit A in locale (§ 12.3), test locali | io | **fatto** |
+| 1 | Riepilogo di tutto ciò che il push pubblicherebbe | io | prima del push |
 | 1 | `git fetch` e controllo che `origin/duomo-2026` non sia cambiato in altre sessioni | io | insieme al push |
 | 1 | Branch control (§ 12.5) e secret pepper (§ 12.4) | tu | — |
 | 1 | Push di `duomo-2026`: pubblica anche i commit locali già esistenti, compresa la fusione di `fix/svg-rendering-compatibility` fatta in un'altra sessione | io | richiesta |
@@ -546,6 +600,25 @@ Dal più rapido:
 6. Deployment obsoleti: *Deployments → … → Delete deployment*, oppure `wrangler pages
    deployment delete <id> --project-name mv-duomo` (login temporaneo). L'ultimo
    deployment di un branch non si può eliminare.
+
+### 12.9 Limiti effettivi delle difese
+
+Le difese di `duomo-2026` sono **contro gli incidenti** (un branch nuovo, una fusione,
+un vecchio deployment), non un confine di sicurezza dell'infrastruttura. Il confine vero
+resta: Cloudflare Access sulle anteprime, credenziali del solo ruolo Participation in
+Hyperdrive, privilegi minimi nel database, marcatore `staging`, interruttore spento.
+
+| Difesa | Cosa ferma | Cosa **non** ferma |
+|---|---|---|
+| Controllo nel build (`CF_PAGES_BRANCH`) | un deployment Git di un altro branch con la configurazione di staging | un comando di build cambiato in dashboard; un branch che modifica `build.py`; un deployment caricato direttamente (`wrangler pages deploy`), che non esegue il build. Il nome del branch viene da Cloudflare, non dal codice; se Pages non eseguisse il build prima della configurazione (contro la documentazione), resterebbero le altre difese |
+| Controllo dell'host (`MV_STAGING_HOST`) | URL con hash, alias di altri branch, vecchi deployment di `duomo-2026`, header come `X-Forwarded-Host` | un altro deployment pubblicato con il nome di branch `duomo-2026` (che diventa l'alias); codice modificato che salta il controllo. Su Cloudflare l'host dell'URL è quello che instrada la richiesta (header `Host`): può nominare solo il deployment che risponde. In locale chiunque può mandare un `Host` arbitrario (test W12): è un limite noto, non una difesa locale |
+| Branch control | build inutili e accidentali | nulla di intenzionale: si cambia in dashboard |
+| Marcatore e interruttore nel database | qualunque deployment con `MV_ENV` sbagliato; tutti, a interruttore spento | un deployment con `MV_ENV=staging` mentre l'interruttore è acceso |
+| Secret Preview | — | arriva a **tutte** le anteprime, `lab-facciata` compresa (Pages non ha secret per branch); serve solo per la deduplicazione dei voti sintetici di staging |
+
+Inoltre: le anteprime già pubblicate di `lab-facciata` restano come sono (codice
+precedente, nessun binding). L'alias `duomo-2026` punta sempre all'ultimo deployment:
+un deployment fallito non lo sposta.
 
 ## Requisiti obbligatori prima del lancio pubblico (invariati)
 

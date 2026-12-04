@@ -170,8 +170,14 @@ Annota i tre **id** delle configurazioni (non sono segreti).
 - **Branch `production` senza `wrangler.toml`** (oggi): *Pages → mv-duomo → Settings →
   Bindings → Add → Hyperdrive*, ambiente **Production**, un binding per modulo con il
   nome esatto (`HYPERDRIVE_PARTICIPATION`, …).
-- **Preview:** nessun binding. Il codice rifiuta comunque qualunque binding con
-  `MV_ENV=preview`.
+- **Preview:** solo lo staging di `duomo-2026` (`HYPERDRIVE_PARTICIPATION` verso
+  `mv-staging-participation`, [guida staging § 12](backend-staging-guide.md)); per gli
+  altri branch nessun binding, e il codice rifiuta qualunque binding con
+  `MV_ENV=preview`. **Attenzione per la produzione:** `scripts/build.py` rifiuta su Pages
+  ogni branch diverso da `duomo-2026` se `wrangler.toml` contiene la configurazione di
+  staging. Portare `wrangler.toml` sul branch `production` richiede quindi di togliere
+  prima lo staging da `[env.preview]` (gli id in `[env.production]` non sono toccati
+  dal controllo).
 - Collegare un binding **non accende** il modulo: serve anche `MV_FEATURES` (passo 7).
 
 ## 6b. Sondaggio: impostazioni proprie

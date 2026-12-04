@@ -157,8 +157,8 @@ URL firmati di breve durata con tipo e dimensione dichiarati.
 | Ambiente | Database ammesso | Nel codice (`config.js`) | Nella configurazione |
 |---|---|---|---|
 | Local (`development`) | Supabase locale | binding Hyperdrive validi del ruolo giusto | id segnaposto in `wrangler.toml`; stringhe di connessione locali solo in variabili d'ambiente (`.env.hyperdrive.local`, ignorato da git) |
-| Preview | **nessuno** | qualunque binding rende la configurazione non valida | `[env.preview] hyperdrive = []`; Cloudflare Access attivo |
-| Staging (futuro) | un progetto separato, dati sintetici | da introdurre come ambiente esplicito | credenziali proprie |
+| Preview (altri branch) | **nessuno** | qualunque binding rende la configurazione non valida | il loro `wrangler.toml` senza binding; Cloudflare Access attivo |
+| Staging (`duomo-2026`) | `mv-duomo-staging`, dati solo sintetici | `MV_ENV=staging`, valido solo sull'host esatto `MV_STAGING_HOST`; marcatore `staging` nel database | `[env.preview]` con il solo binding di Participation; build solo da `duomo-2026`; Cloudflare Access; credenziali proprie |
 | Production | `le-luci-in-duomo` | binding Hyperdrive validi del ruolo giusto | `[env.production] hyperdrive = []` finché non approvi; poi solo gli id remoti |
 
 - **Fail-closed:** qualunque configurazione incompleta o incoerente spegne **tutte** le

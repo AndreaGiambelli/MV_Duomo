@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loadConfig, featureEnabled, FEATURES, MODULE_DATABASE } from "../../backend/shared/config.js";
+import { loadConfig, featureEnabled, FEATURES, MODULE_DATABASE, CONFIG_CODES } from "../../backend/shared/config.js";
 
 // a Hyperdrive binding as the runtime hands it to the Function (locally and
 // remotely alike: <32 hex>.hyperdrive.local:5432)
@@ -16,6 +16,8 @@ const binding = (module, { host = HD_HOST, user = MODULE_DATABASE[module].role }
 const allBindings = (opts) =>
   Object.fromEntries(Object.entries(MODULE_DATABASE).map(([module, { binding: name }]) => [name, binding(module, opts)]));
 const allOff = (c) => FEATURES.every((f) => !featureEnabled(c, f));
+// staging answers only on its own alias (see the staging tests below)
+const STAGING_HOST = { MV_STAGING_HOST: "duomo-2026.mv-duomo.pages.dev" };
 
 test("nothing configured: unconfigured, every feature off", () => {
   const c = loadConfig({});
@@ -26,7 +28,7 @@ test("nothing configured: unconfigured, every feature off", () => {
 
 test("an environment alone is valid, with every feature off", () => {
   for (const env of ["development", "preview", "staging", "production"]) {
-    const c = loadConfig({ MV_ENV: env });
+    const c = loadConfig(env === "staging" ? { MV_ENV: env, ...STAGING_HOST } : { MV_ENV: env }, { host: STAGING_HOST.MV_STAGING_HOST });
     assert.equal(c.valid, true, env);
     assert.ok(allOff(c));
   }
@@ -34,7 +36,7 @@ test("an environment alone is valid, with every feature off", () => {
 
 test("development, staging and production: each feature with its own Hyperdrive binding", () => {
   for (const env of ["development", "staging", "production"]) {
-    const c = loadConfig({ MV_ENV: env, MV_FEATURES: " participation ", ...allBindings() });
+    const c = loadConfig({ MV_ENV: env, MV_FEATURES: " participation ", ...allBindings(), ...(env === "staging" ? STAGING_HOST : {}) }, { host: STAGING_HOST.MV_STAGING_HOST });
     assert.equal(c.valid, true, c.problems.join(","));
     assert.equal(featureEnabled(c, "participation"), true);
     assert.equal(featureEnabled(c, "contributions"), false);
@@ -134,4 +136,35 @@ test("the configuration is frozen", () => {
   assert.throws(() => {
     c.databases.participation = {};
   });
+});
+
+test("staging: the host is required and must be exactly MV_STAGING_HOST", () => {
+  const env = { MV_ENV: "staging", MV_FEATURES: "participation", ...allBindings(), ...STAGING_HOST };
+  assert.equal(loadConfig(env, { host: "duomo-2026.mv-duomo.pages.dev" }).valid, true);
+  for (const host of [undefined, "", "lab-facciata.mv-duomo.pages.dev", "abc123.mv-duomo.pages.dev", "duomo-2026.mv-duomo.pages.dev.", "x.duomo-2026.mv-duomo.pages.dev"]) {
+    const c = loadConfig(env, { host });
+    assert.equal(c.valid, false, String(host));
+    assert.deepEqual(c.problems, ["staging_host_mismatch"]);
+    assert.ok(allOff(c));
+    assert.equal(c.databases.participation, null);
+  }
+});
+
+test("every code loadConfig reports is in CONFIG_CODES", () => {
+  const cases = [
+    {},
+    { MV_ENV: "nope", MV_FEATURES: "nope", SUPABASE_KEY: "x" },
+    { MV_ENV: "staging" },
+    { MV_ENV: "staging", MV_STAGING_HOST: "bad host" },
+    { MV_ENV: "production", MV_STAGING_HOST: "a.b" },
+    { MV_ENV: "preview", ...allBindings() },
+    { MV_ENV: "production", MV_FEATURES: "participation,contributions,research_analytics" },
+    { MV_ENV: "production", ...allBindings({ user: "postgres" }) },
+    { MV_ENV: "production", ...allBindings({ host: "db.example.supabase.co" }) },
+    { MV_ENV: "production", HYPERDRIVE_PARTICIPATION: "postgresql://x" },
+  ];
+  const seen = new Set();
+  for (const env of cases) for (const code of loadConfig(env, { host: "x.example" }).problems) seen.add(code);
+  for (const code of seen) assert.ok(CONFIG_CODES.includes(code), code);
+  assert.ok(seen.size >= 12);
 });

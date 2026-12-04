@@ -1,5 +1,27 @@
 # Backend — report
 
+## Commit A: staging collegato in configurazione, sondaggio spento (4 dicembre 2026)
+
+Locale, **non pushato**. Nessun deployment, login, secret o modifica alla dashboard.
+Dettagli in [backend-staging-guide.md § 12.3 e § 12.9](backend-staging-guide.md).
+
+- `wrangler.toml`, sezione Preview: `HYPERDRIVE_PARTICIPATION` verso
+  `mv-staging-participation`, `MV_ENV=staging`, `MV_FEATURES=participation`,
+  `MV_STAGING_HOST=duomo-2026.mv-duomo.pages.dev`. Production invariata.
+- **Controllo dell'host** nella configurazione condivisa, quindi per tutti i moduli. Lo
+  staging funziona solo se l'host dell'URL della richiesta è esattamente l'alias; gli
+  header non contano. In tutti gli altri casi la configurazione è fail-closed.
+- **Controllo nel build:** su Pages la configurazione di staging si costruisce solo da
+  `duomo-2026`. Il rifiuto avviene prima di qualunque file, quindi non esiste nessun
+  deployment, né di configurazione né di Functions.
+- **Diagnostica** `config_invalid`, con soli codici di un elenco chiuso. `suspended` può
+  venire solo da una risposta effettiva del database.
+- **Accettazione:** frontend invariato (pagina `auto`), `operations_enabled` invariato
+  (`false` sullo staging), nessuna scrittura remota, nessun binding o secret in
+  Production.
+- **Pepper:** la CLI locale accetta `--env preview` (o `production`, che è il valore
+  predefinito). Va sempre indicato esplicitamente.
+
 ## Staging remoto creato; piano di collegamento (4 dicembre 2026)
 
 L'utente ha creato e configurato a mano Supabase `mv-duomo-staging` e Hyperdrive

@@ -5,6 +5,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { request as httpRequest } from "node:http";
 import { localStatus, sql, dockerAvailable } from "./helpers.js";
 import { MODULE_DATABASE } from "../../backend/shared/config.js";
 import { startWrangler, connectionEnv, cleanup } from "./wrangler-run.js";
@@ -189,7 +190,9 @@ test("W9. no secret in Wrangler's output", { skip }, () => {
 test("W10. isolation over HTTP: a staging or production deployment against this database gets nothing", { skip, timeout: 240000 }, async () => {
   const before = rows();
   for (const env of ["staging", "production"]) {
-    const x = await startWrangler({ ...VARS, MV_ENV: env }, connectionEnv(PASSWORDS));
+    // staging answers only on its own host: here, the local address
+    const host = env === "staging" ? { MV_STAGING_HOST: "127.0.0.1" } : {};
+    const x = await startWrangler({ ...VARS, MV_ENV: env, ...host }, connectionEnv(PASSWORDS));
     try {
       for (const [path, init] of [["/api/participation/poll", {}], ["/api/participation/results", {}], ["/api/participation/vote", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ choice: "no", submission: sub() }) }]]) {
         const r = await fetch(x.base + path, init);
@@ -229,3 +232,51 @@ test("W11. administrative switch: the running deployment is blocked at once, and
   assert.equal((await get("/api/participation/poll")).status, 200);
 });
 
+
+// a raw HTTP request with a Host header of our choice (fetch can't set it)
+const rawGet = (base, path, host) =>
+  new Promise((resolve, reject) => {
+    const u = new URL(base);
+    const req = httpRequest({ hostname: u.hostname, port: u.port, path, headers: { Host: host } }, (res) => {
+      let body = "";
+      res.on("data", (d) => (body += d));
+      res.on("end", () => resolve({ status: res.statusCode, json: JSON.parse(body) }));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+
+test("W12. staging in workerd: the wrong host never opens the database; the right one does", { skip, timeout: 240000 }, async () => {
+  const before = rows();
+  // the real alias as MV_STAGING_HOST, reached at 127.0.0.1: refused at the
+  // configuration, no connection, the code in the log
+  const x = await startWrangler({ ...VARS, MV_ENV: "staging", MV_STAGING_HOST: "duomo-2026.mv-duomo.pages.dev" }, connectionEnv(PASSWORDS));
+  let viaHost;
+  try {
+    for (const path of ["/api/participation/poll", "/api/participation/results"]) {
+      const r = await fetch(x.base + path);
+      assert.equal(r.status, 503);
+      assert.equal((await r.json()).error.code, "disabled");
+    }
+    // X-Forwarded-Host is not the request's host
+    const fwd = await fetch(x.base + "/api/participation/poll", { headers: { "X-Forwarded-Host": "duomo-2026.mv-duomo.pages.dev" } });
+    assert.equal(fwd.status, 503);
+    // The Host header is: locally anyone can send it, on Cloudflare it is what
+    // routes the request to a deployment (so it can only name the alias of
+    // the deployment that answers). Recorded here, not a defence.
+    viaHost = await rawGet(x.base, "/api/participation/poll", "duomo-2026.mv-duomo.pages.dev");
+  } finally {
+    await x.stop();
+  }
+  const out = x.output();
+  // the three requests to 127.0.0.1, plus /api/health while waiting for the server
+  assert.ok((out.match(/"event":"config_invalid"[^\n]*"code":"staging_host_mismatch"/g) || []).length >= 3);
+  assert.ok(!/database_unreachable|database_error/.test(out));
+  assert.ok(!/duomo-2026\.mv-duomo|127\.0\.0\.1|mv_participation_backend/.test(out.split("\n").filter((l) => l.includes("config_invalid")).join("\n")), "codes only");
+  // the Host-header request went past the check and reached the database,
+  // which refused it by its marker (development, not staging)
+  assert.equal(viaHost.status, 503);
+  // exactly one database answer: the Host-header request's
+  assert.equal((out.match(/"event":"participation_blocked"[^\n]*"code":"environment_mismatch"/g) || []).length, 1);
+  assert.equal(rows(), before, "nothing written");
+});

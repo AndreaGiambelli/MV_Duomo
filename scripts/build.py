@@ -116,6 +116,55 @@ def files_to_publish():
 
 POLL_MODES = ("", "live")
 
+# The one branch whose deployments may carry the staging configuration
+# (docs/backend-staging-guide.md § 12).
+STAGING_BRANCH = "duomo-2026"
+# Hyperdrive ids of local development: placeholders, never a real configuration
+PLACEHOLDER_ID = re.compile(r"0{31}[1-9]")
+
+
+def staging_config(text):
+    """What in wrangler.toml would give a preview deployment a real
+    database: MV_ENV = "staging" anywhere, or a Hyperdrive id that is not a
+    local placeholder outside [env.production] (at the top level it would
+    apply to previews too, in [env.preview] it does). Read line by line,
+    comments dropped; anything that looks like either counts: better a
+    refused build than a missed binding. [env.production] is left to the
+    production branch's own rules (no binding there in this phase)."""
+    found = []
+    table = ""
+    for line in text.splitlines():
+        code = line.split("#", 1)[0].strip()
+        header = re.match(r"\[\[?\s*([^\]]+?)\s*\]\]?$", code)
+        if header:
+            table = header.group(1)
+            continue
+        m = re.match(r'id\s*=\s*"([^"]*)"', code)
+        if m and not PLACEHOLDER_ID.fullmatch(m.group(1)) and not table.startswith("env.production"):
+            found.append(f"a Hyperdrive id that is not a local placeholder (in [{table or 'top level'}])")
+        if re.match(r'MV_ENV\s*=\s*"staging"', code):
+            found.append('MV_ENV = "staging"')
+    return found
+
+
+def deployment_guard():
+    """On Cloudflare Pages, a wrangler.toml with the staging configuration
+    builds only on the staging branch. The build command runs before Pages
+    compiles the Functions and publishes anything: a refusal here means no
+    deployment at all, configuration and Functions included."""
+    if os.environ.get("CF_PAGES") != "1":
+        return  # local builds: development, nothing is published
+    path = os.path.join(ROOT, "wrangler.toml")
+    if not os.path.isfile(path):
+        return
+    found = staging_config(open(path, encoding="utf-8").read())
+    branch = os.environ.get("CF_PAGES_BRANCH", "")
+    if found and branch != STAGING_BRANCH:
+        sys.exit(
+            f"wrangler.toml has the staging configuration ({'; '.join(sorted(set(found)))}): "
+            f"it may only be deployed from {STAGING_BRANCH}, not from {branch or 'an unknown branch'}"
+        )
+
 
 def poll_mode():
     mode = os.environ.get("MV_POLL_MODE", "")
@@ -151,6 +200,7 @@ def version_local_refs(html, version):
 
 
 def main():
+    deployment_guard()
     pairs = files_to_publish()
     for src, _ in pairs:
         if not os.path.isfile(os.path.join(ROOT, src)):

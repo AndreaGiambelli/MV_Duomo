@@ -106,21 +106,29 @@ test("the static build contains no backend file and still passes its checks", ()
   }
 });
 
-test("wrangler.toml: one date, nodejs_compat only, no database or feature online", () => {
+test("wrangler.toml: one date, nodejs_compat; Preview = staging (Participation only), Production without database", () => {
   const toml = readFileSync(join(ROOT, "wrangler.toml"), "utf8");
   const code = toml.replace(/#[^\n]*/g, "");
   assert.match(code, /^compatibility_date = "2026-12-01"$/m);
   assert.match(code, /^pages_build_output_dir = "dist"$/m);
   assert.match(code, /^compatibility_flags = \["nodejs_compat"\]$/m);
-  assert.ok(!/MV_FEATURES/.test(code), "features in wrangler.toml");
-  // remote environments: no binding, their own MV_ENV
-  assert.match(code, /\[env\.preview\]\s*\nhyperdrive = \[\]/);
-  assert.match(code, /\[env\.production\]\s*\nhyperdrive = \[\]/);
-  assert.match(code, /\[env\.preview\.vars\]\s*\nMV_ENV = "preview"/);
-  assert.match(code, /\[env\.production\.vars\]\s*\nMV_ENV = "production"/);
-  // local bindings: placeholder ids, a placeholder password at most
-  for (const m of code.matchAll(/localConnectionString = "([^"]+)"/g)) {
+  // Preview: exactly one binding, Participation's, the staging configuration
+  const preview = code.slice(code.indexOf("[env.preview]"), code.indexOf("[env.production]"));
+  assert.equal((preview.match(/\[\[env\.preview\.hyperdrive\]\]/g) || []).length, 1);
+  assert.match(preview, /\[\[env\.preview\.hyperdrive\]\]\s*\nbinding = "HYPERDRIVE_PARTICIPATION"\s*\nid = "efc349d680624a40a7ea451c03789e20"/);
+  assert.ok(!/localConnectionString|HYPERDRIVE_CONTRIBUTIONS|HYPERDRIVE_RESEARCH_ANALYTICS/.test(preview));
+  assert.match(preview, /\[env\.preview\.vars\]\s*\nMV_ENV = "staging"\s*\nMV_FEATURES = "participation"\s*\nMV_STAGING_HOST = "duomo-2026\.mv-duomo\.pages\.dev"\s*$/);
+  assert.ok(!/MV_POLL_MODE/.test(code), "the poll page is not switched on here");
+  // Production: no binding, no feature, its own MV_ENV
+  const production = code.slice(code.indexOf("[env.production]"));
+  assert.match(production, /^\[env\.production\]\s*\nhyperdrive = \[\]/);
+  assert.match(production, /\[env\.production\.vars\]\s*\nMV_ENV = "production"\s*$/);
+  assert.ok(!/MV_FEATURES|MV_STAGING_HOST|\bid = /.test(production));
+  // the top level (local development): placeholder ids, a placeholder password at most
+  const top = code.slice(0, code.indexOf("[env.preview]"));
+  assert.ok(!/MV_FEATURES/.test(top));
+  for (const m of top.matchAll(/localConnectionString = "([^"]+)"/g)) {
     assert.match(m[1], /^postgresql:\/\/mv_[a-z_]+_backend:dev-placeholder-not-a-password@127\.0\.0\.1:54322\/postgres$/);
   }
-  for (const m of code.matchAll(/^id = "([^"]+)"/gm)) assert.match(m[1], /^0{31}[1-9]$/);
+  for (const m of top.matchAll(/^id = "([^"]+)"/gm)) assert.match(m[1], /^0{31}[1-9]$/);
 });

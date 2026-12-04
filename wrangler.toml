@@ -56,12 +56,29 @@ id = "00000000000000000000000000000003"
 localConnectionString = "postgresql://mv_research_analytics_backend:dev-placeholder-not-a-password@127.0.0.1:54322/postgres"
 
 # vars and hyperdrive are not inherited: each environment restates them.
-# Previews: no database in this phase (the code refuses any binding there).
+#
+# Preview = staging (docs/backend-staging-guide.md § 12). Pages has one
+# Preview environment for every branch, so three guards keep the staging
+# database to the duomo-2026 branch alone:
+#   * scripts/build.py refuses to build this file on Cloudflare Pages from
+#     any branch but duomo-2026 (no deployment at all);
+#   * the backend works only on MV_STAGING_HOST, the request URL's own host
+#     (any other alias or a hash URL: every module off, no database);
+#   * the staging database answers only to MV_ENV=staging (its protected
+#     marker) and only while its administrative switch is on.
+# Branches whose own wrangler.toml has no binding (lab-facciata) stay
+# previews without a database. The id is the Hyperdrive configuration
+# mv-staging-participation: not a credential (the password lives only in
+# Hyperdrive). The poll page stays off: MV_POLL_MODE is not set.
 [env.preview]
-hyperdrive = []
+[[env.preview.hyperdrive]]
+binding = "HYPERDRIVE_PARTICIPATION"
+id = "efc349d680624a40a7ea451c03789e20"
 
 [env.preview.vars]
-MV_ENV = "preview"
+MV_ENV = "staging"
+MV_FEATURES = "participation"
+MV_STAGING_HOST = "duomo-2026.mv-duomo.pages.dev"
 
 # Production: no binding until the remote Hyperdrive configurations exist
 # and are approved (docs/backend-hyperdrive-setup.md); then their ids go

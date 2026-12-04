@@ -9,7 +9,9 @@ import { handleParticipation } from "../../backend/modules/participation/routes.
 import { readSettings } from "../../backend/modules/participation/settings.js";
 import { verifyHuman } from "../../backend/modules/participation/botcheck.js";
 import { tokenForSubmission, dedupeKey, cookieSeconds, readToken, MAX_COOKIE_SECONDS } from "../../backend/modules/participation/dedupe.js";
-import { CHOICES } from "../../backend/modules/participation/manifest.js";
+import { CHOICES, manifest } from "../../backend/modules/participation/manifest.js";
+import { loadConfig, CONFIG_CODES } from "../../backend/shared/config.js";
+import { createModuleDatabase } from "../../backend/shared/postgres.js";
 import { readFileSync } from "node:fs";
 
 const PEPPER = "ab".repeat(32);
@@ -317,16 +319,183 @@ test("wrong, missing marker or switch off: 'disabled', no cookie, no results, lo
   }
 });
 
+const STAGING_HOST = "duomo-2026.mv-duomo.pages.dev";
+const STAGING = { ...ENV, MV_ENV: "staging", MV_STAGING_HOST: STAGING_HOST };
+const ALIAS = `https://${STAGING_HOST}`;
+
 test("staging: a valid environment with its own bindings; preview still refuses any", async () => {
-  const staging = await api("/api/participation/poll", { env: { ...ENV, MV_ENV: "staging" }, db: fakeDb({ marker: "staging" }) });
+  const staging = await api("/api/participation/poll", { env: STAGING, url: ALIAS, db: fakeDb({ marker: "staging" }) });
   assert.equal(staging.status, 200);
   const preview = await api("/api/participation/poll", { env: { ...ENV, MV_ENV: "preview" }, db: fakeDb({ marker: "staging" }) });
   assert.equal(preview.status, 503);
   // a staging deployment against a production database: blocked by the marker
-  const crossed = await api("/api/participation/poll", { env: { ...ENV, MV_ENV: "staging" }, db: fakeDb({ marker: "production" }) });
+  const crossed = await api("/api/participation/poll", { env: STAGING, url: ALIAS, db: fakeDb({ marker: "production" }) });
   assert.equal(crossed.status, 503);
   // and the other way round
   const back = await api("/api/participation/poll", { env: { ...ENV, MV_ENV: "production" }, db: fakeDb({ marker: "staging" }) });
   assert.equal(back.status, 503);
 });
 
+
+// ------------------------------------------- staging: only on its own alias
+// Every host a request for the staging configuration could arrive on. Only
+// the exact alias reaches the database; the others stop at the
+// configuration (no database opened, every module off) and log the code.
+const HOSTS = [
+  ["https://duomo-2026.mv-duomo.pages.dev", true, "the duomo-2026 alias"],
+  ["https://3f9c2a1b.mv-duomo.pages.dev", false, "a deployment's hash URL"],
+  ["https://lab-facciata.mv-duomo.pages.dev", false, "the lab-facciata alias"],
+  ["https://duomo-2026-test.mv-duomo.pages.dev", false, "a branch made from duomo-2026"],
+  ["https://feature-x.mv-duomo.pages.dev", false, "another branch with the same wrangler.toml"],
+  ["https://mv-duomo.pages.dev", false, "the production pages.dev host"],
+  ["https://milanovisibile.com", false, "the production domain"],
+  ["https://duomo-2026.mv-duomo.pages.dev.example.org", false, "the alias as a prefix"],
+  ["https://evil-duomo-2026.mv-duomo.pages.dev", false, "the alias as a suffix"],
+  ["https://duomo-2026.mv-duomo.pages.dev.", false, "the alias with a trailing dot"],
+  ["https://DUOMO-2026.MV-DUOMO.PAGES.DEV", true, "the alias in capitals (URL lowercases it: the same host)"],
+  ["http://127.0.0.1:8788", false, "local wrangler pages dev"],
+];
+
+test("staging: only the exact alias reaches the database, on every route", async (t) => {
+  const lines = [];
+  t.mock.method(console, "error", (l) => lines.push(l));
+  for (const [url, allowed, what] of HOSTS) {
+    for (const [path, method, body] of [["/api/participation/poll", "GET"], ["/api/participation/vote", "POST", { choice: "no", submission: SUB }], ["/api/participation/results", "GET"]]) {
+      const db = fakeDb({ marker: "staging" });
+      lines.length = 0;
+      // a same-site Origin, as the page itself would send it
+      const headers = method === "POST" ? { Origin: new URL(url).origin } : {};
+      const r = await api(path, { method, body, headers, env: STAGING, url, db });
+      if (allowed) {
+        assert.notEqual(r.status, 503, `${what} ${path}: ${r.text}`);
+        assert.ok(db.calls.length > 0, `${what}: the database is used`);
+      } else {
+        assert.equal(r.status, 503, `${what} ${path}`);
+        assert.equal(r.json.error.code, "disabled");
+        assert.equal(db.calls.length, 0, `${what} ${path}: no database call`);
+        assert.ok(lines.some((l) => l.includes('"event":"config_invalid"') && l.includes('"code":"staging_host_mismatch"')), `${what}: logged`);
+      }
+    }
+  }
+});
+
+test("staging: X-Forwarded-Host, Forwarded, Origin and Referer don't move the check", async () => {
+  for (const headers of [
+    { "X-Forwarded-Host": STAGING_HOST },
+    { "X-Original-Host": STAGING_HOST, Forwarded: `host=${STAGING_HOST}` },
+    { "X-Forwarded-Host": STAGING_HOST, Referer: `${ALIAS}/le-luci-in-duomo/` },
+  ]) {
+    const db = fakeDb({ marker: "staging" });
+    const r = await api("/api/participation/poll", { env: STAGING, url: "https://lab-facciata.mv-duomo.pages.dev", headers, db });
+    assert.equal(r.status, 503, JSON.stringify(headers));
+    assert.equal(db.calls.length, 0);
+  }
+  // the right host with a misleading header still works
+  const db = fakeDb({ marker: "staging" });
+  const ok = await api("/api/participation/poll", { env: STAGING, url: ALIAS, headers: { "X-Forwarded-Host": "evil.example" }, db });
+  assert.equal(ok.status, 200);
+});
+
+test("staging: incomplete or inconsistent settings fail closed", async () => {
+  for (const [env, code] of [
+    [{ ...STAGING, MV_STAGING_HOST: undefined }, "staging_host_missing"],
+    [{ ...STAGING, MV_STAGING_HOST: "" }, "staging_host_missing"],
+    [{ ...STAGING, MV_STAGING_HOST: "https://duomo-2026.mv-duomo.pages.dev" }, "staging_host_invalid"],
+    [{ ...STAGING, MV_STAGING_HOST: "DUOMO-2026.mv-duomo.pages.dev" }, "staging_host_invalid"],
+    [{ ...STAGING, MV_STAGING_HOST: "duomo-2026.mv-duomo.pages.dev:443" }, "staging_host_invalid"],
+    [{ ...STAGING, MV_STAGING_HOST: "duomo-2026.mv-duomo.pages.dev." }, "staging_host_invalid"],
+    [{ ...ENV, MV_ENV: "production", MV_STAGING_HOST: STAGING_HOST }, "staging_host_unexpected"],
+    [{ ...ENV, MV_ENV: "preview", HYPERDRIVE_PARTICIPATION: undefined, MV_STAGING_HOST: STAGING_HOST }, "staging_host_unexpected"],
+    [{ ...STAGING, HYPERDRIVE_PARTICIPATION: undefined }, "participation_binding_missing"],
+    [{ ...STAGING, PARTICIPATION_PEPPER: undefined }, null],
+  ]) {
+    const db = fakeDb({ marker: "staging" });
+    const r = await api("/api/participation/poll", { env, url: ALIAS, db });
+    assert.equal(r.status, 503, JSON.stringify(env));
+    assert.equal(db.calls.length, 0);
+    if (code) {
+      const c = loadConfig(env, { host: STAGING_HOST });
+      assert.ok(c.problems.includes(code), `${code}: ${c.problems}`);
+    }
+  }
+});
+
+test("development (local): no host check, any local address works", async () => {
+  for (const url of ["http://127.0.0.1:8788", "http://localhost:8788", "http://[::1]:8788"]) {
+    const r = await api("/api/participation/poll", { url });
+    assert.equal(r.status, 200, url);
+  }
+});
+
+test("diagnostics: config_invalid carries only codes from the closed list, never a value", async (t) => {
+  const lines = [];
+  t.mock.method(console, "error", (l) => lines.push(l));
+  t.mock.method(console, "log", (l) => lines.push(l));
+  const leaky = {
+    ...STAGING,
+    MV_FEATURES: "participation,unknown-feature-XYZ",
+    MV_STAGING_HOST: "secret-host-VALUE.example",
+    SUPABASE_URL: "https://legacy-VALUE.supabase.co",
+    HYPERDRIVE_PARTICIPATION: { ...BINDING, user: "postgres", connectionString: "postgresql://postgres:PASSWORD-VALUE@db.example:5432/x" },
+  };
+  await api("/api/participation/poll?token=QUERY-VALUE", {
+    env: leaky,
+    url: "https://lab-facciata.mv-duomo.pages.dev",
+    headers: { Cookie: "mv_poll=COOKIE-VALUE", "X-Forwarded-For": "203.0.113.9" },
+  });
+  const logged = lines.join("\n");
+  const entry = JSON.parse(lines.find((l) => l.includes('"event":"config_invalid"')));
+  assert.deepEqual(Object.keys(entry).sort(), ["code", "event", "level", "requestId", "route"]);
+  for (const code of entry.code.split(",")) assert.ok(CONFIG_CODES.includes(code), code);
+  assert.match(entry.code, /mv_features_unknown/);
+  assert.match(entry.code, /legacy_supabase_settings/);
+  assert.match(entry.code, /staging_host_invalid/);
+  assert.match(entry.code, /participation_binding_wrong_role/);
+  for (const value of ["VALUE", "PASSWORD", "203.0.113.9", "lab-facciata", "postgres:", "db.example", "QUERY", "COOKIE", "XYZ"]) assert.ok(!logged.includes(value), value);
+});
+
+test("diagnostics: a valid configuration logs no config_invalid", async (t) => {
+  const lines = [];
+  t.mock.method(console, "error", (l) => lines.push(l));
+  await api("/api/participation/poll", { env: STAGING, url: ALIAS, db: fakeDb({ marker: "staging" }) });
+  await api("/api/participation/poll", { env: { MV_ENV: "preview" }, url: "https://lab-facciata.mv-duomo.pages.dev" });
+  assert.ok(!lines.some((l) => l.includes("config_invalid")));
+});
+
+test("diagnostics: 'suspended' only from an answer of the database, never from a failure", async (t) => {
+  const lines = [];
+  t.mock.method(console, "error", (l) => lines.push(l));
+  // the real adapter with a stand-in pg Client: the status comes from the
+  // query's result row, so a failed connection or query can't produce it
+  const client = (behaviour) =>
+    class {
+      on() {}
+      async connect() {
+        if (behaviour === "connect") throw Object.assign(new Error("refused"), { code: "08006" });
+      }
+      async query() {
+        if (behaviour === "query") throw Object.assign(new Error("timeout"), { code: "57014" });
+        return { rows: [{ result: { status: "suspended" } }] };
+      }
+      async end() {}
+    };
+  const run = async (behaviour) => {
+    lines.length = 0;
+    const r = await api("/api/participation/poll", {
+      env: STAGING,
+      url: ALIAS,
+      db: { open: () => createModuleDatabase(BINDING, { module: "participation", allow: manifest.functions, Client: client(behaviour) }), calls: [] },
+    });
+    return { r, blocked: lines.filter((l) => l.includes('"event":"participation_blocked"')) };
+  };
+  const answered = await run("answer");
+  assert.equal(answered.r.json.error.code, "disabled");
+  assert.equal(answered.blocked.length, 1);
+  assert.match(answered.blocked[0], /"code":"suspended"/);
+  for (const failure of ["connect", "query"]) {
+    const failed = await run(failure);
+    assert.equal(failed.r.status, 503);
+    assert.equal(failed.r.json.error.code, "upstream_unavailable", failure);
+    assert.equal(failed.blocked.length, 0, `${failure}: no participation_blocked`);
+  }
+});
