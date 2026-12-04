@@ -177,7 +177,7 @@ const PASSWORD = "Fake pässword; not real $HOME";
 const IMAGE = "fake/supabase-postgres:17";
 const MIGRATIONS = existsSync(join(ROOT, "supabase/migrations")) ? readdirSync(join(ROOT, "supabase/migrations")).filter((f) => f.endsWith(".sql")) : [];
 
-function remote(action, { state = {}, input, host = "aws-1-eu-central-1.pooler.supabase.com", cert = true, env = {} } = {}) {
+function remote(action, { state = {}, input, host = "aws-1-eu-central-1.pooler.supabase.com", cert = true, env = {}, args = [] } = {}) {
   const d = mkdtempSync(join(dir, "fake-"));
   const docker = join(d, "docker");
   writeFileSync(docker, FAKE_DOCKER);
@@ -186,7 +186,7 @@ function remote(action, { state = {}, input, host = "aws-1-eu-central-1.pooler.s
   writeFileSync(pem, cert ? "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" : "not a certificate\n");
   writeFileSync(join(d, "refs"), `staging_ref=${REF}\nproduction_ref=tsrqponmlkjihgfedcba\nstaging_pooler_host=${host}\nstaging_ca_cert=${pem}\n`);
   writeFileSync(join(d, "state.json"), JSON.stringify(state));
-  const r = run(["staging", action], {
+  const r = run(["staging", action, ...args], {
     input: input ?? `${PASSWORD}\n${REF}\n`,
     env: { MV_DOCKER: docker, MV_REMOTE_PROJECTS: join(d, "refs"), FAKE_DOCKER_STATE: join(d, "state.json"), FAKE_DOCKER_LOG: join(d, "log"), ...env },
   });
@@ -324,4 +324,69 @@ test("R7. --set-backend-password: an interactive psql, \\password given to psql,
   assert.equal(env.PGSSLMODE, "verify-full");
   assert.ok(!("PGPASSWORD" in env));
   assert.equal(stdin, "");
+});
+
+// ---------------------------------------- one marker and switch per module
+const switches = () =>
+  sql("select (select operations_enabled from participation.settings) || ',' || (select operations_enabled from contributions.settings);").out;
+
+test("M9. --module: each module's switch on its own; Participation and Contributions never move together", { skip }, () => {
+  assert.equal(switches(), "true,true");
+  try {
+    const off = run(["local", "--disable", "--module", "contributions"]);
+    assert.equal(off.status, 0, off.out);
+    assert.match(off.out, /operations_enabled = false \(contributions only\)/);
+    assert.equal(switches(), "true,false", "Participation untouched");
+    assert.equal(run(["local", "--disable"]).status, 0, "without --module: Participation, as before");
+    assert.equal(switches(), "false,false");
+    assert.equal(run(["local", "--enable", "--module", "contributions"]).status, 0);
+    assert.equal(switches(), "false,true", "Contributions back on, Participation still off");
+  } finally {
+    run(["local", "--enable"]);
+    run(["local", "--enable", "--module", "contributions"]);
+  }
+  assert.equal(switches(), "true,true");
+});
+
+test("M10. --check shows every module's marker; another environment in any of them is refused", { skip }, () => {
+  const r = run(["local", "--check"]);
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /environment marker: development/);
+  assert.match(r.out, /environment marker \[contributions\]: development/);
+  sql("set role mv_contributions_owner; update contributions.settings set environment = 'staging'; reset role;");
+  try {
+    for (const action of [["--check"], ["--enable"], ["--disable", "--module", "contributions"]]) {
+      const x = run(["local", ...action]);
+      assert.notEqual(x.status, 0, action.join(" "));
+      assert.match(x.out, /declares 'staging', not 'development'/);
+    }
+  } finally {
+    sql("set role mv_contributions_owner; update contributions.settings set environment = 'development'; reset role;");
+  }
+});
+
+test("M11. --module: only with the switch or the password, only known modules; a module without its marker refuses", { skip }, () => {
+  for (const args of [["--check", "--module", "contributions"], ["--apply", "--module", "contributions"], ["--enable", "--module", "research_analytics"], ["--enable", "--module"], ["--enable", "contributions"]]) {
+    const r = run(["local", ...args]);
+    assert.notEqual(r.status, 0, args.join(" "));
+  }
+  sql("set role mv_contributions_owner; delete from contributions.settings; reset role;");
+  try {
+    const r = run(["local", "--enable", "--module", "contributions"]);
+    assert.notEqual(r.status, 0);
+    assert.match(r.out, /no environment marker/);
+    assert.equal(sql("select operations_enabled from participation.settings;").out, "t", "Participation untouched");
+  } finally {
+    sql("set role mv_contributions_owner; insert into contributions.settings (singleton, environment, operations_enabled) values (true, 'development', true); reset role;");
+  }
+});
+
+test("R8. --set-backend-password --module contributions: psql's \\password for that role only", () => {
+  const r = remote("--set-backend-password", { state: { settings: true, marker: "staging (disabled)", history: true } });
+  assert.equal(r.status, 0, r.out);
+  const c = remote("--set-backend-password", { state: { settings: true, marker: "staging (disabled)", history: true }, args: ["--module", "contributions"] });
+  assert.equal(c.status, 0, c.out);
+  const tty = c.runs.filter((x) => x.argv.includes("-it"));
+  assert.equal(tty.length, 1);
+  assert.deepEqual(tty[0].argv.slice(tty[0].argv.indexOf(IMAGE) + 1), ["-X", "-c", "\\password mv_contributions_backend"]);
 });

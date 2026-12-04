@@ -12,8 +12,16 @@
 #   scripts/remote/migrate.sh staging --set-backend-password
 #                                                 psql's \password for mv_participation_backend
 #                                                 (hashed on this Mac, never sent in clear)
-#   scripts/remote/migrate.sh local --check|--apply|--enable|--disable
+#   ... --enable|--disable|--set-backend-password --module contributions
+#                                                 the same for another module: each module has
+#                                                 its own marker and switch (<module>.settings)
+#                                                 and its own role; without --module:
+#                                                 participation, as before
+#   scripts/remote/migrate.sh local --check|--apply|--enable|--disable [--module ...]
 #                                                 the same against the local container (tests)
+#
+# --check shows every module's marker; --apply declares the marker of every
+# module whose settings table exists and is empty, always with the switch OFF.
 #
 # Production is refused in this phase.
 #
@@ -68,9 +76,18 @@ case "$target" in
   staging) expected_env=staging ;;
   local) expected_env=development ;;
   production) die "production is not in this phase (docs/backend-staging-guide.md)" ;;
-  *) die "usage: $0 staging|local --check|--apply|--enable|--disable|--set-backend-password" ;;
+  *) die "usage: $0 staging|local --check|--apply|--enable|--disable|--set-backend-password [--module participation|contributions]" ;;
 esac
 case "$action" in --check | --apply | --enable | --disable | --set-backend-password) ;; *) die "unknown action '${action}'" ;; esac
+# the modules with a marker and a switch of their own (<module>.settings)
+MODULES=(participation contributions)
+module=participation
+if [ $# -gt 2 ]; then
+  [ "${3:-}" = --module ] && [ $# -eq 4 ] || die "usage: $0 $target $action [--module participation|contributions]"
+  case "$action" in --enable | --disable | --set-backend-password) ;; *) die "--module goes with --enable, --disable or --set-backend-password" ;; esac
+  module="$4"
+fi
+case " ${MODULES[*]} " in *" $module "*) ;; *) die "unknown module '$module'" ;; esac
 
 # ------------------------------------------------------------- connection
 if [ "$target" = local ]; then
@@ -126,15 +143,20 @@ qr() { { echo "set session characteristics as transaction read only;"; cat; } | 
 echo "target: $label"
 who="$(echo "select current_user || ' @ ' || current_database() || ', PostgreSQL ' || current_setting('server_version') || ', TLS ' || coalesce((select ssl::text from pg_stat_ssl where pid = pg_backend_pid()), 'n/a');" | qr)" || die "could not connect"
 echo "connected as: $who"
-has_settings="$(echo "select to_regclass('participation.settings') is not null;" | qr)" || die "could not read the database"
+# every module's marker: all must agree with the target, whatever the action
 marker="none"
-if [ "$has_settings" = t ]; then
-  marker="$(echo "select coalesce((select environment || case when operations_enabled then ' (enabled)' else ' (disabled)' end from participation.settings), 'undeclared');" | qr)" || die "could not read the environment marker"
-fi
-echo "environment marker: $marker"
-if [ "$marker" != none ] && [ "$marker" != undeclared ] && [ "${marker%% *}" != "$expected_env" ]; then
-  die "this database declares '${marker%% *}', not '$expected_env'"
-fi
+for m in "${MODULES[@]}"; do
+  has_settings="$(echo "select to_regclass('$m.settings') is not null;" | qr)" || die "could not read the database"
+  this="none"
+  if [ "$has_settings" = t ]; then
+    this="$(echo "select coalesce((select environment || case when operations_enabled then ' (enabled)' else ' (disabled)' end from $m.settings), 'undeclared');" | qr)" || die "could not read the environment marker"
+  fi
+  if [ "$m" = participation ]; then echo "environment marker: $this"; else echo "environment marker [$m]: $this"; fi
+  if [ "$this" != none ] && [ "$this" != undeclared ] && [ "${this%% *}" != "$expected_env" ]; then
+    die "this database declares '${this%% *}', not '$expected_env'"
+  fi
+  [ "$m" = "$module" ] && marker="$this"
+done
 
 # the history table may not exist yet (empty database): then nothing is applied
 has_history="$(echo "select to_regclass('supabase_migrations.schema_migrations') is not null;" | qr)" || die "could not read the database"
@@ -188,25 +210,31 @@ case "$action" in
       } | q >/dev/null || die "$name failed: nothing of it was applied"
       echo "applied: $name"
     done
-    # the marker: declared explicitly, with the switch OFF
-    if [ "$(echo "select to_regclass('participation.settings') is not null;" | q)" = t ] &&
-       [ "$(echo "select count(*) from participation.settings;" | q)" = 0 ]; then
-      echo "set role mv_participation_owner; insert into participation.settings (singleton, environment, operations_enabled) values (true, '$expected_env', false);" | q >/dev/null ||
-        die "could not declare the environment marker"
-      echo "environment marker declared: $expected_env (operations disabled: --enable when ready)"
-    fi
+    # each module's marker: declared explicitly, with the switch OFF
+    for m in "${MODULES[@]}"; do
+      if [ "$(echo "select to_regclass('$m.settings') is not null;" | q)" = t ] &&
+         [ "$(echo "select count(*) from $m.settings;" | q)" = 0 ]; then
+        echo "set role mv_${m}_owner; insert into $m.settings (singleton, environment, operations_enabled) values (true, '$expected_env', false);" | q >/dev/null ||
+          die "could not declare the environment marker of $m"
+        if [ "$m" = participation ]; then
+          echo "environment marker declared: $expected_env (operations disabled: --enable when ready)"
+        else
+          echo "environment marker declared [$m]: $expected_env (operations disabled: --enable --module $m when ready)"
+        fi
+      fi
+    done
     ;;
   --enable | --disable)
     value=$([ "$action" = --enable ] && echo true || echo false)
-    updated="$(echo "set role mv_participation_owner; with u as (update participation.settings set operations_enabled = $value where environment = '$expected_env' returning 1) select count(*) from u;" | q)" ||
+    updated="$(echo "set role mv_${module}_owner; with u as (update $module.settings set operations_enabled = $value where environment = '$expected_env' returning 1) select count(*) from u;" | q)" ||
       die "the update failed: nothing changed"
     [ "$updated" = 1 ] || die "no marker row for '$expected_env' was updated (${updated:-?} rows): nothing changed"
-    echo "operations_enabled = $value"
+    echo "operations_enabled = $value ($module only)"
     echo "note: open connections see it at their next query; nothing else is needed"
     ;;
   --set-backend-password)
     echo "psql asks for the postgres password again (connection), then the new one twice;"
     echo "the new one is hashed here (SCRAM) and only the hash is sent"
-    qtty -c '\password mv_participation_backend'
+    qtty -c "\\password mv_${module}_backend"
     ;;
 esac

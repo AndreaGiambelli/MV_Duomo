@@ -21,17 +21,27 @@ stata accettata.
 
 | Funzione (migration 8, oggi) | Comportamento | Problema |
 |---|---|---|
-| `delete_files(ids)` | cancella le righe non collegate e **libera subito** lo spazio | il database non può sapere se gli oggetti sono già stati tolti da KV: l'ordine dipende solo da chi esegue la procedura |
-| `delete_submission(id)` | cancella il contributo; le righe dei file spariscono **a cascata** e lo spazio si libera subito; restituisce gli `id` | se quell'elenco si perde, gli oggetti restano in KV **senza più traccia** nel database, e lo spazio risulta libero mentre è ancora occupato |
+| `delete_files(ids)` (prima di C0) | cancellava le righe non collegate e **liberava subito** lo spazio | il database non può sapere se gli oggetti sono già stati tolti da KV: l'ordine dipende solo da chi esegue la procedura |
+| `delete_submission(id)` (prima di C0) | cancellava il contributo; le righe dei file spariscono **a cascata** e lo spazio si libera subito; restituisce gli `id` | se quell'elenco si perde, gli oggetti restano in KV **senza più traccia** nel database, e lo spazio risulta libero mentre è ancora occupato |
 
-**Correzione minima proposta (C0, locale):**
+**Correzione C0: fatta in locale il 4 dicembre** (migration 8, test K8, K10, K12, K14):
 - **`delete_submission`** cancella subito il contributo, cioè testi e recapiti, per la
   privacy. I file però non spariscono: si **staccano** (`on delete set null`) e vengono
   segnati `discarded`. Continuano a occupare spazio e restano elencati da
   `orphan_files`.
+- **Gli orfani** si scartano con `discard_files(ids)`: diventano non collegabili e non
+  confermabili, ma restano contati.
+- **`pending_deletions()`** elenca le chiavi KV da cancellare.
 - **Una sola funzione libera lo spazio:** `release_files(ids)`, che sostituisce
-  `delete_files`. Accetta solo file non collegati e va eseguita **dopo** la conferma di
-  cancellazione da KV.
+  `delete_files`. Accetta solo file scartati e va eseguita **dopo** la conferma di
+  cancellazione da KV. Ripeterla non cambia nulla.
+- **Verifiche di K14:**
+  - nessun file perde la riga;
+  - nessuno spazio torna prima di `release_files`;
+  - un file in attesa non si collega né si conferma, nemmeno a mano: lo impedisce un
+    vincolo della tabella;
+  - un errore di KV o un'interruzione prima di `release_files` lascia tutto com'era;
+  - ripetere un passo non ha effetti.
 - **Nella dashboard futura** sarà un'unica azione del Worker, nell'ordine: `delete` in KV
   con esito positivo, poi `release_files`. Finché la dashboard non c'è, l'ordine è
   quello della procedura del § 4.6.
@@ -45,10 +55,10 @@ Ogni modifica arriva con i suoi test e un commit locale.
 
 | # | Modifica | Perché |
 |---|---|---|
-| C0 | correzione della pulizia (§ 0) nella migration 8, ancora non pubblicata | nessun oggetto senza traccia; spazio liberato solo per ultimo |
-| C1 | `migrate.sh`: opzione `--module participation\|contributions` per `--enable`, `--disable` e `--set-backend-password`; `--check` mostra il marcatore di **ogni** modulo; `--apply` dichiara il marcatore di ogni modulo che ne ha la tabella, con l'interruttore **spento**; il rifiuto per ambiente sbagliato vale per ogni marcatore. Il comportamento attuale senza `--module` resta quello di Participation | marcatore e interruttore indipendenti per Contributions, con le protezioni già collaudate (sola lettura prima della conferma, verify-full, password su stdin, almeno una riga aggiornata) |
-| C2 | `wrangler.toml`, `[env.preview]`: `[[env.preview.kv_namespaces]] CONTRIBUTIONS_FILES` con l'id del namespace di staging; `[[env.preview.hyperdrive]] HYPERDRIVE_CONTRIBUTIONS` con l'id della nuova configurazione; `MV_FEATURES = "participation,contributions"`. `[env.production]` invariato | collegamento esplicito, solo per Preview. Il controllo del build tratta già un id reale in Preview come configurazione di staging, costruibile solo da `duomo-2026` |
-| C3 | test: M per `--module`, struttura di `wrangler.toml`, K per la pulizia | come per Participation |
+| C0 | correzione della pulizia (§ 0) nella migration 8, ancora non pubblicata — **fatta** | nessun oggetto senza traccia; spazio liberato solo per ultimo |
+| C1 (**fatta**) | `migrate.sh`: opzione `--module participation\|contributions` per `--enable`, `--disable` e `--set-backend-password`; `--check` mostra il marcatore di **ogni** modulo; `--apply` dichiara il marcatore di ogni modulo che ne ha la tabella, con l'interruttore **spento**; il rifiuto per ambiente sbagliato vale per ogni marcatore. Il comportamento attuale senza `--module` resta quello di Participation | marcatore e interruttore indipendenti per Contributions, con le protezioni già collaudate (sola lettura prima della conferma, verify-full, password su stdin, almeno una riga aggiornata) |
+| C2 (dopo R1 e R5, con gli id veri) | `wrangler.toml`, `[env.preview]`: `[[env.preview.kv_namespaces]] CONTRIBUTIONS_FILES` con l'id del namespace di staging; `[[env.preview.hyperdrive]] HYPERDRIVE_CONTRIBUTIONS` con l'id della nuova configurazione; `MV_FEATURES = "participation,contributions"`. `[env.production]` invariato | collegamento esplicito, solo per Preview. Il controllo del build tratta già un id reale in Preview come configurazione di staging, costruibile solo da `duomo-2026` |
+| C3 | test: M9–M11 e R8 per `--module` (**fatti**), K14 per la pulizia (**fatto**); struttura di `wrangler.toml` con C2 | come per Participation |
 
 Gli id di KV e di Hyperdrive non sono segreti e possono stare nel repository, come quello
 di Participation.
@@ -204,28 +214,63 @@ Con il codice nuovo già pubblicato:
 
 ### 4.6 Pulizia finale (tu), KV prima del database
 
-Con l'interruttore spento:
+Con l'interruttore di Contributions spento. Tre passi; lo spazio si libera solo
+nell'ultimo, e ogni passo si può ripetere.
 
-1. **Elenco:** tutte le chiavi da togliere, cioè tutti i file del collaudo (dopo C0,
-   anche quelli dei contributi cancellati):
+**1. Scarto (database, nessuno spazio restituito).** I contributi si cancellano e i file
+restano tracciati:
 
-   ```sql
-   set role mv_contributions_owner; select string_agg('files/' || id, ' ') from contributions.files; reset role;
-   ```
+```sql
+begin;
+set local role mv_contributions_owner;
+do $$
+declare s contributions.settings;
+begin
+  select * into s from contributions.settings where singleton for update;
+  if not found or s.environment <> 'staging' or s.operations_enabled then
+    raise exception 'not staging with operations disabled: nothing changed';
+  end if;
+  if exists (select 1 from contributions.submissions where not synthetic) or exists (select 1 from contributions.files where not synthetic) then
+    raise exception 'real data present: nothing changed';
+  end if;
+end
+$$;
+select count(contributions.delete_submission(id)) from contributions.submissions;
+select contributions.discard_files(coalesce(array_agg(id), '{}')) from contributions.files where submission_id is null and not discarded;
+commit;
+```
 
-2. **Cancellazione da KV** di quelle chiavi, dalla dashboard KV (oppure `wrangler kv key
-   delete … --namespace-id <id>` con login temporaneo). Poi la verifica: nessuna chiave
-   `files/` rimasta nel namespace.
-3. **Solo dopo, il database,** con una transazione con le stesse garanzie di quella del
-   sondaggio:
-   - `FOR UPDATE` sulla riga del marcatore;
-   - verifica di `staging` e dell'interruttore spento;
-   - annullamento se trova anche un solo dato non sintetico;
-   - poi `release_files` sui file, la cancellazione dei contributi e l'azzeramento di
-     `usage`.
+Poi l'elenco delle chiavi da cancellare:
 
-   Il testo esatto lo preparo con C0.
-4. **Fotografia finale:** `0 | 0 | 0 | 0`; KV vuoto; marcatore `staging false`.
+```sql
+set role mv_contributions_owner; select kv_key from contributions.pending_deletions(); reset role;
+```
+
+**2. KV.** Cancella quelle chiavi dal namespace `mv-staging-contributions` (dashboard KV),
+poi verifica che non resti nessuna chiave `files/`. Se KV rifiuta o la procedura si
+interrompe: nulla da sistemare, si riprende dal passo 2.
+
+**3. Rilascio (database, solo dopo KV):**
+
+```sql
+begin;
+set local role mv_contributions_owner;
+do $$
+declare s contributions.settings;
+begin
+  select * into s from contributions.settings where singleton for update;
+  if not found or s.environment <> 'staging' or s.operations_enabled then
+    raise exception 'not staging with operations disabled: nothing changed';
+  end if;
+end
+$$;
+select contributions.release_files(coalesce(array_agg(id), '{}')) from contributions.pending_deletions();
+delete from contributions.usage;
+commit;
+```
+
+**4. Fotografia finale** (query del § 4.4): `0 | 0 | 0 | 0`; KV vuoto; marcatore
+`staging false`.
 
 ### 4.7 Cosa non si ripete
 
