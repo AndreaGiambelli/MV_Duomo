@@ -15,7 +15,7 @@ Nessuna riga di codice, nessuna migration, nessun servizio remoto finché non de
 |---|---|
 | frontend e testi esistenti (`#contribuisci`, informative) | flussi di moderazione |
 | fotografie, documenti, ricordi, segnalazioni | gestione strutturata dei diritti (resta solo la risposta del form, come testo) |
-| storage privato degli allegati | email automatiche, notifiche |
+| storage privato degli allegati | email automatiche ai visitatori, notifiche diverse da quella amministrativa (§ 8) |
 | recapiti cancellabili senza toccare i materiali | account dei visitatori |
 | idempotenza, validazione, antiabuso, limiti atomici | catalogazione, derivati (miniature, EXIF), ricerca |
 | infrastruttura collaudata: Pages Functions, Access, Hyperdrive, PostgreSQL, marcatore, interruttore | ruolo e rotte della dashboard (punto 4 della roadmap) |
@@ -177,7 +177,11 @@ contrassegnarli come esaminati. Forma minima prevista:
    5. `--enable`;
    6. collaudo in gruppi più corti di quelli del sondaggio: invio, file, limiti, kill
       switch, ripristino.
-4. Il resto (Turnstile, pulizia automatica, dashboard) segue la roadmap.
+4. **Notifica email (§ 8):** dopo il collaudo di base e solo con il dominio sul DNS di
+   Cloudflare. Comprende il Worker `mv-notify`, il service binding, l'indirizzo verificato
+   e una prova in staging (una email per un contributo nuovo, nessuna per un nuovo
+   tentativo).
+5. Il resto (Turnstile, pulizia automatica, dashboard) segue la roadmap.
 
 ## 7. Privacy
 
@@ -189,7 +193,98 @@ contrassegnarli come esaminati. Forma minima prevista:
 - **Da completare prima del codice:** la scheda privacy by design del modulo e i `.todo`
   delle informative (dove sono conservati i file, per quanto tempo, contatto).
 
-## 8. Decisioni
+## 8. Notifica email amministrativa (unica aggiunta alla V1)
+
+Requisito: un'email a un solo destinatario fisso e verificato per ogni contributo
+salvato. Nessun allegato e nessun dato personale; nessun doppione in caso di nuovo
+tentativo; un errore dell'email non tocca il salvataggio; nessun nuovo fornitore né
+piano a pagamento; niente code né nuovi tentativi automatici.
+
+### 8.1 Cosa dice la documentazione Cloudflare (4 dicembre 2026)
+
+| Punto | Fatto |
+|---|---|
+| Servizio | **Email Service**, invio in **beta**. Il vecchio «send email from Workers» di Email Routing è indicato come percorso precedente |
+| Costo | Workers Free: **gratuito, solo verso indirizzi di destinazione verificati** nell'account. Altri destinatari richiedono Workers Paid. Gli invii a indirizzi verificati non consumano la quota giornaliera |
+| Prerequisito | «You must be using Cloudflare **DNS**»: il dominio mittente deve avere il DNS su Cloudflare. L'attivazione aggiunge record MX, SPF, DKIM e DMARC su `cf-bounce.<dominio>` (DMARC solo se manca) |
+| Uso da un Worker | binding `[[send_email]]`, `env.NOTIFY.send({ to, from, subject, text })`; può essere limitato a **un solo destinatario** (`destination_address`) e a mittenti precisi (`allowed_sender_addresses`) |
+| Pages Functions | il binding email **non è supportato**: Pages ha solo un sottoinsieme di binding, e l'email non c'è. Rimedio documentato: un **Worker separato** con il binding email, chiamato da Pages tramite **service binding** (supportato, senza costi di richiesta aggiuntivi) |
+
+Ne seguono due conseguenze:
+
+1. serve un **piccolo Worker in più**, non un nuovo fornitore;
+2. serve un **dominio con DNS su Cloudflare**. Oggi il progetto non ne usa nessuno: le
+   anteprime stanno su `*.pages.dev`, e la decisione sul DNS è già aperta per il rate
+   limiting al bordo (B4). Senza questo prerequisito la notifica non si può attivare.
+
+### 8.2 Disegno minimo
+
+```
+POST /api/contributions (Pages Function)
+   └─ submit() in PostgreSQL → { status: "created" | "duplicate" }   ← il salvataggio, già confermato
+         solo se "created":
+         context.waitUntil( env.NOTIFY.fetch(…{ kind, files, environment }) )   ← dopo la risposta, errori ignorati
+                                     │ service binding (nessun URL pubblico)
+                              Worker mv-notify (workers_dev = false, nessuna rotta)
+                                     └─ env.EMAIL.send(…) verso l'unico indirizzo verificato
+```
+
+- **Nessun doppione:** l'email parte solo quando `submit()` ha appena creato il
+  contributo. Un nuovo tentativo con la stessa `submission` riceve `duplicate` e non
+  invia nulla. Lo garantisce il vincolo `unique` nel database, non lo stato del Worker.
+- **Il salvataggio non dipende dall'email:**
+  - la notifica parte dopo il commit, con `waitUntil`, quindi la risposta al visitatore
+    non aspetta;
+  - qualunque errore viene ignorato; nel log resta solo il codice chiuso
+    `notify_failed`, senza valori;
+  - niente nuovi tentativi.
+
+  Se una notifica si perde, il contributo è comunque salvato e visibile dalla dashboard,
+  che resta la fonte di verità.
+- **Contenuto fisso, senza dati personali.**
+  - Oggetto: «Nuovo contributo ricevuto».
+  - Testo: tipo (materiale o ricordo), numero di allegati, ambiente (staging o
+    produzione), giorno, e l'indicazione di dove leggerlo (dashboard, o editor SQL finché
+    non c'è).
+  - Mai nome, email, testo, link, nomi dei file o allegati.
+- **Destinatario unico:** binding limitato al solo indirizzo verificato, e mittente
+  limitato a un indirizzo del dominio (per esempio `contributi@<dominio>`).
+  L'indirizzo personale **non va nel repository**. Si verifica in dashboard e si
+  configura nel binding del Worker `mv-notify` dalla dashboard, oppure in un
+  `wrangler.toml` di quel Worker tenuto fuori da git. Cloudflare impedisce comunque, sul
+  piano gratuito, di scrivere a indirizzi non verificati.
+- **Il Worker `mv-notify` non è raggiungibile dall'esterno:** niente `workers.dev`,
+  niente rotte. Lo chiama solo Pages tramite il service binding. Sta nel repository
+  (`workers/notify/`) e fa una sola cosa: compone il testo fisso e lo invia.
+- **Staging e produzione:** il service binding solo dove il modulo è attivo. In staging
+  il testo dice «staging», così non si confonde con un contributo vero.
+- **In locale:** Wrangler simula l'invio (il messaggio finisce in un file locale) e il
+  service binding verso il Worker in esecuzione accanto. I test verificano: una notifica
+  per `created`, nessuna per `duplicate`, salvataggio riuscito anche con la notifica che
+  fallisce, nessun dato personale nel testo.
+
+### 8.3 Perché oggi, e cosa costa
+
+| Elemento | Necessario perché | Costo |
+|---|---|---|
+| Worker `mv-notify` | Pages non ha il binding email | un deploy in più (Wrangler o editor della dashboard); nessun secret |
+| Service binding | unico collegamento documentato da Pages a un Worker | nessuno |
+| Dominio con DNS su Cloudflare | prerequisito di Email Service | decisione DNS (già necessaria per B4); piano Free della zona |
+| Indirizzo verificato | sul piano gratuito si scrive solo a indirizzi verificati | una conferma via email |
+
+Rischi:
+
+- **Beta:** l'invio è in beta, quindi il servizio può cambiare; lo mitiga il fatto che la
+  notifica è facoltativa per il funzionamento.
+- **Quota prudente per gli account nuovi:** non riguarda gli invii a indirizzi
+  verificati.
+
+**Alternativa ancora più semplice, se il DNS non si sposta:** nessuna email. La V1
+funziona lo stesso, e i contributi nuovi si vedono dalla dashboard (contatore dei non
+esaminati). La notifica si aggiunge quando il dominio sarà su Cloudflare, senza toccare
+database e API.
+
+## 9. Decisioni
 
 1. **Storage:** R2 (dopo aver guardato tu il checkout dell'abbonamento) oppure KV per
    iniziare?
@@ -198,3 +293,7 @@ contrassegnarli come esaminati. Forma minima prevista:
 3. **Limiti iniziali:** per esempio 10 invii al minuto e 500 MB caricati all'ora per
    tutto il modulo; massimo 10 file per invio, come dice il form.
 4. **Indirizzo di contatto** per le informative.
+5. **Notifica email:** sposti il DNS di un dominio (per esempio `milanovisibile.com`) su
+   Cloudflare, decisione condivisa con B4? Se no, V1 senza email e notifica rimandata.
+6. **Mittente e destinatario della notifica:** un indirizzo mittente del dominio e il tuo
+   indirizzo verificato, configurato fuori dal repository.
