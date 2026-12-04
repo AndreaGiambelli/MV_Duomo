@@ -5,8 +5,10 @@
 //   node render/bake-halos.mjs http://localhost:8744
 //
 // Each glow unit of the facade (#Logos .glow-unit, as js/duomoLights.js
-// builds them) gets a halo: the same SVG filters as the live test (the
-// facade's 4 drop-shadow layers, "full", and the 2-layer one, "light"),
+// builds them) gets a halo: the article's own SVG glow (GLOW_LAYERS in
+// js/duomoLights.js: the facade's 4 layers, "full", and the catalog's 2,
+// "light"), at the article's radius (a CSS blur radius R is stdDeviation
+// R; the first bake, in git history, used R/2: half as wide a halo),
 // minus the unit itself (the vector sign stays on top, sharp). A unit whose
 // tubes are switched by a light sequence gets one halo per step, so each
 // step's glow comes on and goes off with its own tubes. Steps are found by
@@ -23,9 +25,14 @@ const OUT = path.join(ROOT, "lab/halos");
 const RES = 2; // px per facade unit
 const QUALITY = 0.85; // WebP
 const WATCH_MS = 28000; // two of the longest cycle (13 s), and a margin
+// the article's layers; room: how far the glow reaches (3 standard
+// deviations of the chained blurs, and a unit to spare)
+const reach = (layers) => Math.ceil(3 * Math.sqrt(layers.reduce((s, [r]) => s + r ** 2, 0)) + 1);
+const FULL = [[0.2, 1], [1.5, 0.75], [3.5, 0.5], [7, 0.28]];
+const LIGHT = [[1, 1], [3, 1]];
 const MODES = {
-  full: { layers: [[0.2, 1], [1.5, 0.75], [3.5, 0.5], [7, 0.28]], room: 14 },
-  light: { layers: [[1, 1], [3, 1]], room: 6 },
+  full: { layers: FULL, room: reach(FULL) },
+  light: { layers: LIGHT, room: reach(LIGHT) },
 };
 
 fs.rmSync(OUT, { recursive: true, force: true });
@@ -162,7 +169,7 @@ for (let i = 0; i < halos.length; i++) {
               s.setAttribute("in", input);
               s.setAttribute("dx", "0");
               s.setAttribute("dy", "0");
-              s.setAttribute("stdDeviation", radius / 2);
+              s.setAttribute("stdDeviation", radius);
               s.setAttribute("flood-color", color);
               s.setAttribute("flood-opacity", opacity);
               s.setAttribute("result", "g" + k);

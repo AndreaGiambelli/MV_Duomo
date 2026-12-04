@@ -66,15 +66,26 @@ body {
   display: none !important;
 }
 
-/* ---------- variants of the glow (the facade's own rule is the full one) ---------- */
+/* ---------- the glow ---------- */
 
-body.glow-light #Logos .glow-unit {
-  /* the catalog's cheap 2-layer glow (style.css, #logo-wall-grid) */
-  filter: drop-shadow(0 0 1px var(--glow-color, #fff)) drop-shadow(0 0 3px var(--glow-color, #fff));
+/* the SVG glow is set per unit by js/duomoLights.js (the article's) or by
+   lab/facciata.js (75% / 50%); the baked halos sit over the facade's SVG
+   in a layer of their own */
+.lab-halos {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
 }
-
-body.glow-none #Logos .glow-unit {
-  filter: none;
+.lab-halos div,
+.lab-halos img {
+  position: absolute;
+}
+.lab-halo-year {
+  transition: opacity 0.35s ease;
+}
+.lab-halo-flick {
+  inset: 0;
 }
 
 body.flicker-off #Logos .glow-unit,

@@ -163,10 +163,6 @@ def main():
     if os.path.exists(lab):
         text = open(lab, encoding="utf-8").read().replace('<html lang="it">', f'<html lang="it" data-asset-version="{version}">', 1)
         open(lab, "w", encoding="utf-8").write(version_local_refs(text, version))
-    # LAB: the article as it is, plus lab/glow-test.js (glow test on phones)
-    test = html.replace("<head>", '<head>\n    <meta name="robots" content="noindex, nofollow" />', 1)
-    test = test.replace("</body>", f'  <script src="lab/glow-test.js?v={version}"></script>\n  </body>', 1)
-    open(os.path.join(OUT, "lab-articolo.html"), "w", encoding="utf-8").write(test)
 
     # the facade's photos, versioned like the rest
     facade = os.path.join(OUT, "svg/facade/facade.svg")
@@ -287,7 +283,7 @@ def check(version):
         return rel in published or rel + "/index.html" in published
 
     # addresses in the project's pages
-    for page in ("index.html", "informative/privacy.html", "informative/materiali.html", "lab-facciata.html", "lab-articolo.html"):  # LAB
+    for page in ("index.html", "informative/privacy.html", "informative/materiali.html", "lab-facciata.html"):  # LAB
         if not os.path.exists(os.path.join(OUT, page)):
             continue
         base = os.path.dirname(f"{PROJECT}/{page}")

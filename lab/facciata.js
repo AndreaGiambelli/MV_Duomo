@@ -88,13 +88,16 @@
       fmt: (v) => (v === 0 ? "nessuna" : Math.round(v * 700) + " ms"),
     },
     {
-      key: "glow", label: "Bagliore delle insegne", type: "choice", def: "full",
-      choices: [["full", "Pieno (4 livelli)"], ["light", "Leggero (2)"], ["none", "Nessuno"]],
-    },
-    {
-      key: "glowTech", label: "Tecnica del bagliore", type: "choice", def: "svg",
-      choices: [["svg", "Filtri SVG"], ["css", "CSS (come l'articolo)"]],
-      hint: "Safari e tutti i browser su iPhone non disegnano il bagliore CSS sugli elementi interni dell'SVG: lì si vede solo con i filtri SVG.",
+      key: "glow", label: "Bagliore delle insegne", type: "choice", def: "svg100",
+      choices: [
+        ["svg100", "SVG pieno (articolo)"],
+        ["svg75", "SVG 75%"],
+        ["svg50", "SVG 50%"],
+        ["pre-full", "Precalcolato pieno"],
+        ["pre-light", "Precalcolato leggero"],
+        ["none", "Nessuno"],
+      ],
+      hint: "SVG pieno è il bagliore dell'articolo. 75% e 50% riducono il raggio, non l'intensità. Precalcolato: lo stesso bagliore pieno (4 livelli) o quello del catalogo (2), al raggio dell'articolo, calcolato una volta in immagini.",
     },
     { key: "flicker", label: "Sfarfallio", type: "choice", def: "on", choices: [["on", "Sì"], ["off", "No"]] },
     {
@@ -641,7 +644,7 @@
     const s = scaleShown || 0;
     const vv = window.visualViewport;
     const lines = [
-      `FPS ${fps.toFixed(0)}  peggior frame ${worstShown.toFixed(0)} ms   variante ${variant}`,
+      `FPS ${fps.toFixed(0)}  frame medio ${fps ? (1000 / fps).toFixed(1) : "-"} ms  peggiore ${worstShown.toFixed(0)} ms   variante ${variant}`,
       `viewport ${Math.round(vw)}×${Math.round(vh)}  inner ${innerWidth}×${innerHeight}` +
         (vv ? `  visual ${Math.round(vv.width)}×${Math.round(vv.height)}` : "") +
         `  DPR ${devicePixelRatio}`,
@@ -652,8 +655,10 @@
       `camera x ${shown.x.toFixed(1)}u (${Math.round(((shown.x - SIGNS_LEFT) / (SIGNS_RIGHT - SIGNS_LEFT)) * 100)}%)` +
         `  y ${shown.y.toFixed(1)}u` +
         (variant === "C" ? `  rotazione ${f1(shown.psi / RAD)}°` : ""),
-      `bagliore: ${params.glow} · ${params.glowTech === "svg" ? "filtri SVG" : "CSS"}` +
-        (glow.units ? `  (${glow.units.length} unità)` : "  (in preparazione)"),
+      `bagliore: ${PARAMS.find((p) => p.key === "glow").choices.find(([v]) => v === params.glow)[1]}` +
+        (glow.units ? `  ·  ${glow.units.length} unità` : "  (in preparazione)") +
+        `  ·  filtri nella pagina ${document.querySelectorAll("filter").length}` +
+        (halos.manifest ? `  ·  aloni ${halos.manifest.halos.length}` : ""),
       `sensore: ${gyro.state}` + (gyro.listening && gyro.samples ? `  ${gyro.hz.toFixed(0)} Hz` : ""),
     ];
     if (gyro.listening && gyro.raw) {
@@ -737,124 +742,203 @@
 
   function applyLook() {
     const body = document.body;
-    body.classList.toggle("glow-light", params.glow === "light");
-    body.classList.toggle("glow-none", params.glow === "none");
+    const flickerWas = body.classList.contains("flicker-off");
     body.classList.toggle("flicker-off", params.flicker === "off");
     body.classList.toggle("bg-photo", params.background === "photo");
     body.classList.toggle("bg-none", params.background === "none");
+    if (flickerWas !== (params.flicker === "off")) syncHaloFlicker();
   }
 
-  /// The glow as real SVG filters ///
+  /// The glow: six ways to compare ///
 
-  // The facade's glow (style.css, #Logos .glow-unit) is a CSS filter:
-  // drop-shadow() on elements inside the SVG. WebKit -- Safari, and every
-  // browser on iPhone -- doesn't draw CSS filter functions on SVG elements
-  // other than the root: there the signs show with no glow at all. A filter
-  // referenced by url() works everywhere, so the same layers (blur radius,
-  // colour, opacity, chained like CSS chains them) are rebuilt here as one
-  // <filter> per glow unit, its region fitted to the unit (in the unit's
-  // own user space) plus room for the glow, so no buffer is larger than it
-  // needs to be.
-  const SVG_NS = "http://www.w3.org/2000/svg";
-  const GLOW_LAYERS = {
-    // [CSS blur radius, opacity]: style.css's 4 layers, and the 2-layer one
-    full: [[0.2, 1], [1.5, 0.75], [3.5, 0.5], [7, 0.28]],
-    light: [[1, 1], [3, 1]],
-  };
-  const GLOW_ROOM = 20; // units around each unit for the glow to spread into
-  const glow = { units: null, unlit: [], defs: null, built: {} };
+  // svg100 is exactly the article's glow: js/duomoLights.js sets it on
+  // every facade unit itself (its GLOW_LAYERS.facade, an SVG filter fitted
+  // to the unit). svg75 and svg50: the same layers with 75% / 50% of each
+  // radius (the opacities unchanged), made with the article's own helpers.
+  // pre-full and pre-light: halos baked once into images by
+  // render/bake-halos.mjs at the article's radius -- the facade's 4 layers,
+  // and the catalog's 2 -- shown over the facade, following its year, its
+  // flicker and its light sequences with opacity only. none: no glow.
+  // One technique at a time: each unit's filter is written only when the
+  // mode changes it (setSvgFilter), each definition is made once
+  // (svgFilter), and the halo layers are hidden unless their mode is on.
+  const GLOW_FACTORS = { svg100: 1, svg75: 0.75, svg50: 0.5 };
+  const glow = { units: null, article: [] };
 
-  function prepareSvgGlow() {
-    const svg = map.querySelector("svg");
-    if (!svg) return;
-    glow.defs = document.createElementNS(SVG_NS, "defs");
-    glow.defs.id = "lab-glow-filters";
-    svg.prepend(glow.defs);
-    glow.units = Array.from(svg.querySelectorAll("#Logos .glow-unit")).map((el, i) => {
-      let box = null;
-      try {
-        box = el.getBBox();
-      } catch (err) {
-        box = null;
-      }
-      const color = el.style.getPropertyValue("--glow-color").trim() || "#fff";
-      return { el, i, color, box };
-    });
-    // the painted (not neon) signs: brightness(0.55) saturate(0.85)
-    glow.unlit = Array.from(svg.querySelectorAll("#Logos .unlit"));
-    const f = document.createElementNS(SVG_NS, "filter");
-    f.id = "lab-unlit";
-    f.setAttribute("color-interpolation-filters", "sRGB");
-    const sat = document.createElementNS(SVG_NS, "feColorMatrix");
-    sat.setAttribute("type", "saturate");
-    sat.setAttribute("values", "0.85");
-    const dim = document.createElementNS(SVG_NS, "feComponentTransfer");
-    ["R", "G", "B"].forEach((ch) => {
-      const fn = document.createElementNS(SVG_NS, "feFunc" + ch);
-      fn.setAttribute("type", "linear");
-      fn.setAttribute("slope", "0.55");
-      dim.append(fn);
-    });
-    f.append(sat, dim);
-    glow.defs.append(f);
+  function prepareGlow() {
+    glow.units = Array.from(map.querySelectorAll("#Logos .glow-unit"));
+    // the article's own filter on each unit, as js/duomoLights.js set it
+    glow.article = glow.units.map((u) => u.style.getPropertyValue("filter"));
   }
 
-  function buildGlowFilters(mode) {
-    if (glow.built[mode] || !glow.units) return;
-    glow.built[mode] = true;
-    const frag = document.createDocumentFragment();
-    glow.units.forEach((u) => {
-      const f = document.createElementNS(SVG_NS, "filter");
-      f.id = `lab-glow-${mode}-${u.i}`;
-      f.setAttribute("color-interpolation-filters", "sRGB");
-      if (u.box && u.box.width + u.box.height > 0) {
-        f.setAttribute("filterUnits", "userSpaceOnUse");
-        f.setAttribute("x", u.box.x - GLOW_ROOM);
-        f.setAttribute("y", u.box.y - GLOW_ROOM);
-        f.setAttribute("width", u.box.width + 2 * GLOW_ROOM);
-        f.setAttribute("height", u.box.height + 2 * GLOW_ROOM);
-      } else {
-        f.setAttribute("x", "-50%");
-        f.setAttribute("y", "-50%");
-        f.setAttribute("width", "200%");
-        f.setAttribute("height", "200%");
-      }
-      let input = "SourceGraphic";
-      GLOW_LAYERS[mode].forEach(([radius, opacity], k) => {
-        const s = document.createElementNS(SVG_NS, "feDropShadow");
-        s.setAttribute("in", input);
-        s.setAttribute("dx", "0");
-        s.setAttribute("dy", "0");
-        s.setAttribute("stdDeviation", radius / 2); // CSS blur radius = 2 sigma
-        s.setAttribute("flood-color", u.color);
-        s.setAttribute("flood-opacity", opacity);
-        s.setAttribute("result", "g" + k);
-        f.append(s);
-        input = "g" + k;
-      });
-      frag.append(f);
-    });
-    glow.defs.append(frag);
+  function scaledGlow(unit, i, factor) {
+    const layers = GLOW_LAYERS.facade.map(([radius, opacity]) => [radius * factor, opacity]);
+    const box = unit.getBBox();
+    const reach = glowReach(layers);
+    const color = unit.style.getPropertyValue("--glow-color").trim() || "#fff";
+    const region = box.width || box.height
+      ? { x: box.x - reach, y: box.y - reach, width: box.width + 2 * reach, height: box.height + 2 * reach }
+      : null;
+    return svgFilter(`lab-glow-${Math.round(factor * 100)}-${i}`, (f) => appendShadows(f, layers, color), region);
   }
 
   function applyGlow() {
     if (!glow.units) return;
-    const svgTech = params.glowTech === "svg";
-    if (svgTech && params.glow !== "none") buildGlowFilters(params.glow);
-    glow.units.forEach((u) => {
-      u.el.style.filter = !svgTech ? "" : params.glow === "none" ? "none" : `url(#lab-glow-${params.glow}-${u.i})`;
+    const factor = GLOW_FACTORS[params.glow];
+    glow.units.forEach((unit, i) => {
+      const value = factor === 1 ? glow.article[i] : factor ? scaledGlow(unit, i, factor) : "none";
+      setSvgFilter(unit, value);
     });
-    glow.unlit.forEach((g) => (g.style.filter = svgTech ? "url(#lab-unlit)" : ""));
+    showHalos();
+  }
+
+  /// Baked halos (render/bake-halos.mjs -> lab/halos/) ///
+
+  // One image per glow unit, or per step of a light sequence, over the
+  // facade's SVG in a layer of its own. Nothing in it is filtered: only
+  // opacities change, which the browser composites without drawing again:
+  //   year box   follows the sign's [data-logo] groups (the year's fade)
+  //   flicker    the same neon-flicker as the unit, on the same clock
+  //   image      follows its step's tubes (the light sequence)
+  const FLICKER = [
+    { offset: 0, opacity: 1 },
+    { offset: 0.36, opacity: 1 },
+    { offset: 0.38, opacity: 0.6 },
+    { offset: 0.4, opacity: 1 },
+    { offset: 0.94, opacity: 1 },
+    { offset: 0.96, opacity: 0.45 },
+    { offset: 0.98, opacity: 1 },
+    { offset: 1, opacity: 1 },
+  ].map((k) => ({ ...k, easing: "ease" })); // CSS's default, per segment
+  const assetVersion = document.documentElement.dataset.assetVersion;
+  const versionQuery = assetVersion ? "?v=" + assetVersion : "";
+  const halos = { manifest: null, loading: null, layers: {}, flickers: [] };
+
+  function pct(v, of) {
+    return (v / of) * 100 + "%";
+  }
+
+  function buildHaloLayer(which) {
+    const manifest = halos.manifest;
+    const units = map.querySelectorAll("#Logos .glow-unit");
+    const layer = document.createElement("div");
+    layer.className = "lab-halos";
+    layer.hidden = true;
+    map.append(layer);
+    const byUnit = new Map();
+    manifest.halos.forEach((h, n) => {
+      if (!byUnit.has(h.unit)) byUnit.set(h.unit, []);
+      byUnit.get(h.unit).push({ ...h, n });
+    });
+    const tubeImgs = new Map(); // tube -> images following it
+    const groupBoxes = new Map(); // [data-logo] group -> year boxes it drives
+    byUnit.forEach((list, ui) => {
+      const unit = units[ui];
+      if (!unit) return;
+      const x0 = Math.min(...list.map((h) => h[which].x));
+      const y0 = Math.min(...list.map((h) => h[which].y));
+      const x1 = Math.max(...list.map((h) => h[which].x + h[which].w));
+      const y1 = Math.max(...list.map((h) => h[which].y + h[which].h));
+      const year = document.createElement("div");
+      year.className = "lab-halo-year";
+      Object.assign(year.style, { left: pct(x0, VB_W), top: pct(y0, VB_H), width: pct(x1 - x0, VB_W), height: pct(y1 - y0, VB_H) });
+      const flick = document.createElement("div");
+      flick.className = "lab-halo-flick";
+      year.append(flick);
+      const all = unit.querySelectorAll("*");
+      list.forEach((h) => {
+        const img = document.createElement("img");
+        img.alt = "";
+        img.decoding = "async";
+        img.src = `lab/halos/${which}/${h.n}.webp${versionQuery}`;
+        const r = h[which];
+        Object.assign(img.style, { left: pct(r.x - x0, x1 - x0), top: pct(r.y - y0, y1 - y0), width: pct(r.w, x1 - x0), height: pct(r.h, y1 - y0) });
+        flick.append(img);
+        if (h.tubes && !h.still) {
+          const tube = all[h.tubes[0]];
+          if (tube) {
+            if (!tubeImgs.has(tube)) tubeImgs.set(tube, []);
+            tubeImgs.get(tube).push(img);
+            img.style.opacity = tube.style.opacity === "" ? 1 : tube.style.opacity;
+          }
+        }
+      });
+      const groups = [];
+      for (let g = unit.closest("[data-logo]"); g && g.id !== "Logos"; g = g.parentElement.closest("[data-logo]")) groups.push(g);
+      const rec = { year, groups };
+      groups.forEach((g) => {
+        if (!groupBoxes.has(g)) groupBoxes.set(g, []);
+        groupBoxes.get(g).push(rec);
+      });
+      setHaloYear(rec);
+      layer.append(year);
+      halos.flickers.push({ unit, flick, anim: null });
+    });
+    // the year's fade and the light sequences both set inline opacity, on
+    // the groups and on the tubes: the halos follow, nothing else
+    new MutationObserver((records) => {
+      records.forEach((r) => {
+        const imgs = tubeImgs.get(r.target);
+        if (imgs) {
+          const o = r.target.style.opacity === "" ? 1 : r.target.style.opacity;
+          imgs.forEach((img) => (img.style.opacity = o));
+        }
+        const boxes = groupBoxes.get(r.target);
+        if (boxes) boxes.forEach(setHaloYear);
+      });
+    }).observe(map.querySelector("#Logos"), { subtree: true, attributes: true, attributeFilter: ["style"] });
+    syncHaloFlicker();
+    return layer;
+  }
+
+  function setHaloYear(rec) {
+    rec.year.style.opacity = rec.groups.reduce((p, g) => p * (g.style.opacity === "" ? 1 : +g.style.opacity), 1);
+  }
+
+  // each halo flickers on its unit's own clock; none while the flicker is
+  // off (the units' CSS animation is gone then too)
+  function syncHaloFlicker() {
+    halos.flickers.forEach((f) => {
+      if (f.anim) f.anim.cancel();
+      f.anim = null;
+    });
+    if (params.flicker === "off") return;
+    requestAnimationFrame(() =>
+      halos.flickers.forEach((f) => {
+        const css = f.unit.getAnimations().find((a) => a.animationName === "neon-flicker");
+        if (!css) return;
+        css.ready.then(() => {
+          if (params.flicker === "off" || f.anim) return;
+          f.anim = f.flick.animate(FLICKER, { duration: 9000, iterations: Infinity, delay: css.effect.getTiming().delay });
+          f.anim.startTime = css.startTime;
+        });
+      })
+    );
+  }
+
+  async function showHalos() {
+    const which = params.glow === "pre-full" ? "full" : params.glow === "pre-light" ? "light" : null;
+    Object.entries(halos.layers).forEach(([k, l]) => (l.hidden = k !== which));
+    if (!which || !glow.units) return;
+    if (!halos.manifest) {
+      halos.loading =
+        halos.loading ||
+        fetch("lab/halos/halos.json" + versionQuery)
+          .then((r) => r.json())
+          .then((m) => (halos.manifest = m));
+      await halos.loading;
+    }
+    if (!halos.layers[which]) halos.layers[which] = buildHaloLayer(which);
+    // the mode may have changed while the images' list was loading
+    Object.entries(halos.layers).forEach(([k, l]) => (l.hidden = k !== (params.glow === "pre-full" ? "full" : params.glow === "pre-light" ? "light" : null)));
   }
 
   function setParam(key, value) {
     params[key] = value;
     if (key === "height" && whole) setWhole(false);
     if (key === "year") showYear();
-    if (key === "glow" || key === "flicker" || key === "background" || key === "glowTech") {
-      applyLook();
-      applyGlow();
-    }
+    if (key === "flicker" || key === "background") applyLook();
+    if (key === "glow") applyGlow();
     if (key === "smoothing" || key === "response") {
       // the filters start again from the current value, no jump
       gyro.yaw.reset();
@@ -982,8 +1066,12 @@
     // js/duomoLights.js builds the light sequences (which add glow units of
     // their own) in the frame after this event: the filters come after them
     requestAnimationFrame(() =>
-      setTimeout(() => {
-        prepareSvgGlow();
+      setTimeout(function waitForArticleGlow(tries = 0) {
+        // js/duomoLights.js gives each unit its filter after the sequences
+        const units = map.querySelectorAll("#Logos .glow-unit");
+        const ready = units.length && Array.from(units).every((u) => u.style.getPropertyValue("filter"));
+        if (!ready && tries < 30) return setTimeout(() => waitForArticleGlow(tries + 1), 100);
+        prepareGlow();
         applyGlow();
       }, 50)
     );
