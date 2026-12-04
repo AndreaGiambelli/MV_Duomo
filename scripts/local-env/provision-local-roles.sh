@@ -37,5 +37,20 @@ insert into participation.settings (singleton, environment, operations_enabled)
 values (true, 'development', true)
 on conflict (singleton) do update set environment = 'development';
 SQL
+# the same for contributions, once its schema exists (migration
+# 20261204200000_contributions_core)
+docker exec -i "$CONTAINER" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres >/dev/null <<'SQL'
+do $$
+begin
+  if to_regclass('contributions.settings') is not null then
+    set local role mv_contributions_owner;
+    insert into contributions.settings (singleton, environment, operations_enabled)
+    values (true, 'development', true)
+    on conflict (singleton) do update set environment = 'development';
+  end if;
+end
+$$;
+SQL
 echo "local passwords set for 3 roles; connection strings in .env.hyperdrive.local (not printed)"
 echo "participation environment marker: development"
+echo "contributions environment marker: development"

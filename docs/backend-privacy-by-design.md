@@ -106,11 +106,23 @@ Da decidere e documentare prima di accenderlo:
   ma con uno script di terza parte (`static.cloudflareinsights.com`) e un beacon: richiede
   una scheda propria.
 
-### Contributions — da compilare prima dell'implementazione
+### Contributions (V1, 4 dicembre 2026)
 
-Nessun cookie previsto. Upload tramite URL firmati di breve durata: nessuna
-memorizzazione nel browser. Da documentare: dati del modulo, recapiti facoltativi (separati
-dal materiale), eventuali metadati dei file (EXIF: posizione, dispositivo) da rimuovere.
+Disegno: [backend-contributions-proposal.md](backend-contributions-proposal.md), versione
+minima. Database: migration `20261204200000_contributions_core.sql`.
+
+| Voce | V1 |
+|---|---|
+| Cookie | **nessuno** |
+| `localStorage` / `sessionStorage` / IndexedDB | **nessuno**. L'identificativo dell'invio (`submission`) vive in memoria, per la pagina, solo per rendere sicuro un nuovo tentativo |
+| Terze parti | nessuna oltre a Cloudflare (Pages, Access, Hyperdrive, storage degli allegati) e Supabase (database, `eu-central-1`). Storage da decidere tra R2 (giurisdizione UE) e Workers KV. La notifica email del lancio (checklist B13) passerà da Cloudflare Email Service, senza dati personali |
+| Dati del contributo | le risposte del form: tipo, modalità, risposta sui diritti, tipo di ricordo, testo, periodo, autore o provenienza, link; la versione del consenso; il **giorno** di ricezione; lo stato «esaminato» |
+| Dati personali | **nome** (facoltativo) ed **email** (obbligatoria per i materiali, facoltativa per i ricordi), come chiede il form. Azzerabili senza toccare il materiale (`clear_contacts`) |
+| Allegati | immagini o PDF, privati, chiave casuale (UUID), senza nome originale; nessun derivato, nessuna elaborazione. I metadati EXIF restano nell'originale privato: se ne riparla solo per una pubblicazione autorizzata |
+| Non raccolti | IP, user agent, ora del giorno, impronte del browser, account, identificativi persistenti |
+| Ricostruzione di comportamenti | no: nessun collegamento tra contributi, né con il sondaggio o con le statistiche |
+| Conservazione | materiale: archivio della ricerca. Recapiti: fino alla cancellazione (tua o su richiesta), senza automatismi nella V1 (decisione aperta). Allegati mai collegati a un invio: eliminabili con `orphan_files` / `delete_files` |
+| Diritti degli interessati | cancellazione dei recapiti o dell'intero contributo con le funzioni amministrative (dall'editor SQL oggi, dalla dashboard poi) |
 
 ## Cosa non è coperto da questo documento
 

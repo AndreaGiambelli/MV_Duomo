@@ -2,6 +2,10 @@
 
 4 dicembre 2026, seconda versione. Sostituisce la prima, giudicata troppo ampia.
 
+**Stato:** strato del database implementato in locale (migration
+`20261204200000_contributions_core.sql`, test K1–K9). Rotte, storage e adapter del
+frontend non ancora fatti; storage ancora da decidere.
+
 **Principio:** un form di contatto con allegati, fatto bene. Sicuro, veloce, rispettoso
 della privacy, facile da mantenere. Non una piattaforma archivistica, né un DAM, né un
 sistema di gestione dei diritti. Ogni componente qui sotto ha una riga «perché oggi»; se
@@ -293,7 +297,10 @@ database e API.
 3. **Limiti iniziali:** per esempio 10 invii al minuto e 500 MB caricati all'ora per
    tutto il modulo; massimo 10 file per invio, come dice il form.
 4. **Indirizzo di contatto** per le informative.
-5. **Notifica email:** sposti il DNS di un dominio (per esempio `milanovisibile.com`) su
-   Cloudflare, decisione condivisa con B4? Se no, V1 senza email e notifica rimandata.
+5. ~~Notifica email~~ **Deciso il 4 dicembre:** requisito della V1 pubblica, con il disegno
+   minimo del § 8. Attivazione di Email Service e DNS rimandate alla preparazione al
+   lancio (checklist B13). Il Worker dedicato per ora non si crea. Il backend lascia solo
+   il punto in cui la notifica si aggancerà: `submit()` distingue `created` da
+   `duplicate`.
 6. **Mittente e destinatario della notifica:** un indirizzo mittente del dominio e il tuo
    indirizzo verificato, configurato fuori dal repository.

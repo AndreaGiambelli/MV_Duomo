@@ -1,16 +1,39 @@
-# Modulo `contributions` — non ancora implementato
+# Modulo `contributions` — V1 in costruzione
 
-Fotografie, documenti, segnalazioni e ricordi inviati dai lettori.
+Fotografie, documenti, segnalazioni e ricordi inviati dai lettori: un form di contatto
+con allegati ([docs/backend-contributions-proposal.md](../../../docs/backend-contributions-proposal.md)).
 
-**Stato:** solo fondamenta. Nessuna rotta, nessuna tabella applicata, funzionalità spenta
-(`MV_FEATURES` non lo contiene).
+**Stato (4 dicembre 2026):**
 
-**Rotte previste** (proposta, da confermare):
+- **fatto in locale:** strato del database, migration
+  `20261204200000_contributions_core.sql`, test K1–K9;
+- **non ancora fatto:** rotte HTTP, storage degli allegati (R2 o KV, da decidere),
+  adapter del frontend;
+- **staging:** nessun binding;
+- funzionalità spenta (`MV_FEATURES` non la contiene).
 
-- `POST /api/contributions/uploads` — prepara il caricamento di un file (Storage privato)
-- `POST /api/contributions` — un contributo
+**Rotte previste:**
 
-**Dati:** i contributi, i file in Storage privato e, separati, i recapiti (nome, email) di chi li ha inviati, con una conservazione propria.
+- `POST /api/contributions/files`: un file per richiesta → `register_file`, poi lo
+  storage;
+- `POST /api/contributions`: il contributo → `submit` (`created` o `duplicate`; la
+  futura notifica email solo su `created`).
+
+**Dati:**
+- `submissions`: risposte del form, nome ed email azzerabili, versione del consenso,
+  giorno, «esaminato»;
+- `files`: metadati degli allegati; gli oggetti stanno nello storage privato con l'`id`
+  come chiave;
+- `usage`: contatori dei limiti atomici;
+- `settings`: marcatore, interruttore e limiti.
+
+Mai IP, agente, ora del giorno, cookie o nome originale dei file.
+
+**Funzioni:**
+- API, eseguibili solo da `mv_contributions_backend`: `ping`, `register_file(env,
+  submission, content_type, byte_size)`, `submit(env, submission, p jsonb)`;
+- amministrative, solo dell'owner: `mark_reviewed`, `clear_contacts`,
+  `delete_submission`, `orphan_files`, `delete_files`.
 
 **Regole per il modulo:**
 - importa solo `backend/shared/`, mai un altro modulo;

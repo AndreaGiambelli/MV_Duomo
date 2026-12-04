@@ -80,7 +80,9 @@ test("1. migrations apply to a clean database, reproducibly", { skip, timeout: 3
   // as postgres: the modules without the identity check yet answer "ok";
   // participation answers only to its backend login (migration
   // 20261204150000_participation_identity)
-  for (const s of SCHEMAS) assert.equal(sql(`select ${s}.ping();`).out, s === "participation" ? "wrong_identity" : "ok", s);
+  // as postgres: the modules with the identity check (participation,
+  // contributions) refuse; research_analytics has none yet
+  for (const s of SCHEMAS) assert.equal(sql(`select ${s}.ping();`).out, s === "research_analytics" ? "ok" : "wrong_identity", s);
   // no module schema or ping in "public", no old "api" schema
   assert.equal(sql(`select count(*) from pg_namespace where nspname = 'api';`).out, "0");
 });
@@ -147,7 +149,8 @@ test("2d. functions: each ping executable by its own backend only; pinned search
     }
   }
   // every function pins its search_path; SECURITY DEFINER only where a
-  // module needs it (the poll's two), owned by the module's owner
+  // module needs it (application functions and synthetic triggers), owned
+  // by the module's owner
   const loose = sql(`
     select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname in (${SCHEMAS.map((s) => `'${s}'`).join(",")})
@@ -157,7 +160,7 @@ test("2d. functions: each ping executable by its own backend only; pinned search
     select coalesce(string_agg(format('%s.%s %s', n.nspname, p.proname, pg_get_userbyid(p.proowner)), ',' order by n.nspname, p.proname), '')
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname in (${SCHEMAS.map((s) => `'${s}'`).join(",")}) and p.prosecdef;`).out;
-  assert.equal(definers, "participation.cast_vote mv_participation_owner,participation.classify_synthetic mv_participation_owner,participation.poll_state mv_participation_owner");
+  assert.equal(definers, "contributions.classify_synthetic mv_contributions_owner,contributions.register_file mv_contributions_owner,contributions.submit mv_contributions_owner,participation.cast_vote mv_participation_owner,participation.classify_synthetic mv_participation_owner,participation.poll_state mv_participation_owner");
 });
 
 test("2e. default privileges: what the owners and postgres create later is closed", { skip }, () => {
