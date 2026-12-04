@@ -35,7 +35,10 @@ Mai IP, agente, ora del giorno, cookie o nome originale dei file.
 - API, eseguibili solo da `mv_contributions_backend`: `ping`, `register_file(env,
   submission, content_type, byte_size)`, `submit(env, submission, p jsonb)`;
 - amministrative, solo dell'owner: `mark_reviewed`, `clear_contacts`,
-  `delete_submission`, `orphan_files`, `delete_files`.
+  `delete_submission`, `orphan_files`, `discard_files`, `pending_deletions`,
+  `release_files`. La cancellazione è in due tempi: il file viene scartato (resta
+  tracciato e contato), poi si cancella da KV, e solo allora `release_files`
+  restituisce lo spazio.
 
 **Regole per il modulo:**
 - importa solo `backend/shared/`, mai un altro modulo;

@@ -276,12 +276,16 @@ test("K8. administration (owner only): reviewed, contacts cleared with the mater
   // orphans: registered but never sent (backdated a day for the test)
   owner(`update contributions.files set uploaded_on = uploaded_on - 1 where id = '${orphan.id}';`);
   assert.match(owner("select string_agg(id::text, ',') from contributions.orphan_files(1);"), new RegExp(orphan.id));
-  assert.equal(owner(`select contributions.delete_files(array['${orphan.id}', '${f.id}']::uuid[]);`), "1", "an attached file is never deleted this way");
-  // deleting a contribution returns its files' ids for the storage
+  assert.equal(owner(`select contributions.discard_files(array['${orphan.id}', '${f.id}']::uuid[]);`), "1", "an attached file is never discarded this way");
+  // deleting a contribution: its text and contacts go now, its files are
+  // discarded (still tracked) until KV deletes them and release_files runs
   assert.equal(owner(`select contributions.delete_submission('${sent.id}');`), `{${f.id}}`);
-  assert.equal(sql(`select count(*) from contributions.files where id = '${f.id}';`).out, "0");
+  assert.equal(sql(`select count(*) from contributions.submissions where id = '${sent.id}';`).out, "0");
+  assert.equal(sql(`select (submission_id is null) || '|' || discarded from contributions.files where id = '${f.id}';`).out, "true|true");
+  assert.match(owner("select string_agg(kv_key, ' ') from contributions.pending_deletions();"), new RegExp(`files/${f.id}`));
+  assert.equal(owner(`select contributions.release_files(array['${orphan.id}', '${f.id}']::uuid[]);`), "2");
   // the backend can do none of this
-  for (const q of [`select contributions.mark_reviewed('${randomUUID()}');`, "select contributions.orphan_files(1);"]) {
+  for (const q of [`select contributions.mark_reviewed('${randomUUID()}');`, "select contributions.orphan_files(1);", "select contributions.pending_deletions();", `select contributions.release_files(array['${randomUUID()}']::uuid[]);`, `select contributions.discard_files(array['${randomUUID()}']::uuid[]);`]) {
     const r = sql(q, { user: "mv_contributions_backend", password: PASSWORD, allowError: true });
     assert.equal(r.ok, false, q);
     assert.match(r.err, /permission denied/);
@@ -324,7 +328,10 @@ test("K10. the total space: atomic under concurrency, the hour's budget given ba
     // deletions give the space back
     const owner = (q) => sql(`set role mv_contributions_owner; ${q} reset role;`).out;
     const orphanIds = owner("select string_agg(id::text, ',') from contributions.files where submission_id is null and byte_size = 1000;").split(",");
-    assert.equal(owner(`select contributions.delete_files(array['${orphanIds.slice(0, 4).join("','")}']::uuid[]);`), "4");
+    const four = `array['${orphanIds.slice(0, 4).join("','")}']::uuid[]`;
+    assert.equal(owner(`select contributions.discard_files(${four});`), "4");
+    assert.equal(total(), 10000, "discarding gives nothing back");
+    assert.equal(owner(`select contributions.release_files(${four});`), "4");
     assert.equal(total(), 6000);
   } finally {
     settings("max_total_bytes = 100000000, max_upload_bytes_per_hour = 104857600");
@@ -374,7 +381,9 @@ test("K12. space counted before anything is written: a registered but never stor
     const owner = (q) => sql(`set role mv_contributions_owner; ${q} reset role;`).out;
     owner(`update contributions.files set uploaded_on = uploaded_on - 1 where id = '${a.id}';`);
     assert.match(owner("select string_agg(id::text || ':' || stored, ',') from contributions.orphan_files(1);"), new RegExp(`${a.id}:false`));
-    assert.equal(owner(`select contributions.delete_files(array['${a.id}']::uuid[]);`), "1");
+    assert.equal(owner(`select contributions.discard_files(array['${a.id}']::uuid[]);`), "1");
+    assert.equal(total(), 3000, "still counted while KV deletes it");
+    assert.equal(owner(`select contributions.release_files(array['${a.id}']::uuid[]);`), "1");
     assert.equal(total(), 0);
     assert.equal((await db().file(track(sub()), "image/jpeg", 3000)).status, "registered");
   } finally {
@@ -397,4 +406,57 @@ test("K13. totals per environment: 100 MB by default (staging), 700 MB settable 
     marker("development");
     settings("max_submissions_per_minute = 10, max_upload_bytes_per_hour = 104857600, max_total_bytes = 100000000, max_files_per_submission = 3");
   }
+});
+
+test("K14. deleting in two steps: nothing lost, nothing given back early, nothing attachable meanwhile; safe to repeat", { skip }, async () => {
+  sql("set role mv_contributions_owner; delete from contributions.submissions; delete from contributions.files; delete from contributions.usage; reset role;");
+  const owner = (q) => sql(`set role mv_contributions_owner; ${q} reset role;`).out;
+  const total = () => Number(sql("select coalesce(sum(n), 0) from contributions.usage where kind = 'total';").out);
+  const rows = () => sql("select count(*) from contributions.files;").out;
+  // a sent contribution with two files, and an orphan
+  const s = track(sub());
+  const a = await db().stored(s, "image/jpeg", 1000);
+  const b = await db().stored(s, "application/pdf", 2000);
+  const sent = await db().submit(s, materiale({ attachments: [a.id, b.id] }));
+  const o = track(sub());
+  const orphan = await db().stored(o, "image/png", 500);
+  assert.equal(total(), 3500);
+
+  // step 1: discard. The text goes, the files stay tracked and counted
+  owner(`select contributions.delete_submission('${sent.id}');`);
+  owner(`select contributions.discard_files(array['${orphan.id}']::uuid[]);`);
+  assert.equal(rows(), "3", "no file lost its row");
+  assert.equal(total(), 3500, "no space given back yet");
+  assert.equal(owner("select count(*) from contributions.pending_deletions();"), "3");
+
+  // while pending: never attachable, never confirmable
+  assert.equal((await db().submit(o, materiale({ attachments: [orphan.id] }))).status, "invalid");
+  assert.equal((await db().confirm(o, orphan.id)).status, "not_confirmable");
+  // nor attachable by hand: the table refuses a discarded file attached
+  const other = track(sub());
+  const keep = await db().submit(other, ricordo());
+  const forced = sql(`set role mv_contributions_owner; update contributions.files set submission_id = '${keep.id}' where id = '${a.id}'; reset role;`, { allowError: true });
+  assert.equal(forced.ok, false, "a discarded file can't be attached");
+
+  // KV fails (or the procedure stops) before release: everything as it was
+  assert.equal(rows(), "3");
+  assert.equal(total(), 3500);
+
+  // repeating step 1 changes nothing
+  assert.equal(owner(`select contributions.discard_files(array['${orphan.id}', '${a.id}']::uuid[]);`), "0");
+  assert.deepEqual(owner(`select contributions.delete_submission('${sent.id}');`), "{}");
+  assert.equal(total(), 3500);
+
+  // release only what is discarded; a live file is ignored
+  const live = await db().stored(track(sub()), "image/jpeg", 100);
+  assert.equal(owner(`select contributions.release_files(array['${live.id}']::uuid[]);`), "0");
+  assert.equal(total(), 3600);
+
+  // step 3 after KV: the space comes back, once
+  const ids = `array['${a.id}', '${b.id}', '${orphan.id}']::uuid[]`;
+  assert.equal(owner(`select contributions.release_files(${ids});`), "3");
+  assert.equal(total(), 100);
+  assert.equal(owner(`select contributions.release_files(${ids});`), "0", "repeating changes nothing");
+  assert.equal(total(), 100);
+  assert.equal(owner("select count(*) from contributions.pending_deletions();"), "0");
 });

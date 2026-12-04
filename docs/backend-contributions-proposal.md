@@ -335,26 +335,14 @@ oggetto.** Solo una riga orfana può non averlo.
 
 ### 9.3 Pulizia degli orfani (manuale nella V1)
 
-Nessun componente in più: un'operazione periodica, per esempio settimanale, che sarà un
-pulsante della dashboard.
+Superata dalla cancellazione in due tempi (correzione C0): procedura nel § 0 e nel § 4.6
+di [backend-contributions-staging-plan.md](backend-contributions-staging-plan.md).
 
-1. **Elenco**, nell'editor SQL, come owner:
-
-   ```sql
-   set role mv_contributions_owner; select * from contributions.orphan_files(1); reset role;
-   ```
-
-2. **Eliminazione da R2** degli oggetti `files/<id>` elencati (dashboard *R2 → bucket*).
-   Se un oggetto non c'è, era una riga senza oggetto: va bene così.
-3. **Eliminazione delle righe**, che restituisce anche lo spazio al totale:
-
-   ```sql
-   set role mv_contributions_owner; select contributions.delete_files(array['<id>', …]::uuid[]); reset role;
-   ```
-
-Stessa sequenza per un contributo intero: `delete_submission(id)` restituisce gli `id`
-dei file da togliere da R2. Le regole di ciclo di vita di R2 non servono: gli orfani non
-hanno un prefisso distinto, e la loro quantità è limitata dal totale e dal limite orario.
+1. `discard_files` sugli orfani elencati da `orphan_files`, oppure `delete_submission`
+   per un contributo intero: i file restano tracciati e contati.
+2. Cancellazione da KV delle chiavi elencate da `pending_deletions()`.
+3. Solo allora, `release_files`: le righe spariscono e lo spazio torna disponibile.
+   Ripetibile senza effetti.
 
 ### 9.4 Configurazione
 
@@ -539,7 +527,8 @@ trovato la riga collegata.
 | Staging e produzione | namespace distinti per ambiente; il namespace di staging si usa solo sull'alias e con il marcatore `staging`; le anteprime rifiutano qualunque namespace | unitario 15, K3, K13 |
 
 **Pulizia degli orfani:** la procedura del § 9.3 vale identica, con KV al posto di R2
-(oggetti `files/<id>` dalla dashboard di KV, poi `delete_files`). `orphan_files`
+(due tempi: `discard_files` o `delete_submission`, poi gli oggetti `files/<id>` da KV, poi
+`release_files`; § 0 di [backend-contributions-staging-plan.md](backend-contributions-staging-plan.md)). `orphan_files`
 indica anche se il file era stato confermato.
 
 **Limite da valutare all'audit privacy (B6):** copie temporanee in cache fuori dall'UE

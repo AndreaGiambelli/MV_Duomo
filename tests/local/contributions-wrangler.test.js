@@ -104,14 +104,15 @@ test("WC4. switched off: every route refused, nothing written; the log has codes
   assert.ok(!/prova@example\.org|Insegna Campari|mv_contributions_backend:/.test(log), "no value in the log");
 });
 
-test("WC5. a deleted contribution: its rows are gone, and no route of the application can fetch its file back", { skip, timeout: 120000 }, async () => {
+test("WC5. a deleted contribution: its text is gone, its file discarded and tracked; no route can fetch the file back", { skip, timeout: 120000 }, async () => {
   const s = sub();
   const up = await upload(JPEG, s);
   const sent = await send({ submission: s, kind: "materiale", mode: "caricamento", rights: "autore", email: "a@b.it", attachments: [up.json.data.id], consent: CONSENT });
   assert.equal(sent.json.data.outcome, "created");
   const ids = sql(`set role mv_contributions_owner; select contributions.delete_submission('${sent.json.data.id}'); reset role;`).out;
   assert.equal(ids, `{${up.json.data.id}}`, "the ids to delete from KV");
-  assert.equal(sql(`select count(*) from contributions.files where id = '${up.json.data.id}';`).out, "0");
+  assert.equal(sql(`select count(*) from contributions.submissions where id = '${sent.json.data.id}';`).out, "0", "text and contacts gone at once");
+  assert.equal(sql(`select discarded || '|' || (submission_id is null) from contributions.files where id = '${up.json.data.id}';`).out, "true|true", "the file still tracked, waiting for KV");
   // whatever KV still holds (or caches), the application has no way to serve it
   for (const [path, method] of [[`/api/contributions/files/${up.json.data.id}`, "GET"], [`/api/contributions/files?submission=${s}`, "GET"], ["/api/contributions", "GET"]]) {
     const r = await fetch(w.base + path, { method });

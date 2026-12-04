@@ -31,6 +31,19 @@
 --   attached    -> linked to a contribution by submit(), confirmed files only
 -- A row never confirmed is an orphan, like a confirmed one never sent.
 --
+-- Deleting files, in two steps, so that no file ever loses its row and no
+-- space is given back before KV has accepted the deletion:
+--   discard   the file becomes "discarded": never attachable, never
+--             confirmable, still counted, still listed (pending_deletions).
+--             delete_submission discards its files (and deletes the
+--             contribution's text and contacts at once); discard_files does
+--             it for orphans
+--   (KV)      the objects files/<id> are deleted from KV
+--   release   release_files deletes the rows of discarded files and only now
+--             gives their space back. Repeating it changes nothing.
+-- An interruption anywhere leaves the files discarded and counted: the
+-- procedure is simply run again.
+--
 -- Never stored: IP, user agent, time of day, cookies, original file names.
 --
 -- Rules learnt in the Participation test (docs/backend-lessons.md):
@@ -41,7 +54,8 @@
 --
 -- The backend may only EXECUTE ping, register_file, confirm_file and submit. The
 -- administrative functions (mark_reviewed, clear_contacts,
--- delete_submission, orphan_files, delete_files) belong to the owner: run
+-- delete_submission, orphan_files, discard_files, pending_deletions,
+-- release_files) belong to the owner: run
 -- from the SQL editor now, from the dashboard's own role later.
 
 begin;
@@ -85,13 +99,16 @@ create table contributions.submissions (
 create table contributions.files (
   id uuid primary key default gen_random_uuid(),
   submission text not null check (submission ~ '^[A-Za-z0-9_-]{22}$'),
-  submission_id uuid references contributions.submissions (id) on delete cascade,
+  -- a deleted contribution detaches its files (discarded first, below)
+  submission_id uuid references contributions.submissions (id) on delete set null,
   content_type text not null check (content_type in ('image/jpeg', 'image/png', 'image/heic', 'application/pdf')),
   byte_size integer not null check (byte_size between 1 and 10485760),
   uploaded_on date not null default ((now() at time zone 'utc')::date),
   stored boolean not null default false,
+  discarded boolean not null default false,
   synthetic boolean not null default false,
-  check (submission_id is null or stored)
+  check (submission_id is null or stored),
+  check (not discarded or submission_id is null)
 );
 create index files_submission on contributions.files (submission);
 create index files_submission_id on contributions.files (submission_id);
@@ -253,7 +270,7 @@ begin
     return jsonb_build_object('status', 'invalid');
   end if;
   update contributions.files f set stored = true
-   where f.id = p_id and f.submission = p_submission and f.submission_id is null and not f.stored;
+   where f.id = p_id and f.submission = p_submission and f.submission_id is null and not f.stored and not f.discarded;
   if found then
     return jsonb_build_object('status', 'stored');
   end if;
@@ -329,7 +346,7 @@ begin
     return jsonb_build_object('status', 'invalid', 'field', 'attachments');
   end if;
   select count(*) into v_found from contributions.files f
-   where f.id = any (v_files) and f.submission = p_submission and f.submission_id is null and f.stored;
+   where f.id = any (v_files) and f.submission = p_submission and f.submission_id is null and f.stored and not f.discarded;
   if v_found <> cardinality(v_files) then
     return jsonb_build_object('status', 'invalid', 'field', 'attachments');
   end if;
@@ -381,39 +398,65 @@ returns boolean language sql volatile security invoker set search_path = '' as $
   update contributions.submissions set name = null, email = null where id = p_id returning true
 $$;
 
--- the whole contribution; returns the file ids to delete from storage and
--- gives their space back to the total
+-- the whole contribution: its text and contacts go now; its files are
+-- discarded (detached, still counted, listed by pending_deletions) until KV
+-- has deleted them and release_files gives their space back. Returns their
+-- ids. Repeating it on a deleted contribution does nothing.
 create function contributions.delete_submission(p_id uuid)
 returns uuid[] language plpgsql volatile security invoker set search_path = '' as $$
 declare
   v_files uuid[];
-  v_bytes bigint;
 begin
-  select coalesce(array_agg(f.id), '{}'), coalesce(sum(f.byte_size), 0) into v_files, v_bytes from contributions.files f where f.submission_id = p_id;
+  select coalesce(array_agg(f.id order by f.id), '{}') into v_files from contributions.files f where f.submission_id = p_id;
+  -- the order matters: discarded files may not be attached, so the
+  -- contribution goes first (detaching them), then they are discarded
   delete from contributions.submissions where id = p_id;
-  update contributions.usage u set n = greatest(u.n - v_bytes, 0) where u.kind = 'total' and u.window_start = 'epoch';
+  update contributions.files f set discarded = true where f.id = any (v_files);
   return v_files;
 end
 $$;
 
--- files registered but never attached to a contribution (stored or not)
+-- files registered but never attached, and not already being deleted:
+-- candidates for discard_files after p_days days
 create function contributions.orphan_files(p_days integer default 1)
 returns table (id uuid, byte_size integer, uploaded_on date, stored boolean) language sql stable security invoker set search_path = '' as $$
   select f.id, f.byte_size, f.uploaded_on, f.stored from contributions.files f
-   where f.submission_id is null and f.uploaded_on <= (now() at time zone 'utc')::date - greatest(p_days, 1)
+   where f.submission_id is null and not f.discarded
+     and f.uploaded_on <= (now() at time zone 'utc')::date - greatest(p_days, 1)
    order by f.uploaded_on
 $$;
 
--- forget files no contribution uses (after deleting them from storage),
--- giving their space back to the total
-create function contributions.delete_files(p_ids uuid[])
+-- step 1 for orphans: never attachable again, still counted. Attached files
+-- are not touched (they go with delete_submission). Returns how many changed.
+create function contributions.discard_files(p_ids uuid[])
+returns integer language plpgsql volatile security invoker set search_path = '' as $$
+declare
+  v_n integer;
+begin
+  update contributions.files f set discarded = true
+   where f.id = any (p_ids) and f.submission_id is null and not f.discarded;
+  get diagnostics v_n = row_count;
+  return v_n;
+end
+$$;
+
+-- what KV must delete: every discarded file, with its key
+create function contributions.pending_deletions()
+returns table (id uuid, kv_key text, byte_size integer) language sql stable security invoker set search_path = '' as $$
+  select f.id, 'files/' || f.id, f.byte_size from contributions.files f where f.discarded order by f.id
+$$;
+
+-- step 3, only after KV has accepted the deletion: the rows of discarded
+-- files go, and only now their space is given back. Anything not discarded
+-- is ignored; repeating it changes nothing.
+create function contributions.release_files(p_ids uuid[])
 returns integer language plpgsql volatile security invoker set search_path = '' as $$
 declare
   v_n integer;
   v_bytes bigint;
 begin
   with gone as (
-    delete from contributions.files f where f.id = any (p_ids) and f.submission_id is null returning f.byte_size
+    delete from contributions.files f where f.id = any (p_ids) and f.discarded returning f.byte_size
   )
   select count(*), coalesce(sum(byte_size), 0) into v_n, v_bytes from gone;
   update contributions.usage u set n = greatest(u.n - v_bytes, 0) where u.kind = 'total' and u.window_start = 'epoch';
@@ -430,7 +473,9 @@ revoke all on function contributions.mark_reviewed(uuid) from public;
 revoke all on function contributions.clear_contacts(uuid) from public;
 revoke all on function contributions.delete_submission(uuid) from public;
 revoke all on function contributions.orphan_files(integer) from public;
-revoke all on function contributions.delete_files(uuid[]) from public;
+revoke all on function contributions.discard_files(uuid[]) from public;
+revoke all on function contributions.pending_deletions() from public;
+revoke all on function contributions.release_files(uuid[]) from public;
 
 reset role;
 

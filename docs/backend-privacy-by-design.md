@@ -123,7 +123,7 @@ minima. Database: migration `20261204200000_contributions_core.sql`.
 | Cancellazione degli allegati | il database è la fonte di verità: cancellata la riga, l'applicazione non può più servire il file nemmeno se una cache KV ne avesse ancora una copia; l'oggetto si elimina da KV nella stessa procedura |
 | Non raccolti | IP, user agent, ora del giorno, impronte del browser, account, identificativi persistenti |
 | Ricostruzione di comportamenti | no: nessun collegamento tra contributi, né con il sondaggio o con le statistiche |
-| Conservazione | materiale: archivio della ricerca. Recapiti: fino alla cancellazione (tua o su richiesta), senza automatismi nella V1 (decisione aperta). Allegati mai collegati a un invio: eliminabili con `orphan_files` / `delete_files` |
+| Conservazione | materiale: archivio della ricerca. Recapiti: fino alla cancellazione (tua o su richiesta), senza automatismi nella V1 (decisione aperta). Allegati mai collegati a un invio: eliminabili in due tempi (`discard_files`, cancellazione da KV, `release_files`), senza mai perdere la traccia di un file |
 | Diritti degli interessati | cancellazione dei recapiti o dell'intero contributo con le funzioni amministrative (dall'editor SQL oggi, dalla dashboard poi) |
 
 ## Cosa non è coperto da questo documento
