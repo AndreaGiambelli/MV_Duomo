@@ -1,5 +1,25 @@
 # Backend — report
 
+## Fase 1 superata: lo staging risponde attraverso Hyperdrive (4 dicembre 2026)
+
+Commit B `ee33459` pubblicato (deployment `409d9ea7`) dopo la migration 6 sullo staging.
+
+**Alias** (requestId `8e227e7b-…`, 29 ms): `binding_shape` → `participation_blocked` /
+`suspended` → 503. È la prova dell'intera catena: Worker, Hyperdrive, TLS verify-full,
+login `mv_participation_backend` accettato dal database, marcatore `staging`
+riconosciuto, interruttore spento.
+
+**URL con hash:** `config_invalid` / `staging_host_mismatch`, nessuna connessione.
+
+**Forma del binding remoto:** utente **opaco** (del proxy), host
+`<32 hex>.hyperdrive.local`.
+
+**Nessun effetto collaterale:** nessuna scrittura, nessun voto, `operations_enabled =
+false`. Production, master e `lab-facciata` invariati.
+
+**Fase 2:** il piano è in [backend-staging-guide.md § 13](backend-staging-guide.md),
+non eseguito.
+
 ## Commit B: l'identità del login la verifica PostgreSQL (4 dicembre 2026)
 
 Il primo test di connettività remoto (`bf96061`, deployment `707ae1f1`) si è fermato prima

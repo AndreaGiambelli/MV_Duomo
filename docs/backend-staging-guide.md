@@ -13,16 +13,17 @@ Eseguito a mano dall'utente, passi 4–6 di questa guida:
 |---|---|
 | Supabase `mv-duomo-staging` (ref `pyfjaexoqxlwbxgkomlg`, `eu-central-1`, Free) | creato; SSL Enforcement attivo |
 | `migrate.sh staging --check` | verify-full riuscito sul session pooler `aws-1-eu-central-1.pooler.supabase.com`, TLS true: la CA del progetto vale anche per il pooler |
-| Migration | tutte e cinque applicate; ruoli e privilegi su schemi, tabelle e funzioni verificati |
+| Migration | tutte e sei applicate (la sesta, `20261204150000_participation_identity`, il 4 dicembre); ruoli e privilegi su schemi, tabelle e funzioni verificati; `participation.ping()` come `postgres` → `wrong_identity` |
 | Marcatore | `staging`, **`operations_enabled = false`** (resta così fino ad autorizzazione esplicita) |
 | `mv_participation_backend` | password dedicata impostata con `\password` |
 | Hyperdrive `mv-staging-participation` | id `efc349d680624a40a7ea451c03789e20`; origine **diretta** `db.pyfjaexoqxlwbxgkomlg.supabase.co:5432`, database `postgres`, utente `mv_participation_backend`; caching off; max 5 connessioni; SSL **verify-full** con la CA `mv-supabase-staging-ca` (id `54509806-92ca-4ea6-a505-c5d80aeb2068`); nessun client certificate |
 | Wrangler | login OAuth solo per caricare la CA, poi `wrangler logout`; nessun API token |
 | Locale | `.remote-projects` e `.remote-certs/prod-ca-2021.crt` (Supabase Root 2021 CA, fino al 26/4/2031), entrambi ignorati da git |
-| Pages | **invariato** online: anteprime senza database, nessun secret Participation, nessuna variabile di build. Il commit A (locale, non pushato) collega Preview allo staging: § 12.3 |
+| Pages | `duomo-2026` pubblicato a `ee33459` (deployment `409d9ea7`): Preview collegata allo staging, sondaggio della pagina spento (`auto`); secret `PARTICIPATION_PEPPER` solo in Preview; branch control: `duomo-2026` e `lab-facciata` |
+| Fase 1 (connettività) | **superata** il 4 dicembre: § 12.11 |
 | Produzione | invariata |
 
-Prossimo passo: § 12 (collegamento dello staging), da approvare.
+Prossimo passo: fase 2 (§ 13), da approvare passo per passo.
 
 Collegati: [backend-hyperdrive-setup.md](backend-hyperdrive-setup.md),
 [backend-security.md](backend-security.md), [backend-poll-proposal.md](backend-poll-proposal.md).
@@ -708,6 +709,49 @@ nei due sensi, e l'interruttore è spento.
   aggiunge solo un rifiuto.
 - In ogni caso: `migrate.sh staging --disable` resta il blocco immediato.
 
+### 12.11 Fase 1 superata (4 dicembre 2026)
+
+Secondo tentativo, commit B `ee33459`, deployment `409d9ea7`, con i log in tempo reale
+aperti solo per la durata del test. Una GET per URL, nessuna scrittura.
+
+| Richiesta | Risposta | Log |
+|---|---|---|
+| alias `duomo-2026.mv-duomo.pages.dev/api/participation/poll` (requestId `8e227e7b-…`) | 503 `disabled`, nessun cookie, 29 ms | `binding_shape` (`userShape=opaque`, `hostShape=hyperdrive_local_32hex`) → `participation_blocked` / **`suspended`** → `api_request` 503 |
+| URL con hash `409d9ea7.mv-duomo.pages.dev/api/participation/poll` | 503 `disabled` | `binding_shape` (stesse categorie) → `config_invalid` / `staging_host_mismatch` → `api_request` 503; nessuna riga di database |
+
+**Cosa è dimostrato**
+
+- **Catena completa:** Worker → Hyperdrive → TLS verify-full verso l'origine diretta →
+  Supabase. Il login `mv_participation_backend` è stato accettato dal controllo
+  `session_user` della migration 6. La funzione ha letto il marcatore, riconosciuto
+  `staging` e rifiutato per l'interruttore spento. `suspended` viene solo dalla riga di
+  una query riuscita (§ 12.3, punto 5), quindi non è un falso positivo.
+- **Forma effettiva del binding remoto:**
+  - l'utente è **opaco**: credenziali del proxy di Hyperdrive, non il ruolo di origine.
+    È la causa del primo tentativo fallito;
+  - l'host è `<32 esadecimali>.hyperdrive.local`, la stessa forma del locale.
+- **Isolamento dell'host:** l'URL con hash dello stesso deployment non apre il database.
+- **Access:** senza credenziali, tutti e due gli URL (pagina, `/api/health`, API)
+  rispondono `302` verso `mv-duomo-pages.cloudflareaccess.com`; verificato anche a mano
+  in finestra privata.
+- **Build:** accettato su `duomo-2026` (controllo del branch), Functions compilate da
+  Wrangler 3.
+- **Pagina:** articolo invariato (asset `420fde7bf8`, 385 filtri SVG, nessun errore),
+  sondaggio spento, nessuna chiamata alle API dalla pagina.
+- **Database:** dopo la migration 6, `ping()` come `postgres` → `wrong_identity`,
+  marcatore `staging`, `operations_enabled = false`, `votes = 0`, `vote_rate = 0`.
+- **Nessun effetto collaterale:** nessun voto, nessuna scrittura applicativa, nessun
+  cookie, nessun log persistente. Production, master, `lab-facciata`, Hyperdrive e TLS
+  invariati.
+
+**Non verificato in questo test:** `pg_stat_activity` / `pg_stat_ssl` durante le
+richieste (facoltativo; § 13.4 lo ripete con il sondaggio attivo).
+
+**Possibile irrigidimento, da decidere:** visto che l'host remoto ha la stessa forma del
+locale, il controllo in staging e production potrebbe tornare a `<32 hex>.hyperdrive.local`
+invece di `*.hyperdrive.local`. È una piccola modifica del codice, non necessaria per la
+fase 2.
+
 ### 12.9 Limiti effettivi delle difese
 
 Le difese di `duomo-2026` sono **contro gli incidenti** (un branch nuovo, una fusione,
@@ -728,6 +772,136 @@ Hyperdrive, privilegi minimi nel database, marcatore `staging`, interruttore spe
 Inoltre: le anteprime già pubblicate di `lab-facciata` restano come sono (codice
 precedente, nessun binding). L'alias `duomo-2026` punta sempre all'ultimo deployment:
 un deployment fallito non lo sposta.
+
+## 13. Fase 2: sondaggio attivo nello staging (piano, da approvare)
+
+Obiettivo: il sondaggio funziona da capo a fondo sull'anteprima `duomo-2026`, dietro
+Access, con dati **solo sintetici**. Ogni passo con effetti remoti richiede la tua
+autorizzazione esplicita; quelli marcati «tu» li esegui tu. Produzione esclusa.
+
+### 13.1 Cosa cambia e cosa no
+
+| Cambia | Non cambia |
+|---|---|
+| la pagina di `duomo-2026` costruita con `MV_POLL_MODE=live` (commit C) | Production, master, `lab-facciata` |
+| `operations_enabled = true` sullo staging, solo per il collaudo | Hyperdrive, TLS verify-full, secret, privilegi |
+| voti sintetici nello staging (classificati dal database) | Access, controllo dell'host, controllo del branch nel build |
+| | nessun log persistente (solo Real-time logs durante i test) |
+| | Turnstile spento (`PARTICIPATION_BOT_CHECK` assente = `off`): resta un requisito pre-lancio |
+
+### 13.2 Commit C: la pagina in modalità live (locale, poi push)
+
+- `MV_POLL_MODE = "live"` in `[env.preview.vars]` di `wrangler.toml`, così la modalità è
+  versionata e passa da un commit. Va però verificato che Pages passi a `build.py` le
+  variabili di `wrangler.toml`: la documentazione dice che le variabili sono disponibili
+  «at build time and at runtime», ma non lo conferma per quelle del file.
+  - **Prova:** il log del build deve contenere `poll: live (real API)`.
+  - **Se manca:** il build esce in `auto` e la pagina resta spenta (fail-closed). In quel
+    caso la variabile di build va in dashboard, *Preview*. Vale per tutte le anteprime,
+    ma il `build.py` di `lab-facciata` la ignora; quello di `duomo-2026` e dei branch
+    derivati è comunque fermato dal controllo del branch.
+- In `build.py`, `live` su Pages solo da `duomo-2026` (oggi è rifiutato solo su
+  `production` e sul branch vuoto), con il test relativo.
+- Aggiornamento del test di struttura (oggi vieta `MV_POLL_MODE` in `wrangler.toml`) e
+  del test di build.
+- **Effetto dopo il push, con l'interruttore ancora spento:** la pagina mostra il
+  sondaggio, ma l'API risponde 503 e il form dice «non disponibile». Nessun voto
+  possibile. Questo stato è la prova intermedia.
+
+### 13.3 Sequenza
+
+| # | Passo | Chi | Atteso |
+|---|---|---|---|
+| 1 | Commit C in locale, test (unitari, locali, browser, `check-modes`) | io | tutto verde |
+| 2 | `git fetch`, verifica, push di `duomo-2026` | io, su autorizzazione | build riuscito, log con `poll: live` |
+| 3 | Pagina sull'alias, interruttore spento | io (pannello autenticato) | sondaggio visibile, «non disponibile», 503, nessun cookie |
+| 4 | Pagina sull'URL con hash | io | 503: l'hash non apre il database |
+| 5 | `scripts/remote/migrate.sh staging --enable` | tu, su autorizzazione | `operations_enabled = true` |
+| 6 | Log in tempo reale aperti; `GET /api/participation/poll` sull'alias | io | 200, stato `open`, 4 risposte, nessun cookie |
+| 7 | **Primo voto sintetico**, un clic dalla pagina | io | risposta `accepted`, conferma «Grazie per aver risposto.», «La tua risposta: …», testo sotto soglia; cookie `mv_poll` con `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/api/participation` |
+| 8 | Editor SQL di staging (sola lettura) | tu | `votes = 1`, `synthetic = true`, `vote_rate = 1`, `daily_totals = 0`; nessuna colonna con IP, user agent o token |
+| 9 | Ricarica della pagina | io | «Hai già espresso la tua opinione.», stessa risposta, nessun secondo voto |
+| 10 | Collaudo funzionale, sicurezza e concorrenza (§ 13.4–13.6) | io e tu | come indicato |
+| 11 | Fine collaudo: `migrate.sh staging --disable` | tu | 503 `suspended` subito, anche con il pool aperto |
+
+### 13.4 Collaudo funzionale
+
+- **Stati della pagina:** aperto, già votato, sotto soglia, sopra soglia (percentuali
+  con il metodo dei resti maggiori, totale «N risposte raccolte.»), chiuso, non ancora
+  aperto, saturazione, servizio non disponibile.
+- **Soglia (20 risposte):** un solo browser produce un solo voto. Per arrivare a 20 si
+  inseriscono 19 voti direttamente nell'editor SQL, come owner del modulo
+  (`set role mv_participation_owner; insert into participation.votes …` con chiavi
+  casuali). Il trigger li rende sintetici. È una scrittura amministrativa di prova,
+  solo nello staging; il ventesimo arriva dalla pagina.
+- **Chiuso / non ancora aperto:** `update participation.polls set closed = true` (poi
+  `false`) e `opens_at` nel futuro (poi `null`), come owner. Atteso: i testi giusti, il
+  form disabilitato, i risultati solo a sondaggio chiuso.
+- **Nuovo tentativo idempotente:** la stessa `submission` inviata due volte → un solo
+  voto (già coperto dai test locali; qui si ripete una volta).
+- **Telefono:** la stessa pagina da un telefono autenticato in Access. Un voto, testi e
+  layout.
+- **Retention (facoltativa):** voti sintetici con `cast_on` vecchio di 100 giorni, inseriti
+  come owner, poi `select participation.aggregate_expired('riaccendere-2026');`. Atteso:
+  risultati invariati e aggregati con `synthetic = true`.
+
+### 13.5 Sicurezza
+
+- Access su entrambi gli URL (di nuovo, a sondaggio attivo).
+- URL con hash: 503 `staging_host_mismatch`, nessun voto possibile.
+- Editor SQL: `select participation.ping();` come `postgres` → `wrong_identity`;
+  `select participation.cast_vote('staging', 'riaccendere-2026', 'no', '\x00'::bytea);`
+  come `postgres` → `wrong_identity`, nessuna riga.
+- TLS e connessioni durante il collaudo:
+
+  ```sql
+  select a.usename, a.application_name, s.ssl, s.version from pg_stat_activity a join pg_stat_ssl s using (pid) where a.usename = 'mv_participation_backend';
+  ```
+
+  Atteso: `ssl = true`, al massimo 5 connessioni (limite di Hyperdrive), mai oltre 6
+  (limite del ruolo).
+- Pagina: nessuna richiesta verso altri siti, nessun cookie oltre `mv_poll` dopo il voto,
+  nessun `localStorage` del sondaggio.
+- Log: solo codici e categorie (`binding_shape`, `api_request`, eventuali
+  `participation_blocked`); nessun valore. Nessun log persistente.
+- Database: tutti i voti hanno `synthetic = true`.
+
+### 13.6 Concorrenza, moderata
+
+Le richieste devono passare da Access, quindi partono dal browser autenticato, senza
+token di servizio.
+
+1. **Dieci voti paralleli senza cookie:** da una finestra privata autenticata, dieci POST
+   simultanei con dieci `submission` diverse, prima che il cookie esista. Atteso: dieci
+   righe distinte, conteggi coerenti, nessun errore nei log.
+2. **Stessa `submission` dieci volte in parallelo:** atteso un solo voto.
+3. **Limite di scrittura:** come owner, `max_votes_per_minute` portato temporaneamente a
+   5, poi dieci POST paralleli. Atteso: 5 accettati, gli altri «Stiamo ricevendo molte
+   risposte. Riprova tra un minuto.», nessuna scrittura oltre il limite. Poi il valore
+   torna a 60.
+4. Totale: circa 30 richieste e 30 query, molto sotto le quote giornaliere (100.000).
+   Nessuna prova di carico più grande sul piano gratuito.
+
+### 13.7 Pulizia e rollback
+
+- **Fine collaudo:** `migrate.sh staging --disable`.
+- **Pulizia dei dati di prova:** come owner, `delete` da `participation.votes`,
+  `participation.vote_rate` e `participation.daily_totals` (tutto sintetico).
+  Ripristinare `closed`, `opens_at` e `max_votes_per_minute`.
+- **Rollback, dal più rapido:**
+  1. `migrate.sh staging --disable`: tutto bloccato, anche le connessioni aperte;
+  2. revert del commit C e push: la pagina torna `auto`;
+  3. i passi del § 12.8 (Hyperdrive, secret, branch control, deployment).
+- La produzione non è toccata da nessun passo.
+
+### 13.8 Autorizzazioni richieste, in ordine
+
+1. Commit C in locale (nessun effetto remoto).
+2. Push del commit C.
+3. `--enable` (tu) e primo voto sintetico.
+4. Scritture amministrative di prova nello staging: soglia, stati, limite di scrittura,
+   retention facoltativa.
+5. `--disable` e pulizia.
 
 ## Requisiti obbligatori prima del lancio pubblico (invariati)
 

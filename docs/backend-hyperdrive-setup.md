@@ -283,8 +283,9 @@ rifiuti. **Da verificare dopo la creazione remota**, prima di accendere un modul
   del proxy di Hyperdrive). Il ruolo lo verifica il database (`session_user`, migration
   `20261204150000`); il Worker non lo usa più come identità fuori da development
   ([guida staging § 12.10](backend-staging-guide.md));
-- forma dell'host del binding remoto: il codice richiede `*.hyperdrive.local` in
-  staging e production, e `binding_shape` ne riporta la categoria al secondo tentativo;
+- forma dell'host del binding remoto: **verificata il 4 dicembre**, `<32 hex>.hyperdrive.local`
+  come in locale (`binding_shape`: `hyperdrive_local_32hex`); il codice in staging e
+  production richiede `*.hyperdrive.local`;
 - latenza di una chiamata (`ping`) da Production;
 - comportamento a configurazione in pausa (progetto Supabase Free in pausa): 503;
 - conteggio delle query nella dashboard di Hyperdrive dopo un numero noto di richieste.
