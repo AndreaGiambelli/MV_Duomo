@@ -55,7 +55,16 @@ binding = "HYPERDRIVE_RESEARCH_ANALYTICS"
 id = "00000000000000000000000000000003"
 localConnectionString = "postgresql://mv_research_analytics_backend:dev-placeholder-not-a-password@127.0.0.1:54322/postgres"
 
-# vars and hyperdrive are not inherited: each environment restates them.
+# Contributions' attachments (local development): a Workers KV namespace
+# that Wrangler simulates on disk, under .wrangler/state. The id is a
+# placeholder, never a real namespace. Staging and production will each have
+# their own namespace, EU jurisdiction, in their own section.
+[[kv_namespaces]]
+binding = "CONTRIBUTIONS_FILES"
+id = "00000000000000000000000000000004"
+
+# vars, hyperdrive and kv_namespaces are not inherited: each environment
+# restates them.
 #
 # Preview = staging (docs/backend-staging-guide.md § 12). Pages has one
 # Preview environment for every branch, so three guards keep the staging
@@ -73,6 +82,8 @@ localConnectionString = "postgresql://mv_research_analytics_backend:dev-placehol
 # (scripts/build.py, which accepts it on Pages only from duomo-2026); with
 # the database's switch off the page says "not available".
 [env.preview]
+# Contributions is not on staging yet: no namespace (its own, later, with approval)
+kv_namespaces = []
 [[env.preview.hyperdrive]]
 binding = "HYPERDRIVE_PARTICIPATION"
 id = "efc349d680624a40a7ea451c03789e20"
@@ -89,6 +100,7 @@ MV_POLL_MODE = "live"
 # absent until a module is switched on on purpose.
 [env.production]
 hyperdrive = []
+kv_namespaces = []
 
 [env.production.vars]
 MV_ENV = "production"

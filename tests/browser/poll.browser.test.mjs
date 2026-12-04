@@ -23,7 +23,7 @@ const status = dockerAvailable() ? localStatus() : null;
 const skip = status ? false : "local Supabase not running (npm run db:start)";
 const POLL = "mv-test-browser";
 const PASSWORDS = Object.fromEntries(Object.keys(MODULE_DATABASE).map((m) => [m, randomBytes(18).toString("base64url")]));
-const VARS = { MV_ENV: "development", MV_FEATURES: "participation", PARTICIPATION_PEPPER: randomBytes(32).toString("hex"), PARTICIPATION_POLL_ID: POLL };
+const VARS = { MV_ENV: "development", MV_FEATURES: "participation,contributions", PARTICIPATION_PEPPER: randomBytes(32).toString("hex"), PARTICIPATION_POLL_ID: POLL };
 const SHOTS = process.env.POLL_SCREENSHOTS || null; // a folder, to keep screenshots
 let w, browser, demoSite;
 const requests = [];
@@ -304,5 +304,52 @@ test("B8. page open, then the poll moves to not-yet-open or closed: the right me
       sql(`set role mv_participation_owner; update participation.polls set opens_at = null, closed = false where id = '${POLL}'; reset role;`);
       await context.close();
     }
+  }
+});
+
+// Contributions V1 in the real page: a photo uploaded with progress, then the
+// form sent; a memory sent. Nothing stored in the browser, no cookie.
+test("B9. contributions: a photo and a memory, from the real forms to the database", { skip, timeout: 120000 }, async () => {
+  sql(`set role mv_contributions_owner;
+       insert into contributions.settings (singleton, environment, operations_enabled) values (true, 'development', true)
+       on conflict (singleton) do update set environment = 'development', operations_enabled = true;
+       reset role;`);
+  const count = () => sql("select count(*) from contributions.submissions;").out;
+  const before = Number(count());
+  const { context, page } = await open(w.base, "");
+  try {
+    await page.evaluate(() => document.getElementById("contribuisci").scrollIntoView({ block: "start" }));
+    await page.locator('[aria-controls="contrib-materiale"]').click();
+    const form = page.locator("#contrib-materiale");
+    await form.locator("#contrib-files").setInputFiles({
+      name: "insegna.jpg",
+      mimeType: "image/jpeg",
+      buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, ...randomBytes(3000)]),
+    });
+    await page.waitForFunction(() => /caricato/.test(document.querySelector("#contrib-file-list .file__status")?.textContent || ""));
+    // a WebP is refused already in the page
+    await form.locator("#contrib-files").setInputFiles({ name: "x.webp", mimeType: "image/webp", buffer: Buffer.from("RIFF0000WEBPVP8 ") });
+    await page.waitForFunction(() => /non è una fotografia JPG, PNG o HEIC né un PDF/.test(document.querySelector("#contrib-materiale [data-form-message]")?.textContent || ""));
+    await form.locator('label.chip:has(input[name=rights][value="autore"])').click();
+    await form.locator("#m-email").fill("prova@example.org");
+    await form.locator("input[name=consent]").check();
+    await form.locator("button[type=submit]").click();
+    await page.locator("#contrib-thanks").waitFor({ state: "visible" });
+    assert.equal(Number(count()), before + 1);
+    assert.equal(sql("select count(*) from contributions.files f join contributions.submissions c on c.id = f.submission_id where c.email = 'prova@example.org';").out, "1");
+    // a memory
+    await page.locator('[aria-controls="contrib-ricordo"]').click();
+    const memory = page.locator("#contrib-ricordo");
+    await memory.locator("#r-text").fill("Ricordo le insegne accese.");
+    await memory.locator("input[name=consent]").check();
+    await memory.locator("button[type=submit]").click();
+    await page.locator("#contrib-thanks").waitFor({ state: "visible" });
+    assert.equal(Number(count()), before + 2);
+    assert.deepEqual(await context.cookies(), [], "no cookie");
+    assert.deepEqual(await page.evaluate(() => [Object.keys(localStorage).length, Object.keys(sessionStorage).length]), [0, 0]);
+    await shot(page, "9-contributions");
+  } finally {
+    await context.close();
+    sql("set role mv_contributions_owner; delete from contributions.submissions; delete from contributions.files; delete from contributions.usage; reset role;", { allowError: true });
   }
 });

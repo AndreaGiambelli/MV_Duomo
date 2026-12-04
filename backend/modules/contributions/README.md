@@ -5,10 +5,12 @@ con allegati ([docs/backend-contributions-proposal.md](../../../docs/backend-con
 
 **Stato (4 dicembre 2026):**
 
-- **fatto in locale:** strato del database, migration
-  `20261204200000_contributions_core.sql`, test K1–K9;
-- **non ancora fatto:** rotte HTTP, storage degli allegati (R2 o KV, da decidere),
-  adapter del frontend;
+- **fatto in locale:**
+  - strato del database, migration `20261204200000_contributions_core.sql`;
+  - rotte `routes.js`, con il riconoscimento dei formati in `format.js`;
+  - storage **Workers KV** (`CONTRIBUTIONS_FILES`, giurisdizione `eu` in staging e produzione; in locale un namespace simulato), con il database come fonte di verità (`confirm_file`);
+  - adapter del frontend;
+  - test unitari, del database (K1–K10), in workerd (WC1–WC4) e nel browser (B9);
 - **staging:** nessun binding;
 - funzionalità spenta (`MV_FEATURES` non la contiene).
 

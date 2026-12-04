@@ -11,7 +11,25 @@
 --                               of the object in storage), type and size, the
 --                               page (submission) that uploaded it, and the
 --                               contribution it belongs to once sent
---   contributions.usage         counters of the atomic limits
+--   contributions.usage         counters of the atomic limits (contributions
+--                               per minute, bytes per hour, bytes in total)
+--
+-- Limits (4 December 2026): 3 attachments per contribution, 10 MiB each,
+-- JPEG, PNG, HEIC or PDF (decided from the file's content by the Worker, never
+-- from its name or declared type); 100 MiB uploaded per hour; in total 100 MB
+-- (staging; production is set to 700 MB when it is provisioned). The files
+-- live in Workers KV (EU jurisdiction), whose free 1 GB is per account and
+-- shared by every environment: 700 + 100, and 200 MB of margin.
+-- The total is counted BEFORE anything is written (register_file) and covers
+-- every registered file, sent or not, until an administrative deletion gives
+-- the space back.
+--
+-- The database is the source of truth, KV only holds bytes (it is eventually
+-- consistent: the Worker never asks it whether a file exists). A file is
+--   registered  -> its row, its place in the limits, its id
+--   stored      -> confirmed by the Worker after writing it (confirm_file)
+--   attached    -> linked to a contribution by submit(), confirmed files only
+-- A row never confirmed is an orphan, like a confirmed one never sent.
 --
 -- Never stored: IP, user agent, time of day, cookies, original file names.
 --
@@ -21,7 +39,7 @@
 --   * every limit is taken in one atomic statement (conditional upsert);
 --   * development and staging data are synthetic by construction.
 --
--- The backend may only EXECUTE ping, register_file and submit. The
+-- The backend may only EXECUTE ping, register_file, confirm_file and submit. The
 -- administrative functions (mark_reviewed, clear_contacts,
 -- delete_submission, orphan_files, delete_files) belong to the owner: run
 -- from the SQL editor now, from the dashboard's own role later.
@@ -37,8 +55,9 @@ create table contributions.settings (
   environment text not null check (environment in ('development', 'staging', 'production')),
   operations_enabled boolean not null,
   max_submissions_per_minute integer not null default 10 check (max_submissions_per_minute between 1 and 1000),
-  max_upload_bytes_per_hour bigint not null default 500000000 check (max_upload_bytes_per_hour between 1 and 10000000000),
-  max_files_per_submission integer not null default 10 check (max_files_per_submission between 1 and 10)
+  max_upload_bytes_per_hour bigint not null default 104857600 check (max_upload_bytes_per_hour between 1 and 10737418240),
+  max_total_bytes bigint not null default 100000000 check (max_total_bytes between 1 and 900000000),
+  max_files_per_submission integer not null default 3 check (max_files_per_submission between 1 and 10)
 );
 
 create table contributions.submissions (
@@ -67,16 +86,19 @@ create table contributions.files (
   id uuid primary key default gen_random_uuid(),
   submission text not null check (submission ~ '^[A-Za-z0-9_-]{22}$'),
   submission_id uuid references contributions.submissions (id) on delete cascade,
-  content_type text not null check (content_type in ('image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/pdf')),
-  byte_size integer not null check (byte_size between 1 and 26214400),
+  content_type text not null check (content_type in ('image/jpeg', 'image/png', 'image/heic', 'application/pdf')),
+  byte_size integer not null check (byte_size between 1 and 10485760),
   uploaded_on date not null default ((now() at time zone 'utc')::date),
-  synthetic boolean not null default false
+  stored boolean not null default false,
+  synthetic boolean not null default false,
+  check (submission_id is null or stored)
 );
 create index files_submission on contributions.files (submission);
 create index files_submission_id on contributions.files (submission_id);
 
 create table contributions.usage (
-  kind text not null check (kind in ('submit', 'bytes')),
+  -- total: one row, window_start = epoch, never purged
+  kind text not null check (kind in ('submit', 'bytes', 'total')),
   window_start timestamptz not null,
   n bigint not null check (n >= 0),
   primary key (kind, window_start)
@@ -171,8 +193,8 @@ begin
     return jsonb_build_object('status', v_block);
   end if;
   if p_submission is null or p_submission !~ '^[A-Za-z0-9_-]{22}$'
-     or p_content_type is null or p_content_type not in ('image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/pdf')
-     or p_byte_size is null or p_byte_size < 1 or p_byte_size > 26214400 then
+     or p_content_type is null or p_content_type not in ('image/jpeg', 'image/png', 'image/heic', 'application/pdf')
+     or p_byte_size is null or p_byte_size < 1 or p_byte_size > 10485760 then
     return jsonb_build_object('status', 'invalid');
   end if;
   select * into s from contributions.settings where singleton;
@@ -185,10 +207,20 @@ begin
   if v_count >= s.max_files_per_submission then
     return jsonb_build_object('status', 'too_many_files');
   end if;
-  if p_byte_size > s.max_upload_bytes_per_hour then
+  if p_byte_size > s.max_upload_bytes_per_hour or p_byte_size > s.max_total_bytes then
     return jsonb_build_object('status', 'rate_limited');
   end if;
-  -- the hour's byte budget, taken in one statement, only below the limit
+  -- the total space, then the hour's budget: each taken in one statement,
+  -- only below its limit; the first given back if the second is full
+  v_used := null;
+  insert into contributions.usage as u (kind, window_start, n)
+  values ('total', 'epoch', p_byte_size)
+  on conflict (kind, window_start) do update set n = u.n + p_byte_size
+    where u.n + p_byte_size <= s.max_total_bytes
+  returning u.n into v_used;
+  if v_used is null then
+    return jsonb_build_object('status', 'storage_full');
+  end if;
   v_used := null;
   insert into contributions.usage as u (kind, window_start, n)
   values ('bytes', v_hour, p_byte_size)
@@ -196,13 +228,36 @@ begin
     where u.n + p_byte_size <= s.max_upload_bytes_per_hour
   returning u.n into v_used;
   if v_used is null then
+    update contributions.usage u set n = u.n - p_byte_size where u.kind = 'total' and u.window_start = 'epoch';
     return jsonb_build_object('status', 'rate_limited');
   end if;
   insert into contributions.files (submission, content_type, byte_size)
   values (p_submission, p_content_type, p_byte_size)
   returning id into v_id;
-  delete from contributions.usage u where u.window_start < now() - interval '2 days';
+  delete from contributions.usage u where u.kind <> 'total' and u.window_start < now() - interval '2 days';
   return jsonb_build_object('status', 'registered', 'id', v_id);
+end
+$$;
+
+-- The Worker has written the file's bytes: the file is stored. Only once,
+-- only for the page that registered it, only before it is sent.
+create function contributions.confirm_file(p_env text, p_submission text, p_id uuid)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_block text := contributions.blocked(p_env);
+begin
+  if v_block is not null then
+    return jsonb_build_object('status', v_block);
+  end if;
+  if p_submission is null or p_submission !~ '^[A-Za-z0-9_-]{22}$' or p_id is null then
+    return jsonb_build_object('status', 'invalid');
+  end if;
+  update contributions.files f set stored = true
+   where f.id = p_id and f.submission = p_submission and f.submission_id is null and not f.stored;
+  if found then
+    return jsonb_build_object('status', 'stored');
+  end if;
+  return jsonb_build_object('status', 'not_confirmable');
 end
 $$;
 
@@ -274,7 +329,7 @@ begin
     return jsonb_build_object('status', 'invalid', 'field', 'attachments');
   end if;
   select count(*) into v_found from contributions.files f
-   where f.id = any (v_files) and f.submission = p_submission and f.submission_id is null;
+   where f.id = any (v_files) and f.submission = p_submission and f.submission_id is null and f.stored;
   if v_found <> cardinality(v_files) then
     return jsonb_build_object('status', 'invalid', 'field', 'attachments');
   end if;
@@ -326,34 +381,42 @@ returns boolean language sql volatile security invoker set search_path = '' as $
   update contributions.submissions set name = null, email = null where id = p_id returning true
 $$;
 
--- the whole contribution; returns the file ids to delete from storage
+-- the whole contribution; returns the file ids to delete from storage and
+-- gives their space back to the total
 create function contributions.delete_submission(p_id uuid)
 returns uuid[] language plpgsql volatile security invoker set search_path = '' as $$
 declare
   v_files uuid[];
+  v_bytes bigint;
 begin
-  select coalesce(array_agg(f.id), '{}') into v_files from contributions.files f where f.submission_id = p_id;
+  select coalesce(array_agg(f.id), '{}'), coalesce(sum(f.byte_size), 0) into v_files, v_bytes from contributions.files f where f.submission_id = p_id;
   delete from contributions.submissions where id = p_id;
+  update contributions.usage u set n = greatest(u.n - v_bytes, 0) where u.kind = 'total' and u.window_start = 'epoch';
   return v_files;
 end
 $$;
 
--- files registered but never attached to a contribution
+-- files registered but never attached to a contribution (stored or not)
 create function contributions.orphan_files(p_days integer default 1)
-returns table (id uuid, byte_size integer, uploaded_on date) language sql stable security invoker set search_path = '' as $$
-  select f.id, f.byte_size, f.uploaded_on from contributions.files f
+returns table (id uuid, byte_size integer, uploaded_on date, stored boolean) language sql stable security invoker set search_path = '' as $$
+  select f.id, f.byte_size, f.uploaded_on, f.stored from contributions.files f
    where f.submission_id is null and f.uploaded_on <= (now() at time zone 'utc')::date - greatest(p_days, 1)
    order by f.uploaded_on
 $$;
 
--- forget files no contribution uses (after deleting them from storage)
+-- forget files no contribution uses (after deleting them from storage),
+-- giving their space back to the total
 create function contributions.delete_files(p_ids uuid[])
 returns integer language plpgsql volatile security invoker set search_path = '' as $$
 declare
   v_n integer;
+  v_bytes bigint;
 begin
-  delete from contributions.files f where f.id = any (p_ids) and f.submission_id is null;
-  get diagnostics v_n = row_count;
+  with gone as (
+    delete from contributions.files f where f.id = any (p_ids) and f.submission_id is null returning f.byte_size
+  )
+  select count(*), coalesce(sum(byte_size), 0) into v_n, v_bytes from gone;
+  update contributions.usage u set n = greatest(u.n - v_bytes, 0) where u.kind = 'total' and u.window_start = 'epoch';
   return v_n;
 end
 $$;
@@ -362,6 +425,7 @@ revoke all on function contributions.classify_synthetic() from public;
 revoke all on function contributions.blocked(text) from public;
 revoke all on function contributions.register_file(text, text, text, integer) from public;
 revoke all on function contributions.submit(text, text, jsonb) from public;
+revoke all on function contributions.confirm_file(text, text, uuid) from public;
 revoke all on function contributions.mark_reviewed(uuid) from public;
 revoke all on function contributions.clear_contacts(uuid) from public;
 revoke all on function contributions.delete_submission(uuid) from public;
@@ -372,5 +436,6 @@ reset role;
 
 grant execute on function contributions.register_file(text, text, text, integer) to mv_contributions_backend;
 grant execute on function contributions.submit(text, text, jsonb) to mv_contributions_backend;
+grant execute on function contributions.confirm_file(text, text, uuid) to mv_contributions_backend;
 
 commit;

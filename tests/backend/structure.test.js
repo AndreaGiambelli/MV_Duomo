@@ -31,10 +31,9 @@ test("modules import only backend/shared, never each other", async () => {
       assert.deepEqual([...manifest.functions], ["ping", "poll_state", "cast_vote"]);
       assert.deepEqual([...manifest.routes], ["GET /api/participation/poll", "POST /api/participation/vote", "GET /api/participation/results"]);
     } else if (m === "contributions") {
-      // V1 in progress: the database functions, no route yet
-      assert.deepEqual([...manifest.functions], ["ping", "register_file", "submit"]);
-      assert.deepEqual([...manifest.routes], [], "contributions: no route yet");
-      assert.ok(!existsSync(join(ROOT, "functions/api", m)), "contributions: no route files yet");
+      assert.deepEqual([...manifest.functions], ["ping", "register_file", "confirm_file", "submit"]);
+      assert.deepEqual([...manifest.routes], ["POST /api/contributions/files", "POST /api/contributions"]);
+      assert.ok(existsSync(join(ROOT, "functions/api/contributions/[[path]].js")));
     } else {
       // not implemented yet: only the connectivity check, no route
       assert.deepEqual([...manifest.functions], ["ping"], m);

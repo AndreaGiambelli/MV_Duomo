@@ -21,10 +21,17 @@ const binding = (role = MODULE_DATABASE.contributions.role, password = PASSWORD)
   database: "postgres",
 });
 const db = (env = "development") => {
-  const d = createModuleDatabase(binding(), { module: "contributions", allow: ["ping", "register_file", "submit"] });
+  const d = createModuleDatabase(binding(), { module: "contributions", allow: ["ping", "register_file", "confirm_file", "submit"] });
   return {
     ping: () => d.call("ping", []),
     file: (sub, type = "image/jpeg", size = 1000) => d.call("register_file", [env, sub, type, size]),
+    confirm: (sub, id) => d.call("confirm_file", [env, sub, id]),
+    // register and confirm, as the Worker does after writing the bytes
+    stored: async (sub, type = "image/jpeg", size = 1000) => {
+      const r = await d.call("register_file", [env, sub, type, size]);
+      if (r.status === "registered") await d.call("confirm_file", [env, sub, r.id]);
+      return r;
+    },
     submit: (sub, p) => d.call("submit", [env, sub, JSON.stringify(p)]),
   };
 };
@@ -66,12 +73,12 @@ before(() => {
   sql(`alter role mv_contributions_backend password '${PASSWORD}';`);
   sql(`alter role mv_participation_backend password '${OTHER_PASSWORD}';`);
   marker("development");
-  settings("max_submissions_per_minute = 10, max_upload_bytes_per_hour = 500000000, max_files_per_submission = 10");
+  settings("max_submissions_per_minute = 10, max_upload_bytes_per_hour = 104857600, max_total_bytes = 100000000, max_files_per_submission = 3");
 });
 after(() => {
   if (!status) return;
   marker("development");
-  settings("max_submissions_per_minute = 10, max_upload_bytes_per_hour = 500000000, max_files_per_submission = 10");
+  settings("max_submissions_per_minute = 10, max_upload_bytes_per_hour = 104857600, max_total_bytes = 100000000, max_files_per_submission = 3");
   sql("set role mv_contributions_owner; delete from contributions.submissions; delete from contributions.files; delete from contributions.usage; reset role;", { allowError: true });
 });
 
@@ -91,12 +98,12 @@ test("K1. schema: tables owned by the module, RLS forced, nothing granted; the b
   }
   const exec = sql(`select string_agg(p.proname, ',' order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
                      where n.nspname = 'contributions' and has_function_privilege('mv_contributions_backend', p.oid, 'execute');`).out;
-  assert.equal(exec, "ping,register_file,submit");
+  assert.equal(exec, "confirm_file,ping,register_file,submit");
   for (const role of ["anon", "authenticated", "service_role", "mv_participation_backend"]) {
     assert.equal(sql(`select has_schema_privilege('${role}', 'contributions', 'usage');`).out, "f", role);
   }
   const definers = sql(`select string_agg(p.proname || ':' || coalesce(array_to_string(p.proconfig, ','), ''), ' ' order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'contributions' and p.prosecdef;`).out;
-  assert.equal(definers, 'classify_synthetic:search_path="" register_file:search_path="" submit:search_path=""');
+  assert.equal(definers, 'classify_synthetic:search_path="" confirm_file:search_path="" register_file:search_path="" submit:search_path=""');
 });
 
 test("K2. the login first: postgres, SET ROLE and other logins never reach the data", { skip }, async () => {
@@ -203,16 +210,16 @@ test("K5. validation: what the form refuses, the database refuses too; nothing w
   assert.equal((await db().submit(track(sub()), ricordo())).status, "created");
 });
 
-test("K6. files: only this page's, at most 10, not after sending, never another page's", { skip }, async () => {
+test("K6. files: only this page's, at most 3, not after sending, never another page's", { skip }, async () => {
   const s = track(sub());
   const ids = [];
-  for (let i = 0; i < 10; i++) {
-    const r = await db().file(s, i % 2 ? "application/pdf" : "image/jpeg", 1000 + i);
+  for (let i = 0; i < 3; i++) {
+    const r = await db().stored(s, i % 2 ? "application/pdf" : "image/jpeg", 1000 + i);
     assert.equal(r.status, "registered");
     ids.push(r.id);
   }
   assert.equal((await db().file(s)).status, "too_many_files");
-  for (const [type, size] of [["image/gif", 10], ["text/html", 10], ["image/jpeg", 0], ["image/jpeg", 26214401]]) {
+  for (const [type, size] of [["image/gif", 10], ["image/webp", 10], ["image/heif", 10], ["text/html", 10], ["image/jpeg", 0], ["image/jpeg", 10485761]]) {
     assert.equal((await db().file(track(sub()), type, size)).status, "invalid", `${type} ${size}`);
   }
   // another page can't use these files
@@ -223,7 +230,7 @@ test("K6. files: only this page's, at most 10, not after sending, never another 
   // the page sends with its files
   const sent = await db().submit(s, materiale({ attachments: ids }));
   assert.equal(sent.status, "created");
-  assert.equal(sql(`select count(*) from contributions.files where submission_id = '${sent.id}';`).out, "10");
+  assert.equal(sql(`select count(*) from contributions.files where submission_id = '${sent.id}';`).out, "3");
   // after sending, no more files for that page
   assert.equal((await db().file(s)).status, "already_sent");
   // the same files can't be attached twice
@@ -251,14 +258,14 @@ test("K7. limits under concurrency: never more contributions per minute nor byte
     assert.equal(registered, 15);
     assert.ok(files.filter((d) => d.value.status === "rate_limited").length === 5);
   } finally {
-    settings("max_submissions_per_minute = 10, max_upload_bytes_per_hour = 500000000");
+    settings("max_submissions_per_minute = 10, max_upload_bytes_per_hour = 104857600");
     sql("set role mv_contributions_owner; delete from contributions.usage; reset role;");
   }
 });
 
 test("K8. administration (owner only): reviewed, contacts cleared with the material kept, deletion, orphans", { skip }, async () => {
   const s = track(sub());
-  const f = await db().file(s, "image/jpeg", 500);
+  const f = await db().stored(s, "image/jpeg", 500);
   const sent = await db().submit(s, materiale({ attachments: [f.id], text: "Cartolina" }));
   const orphanPage = track(sub());
   const orphan = await db().file(orphanPage, "application/pdf", 700);
@@ -295,4 +302,99 @@ test("K9. production: a synthetic row is refused; staging and development force 
   }
   const d = await db().submit(track(sub()), ricordo());
   assert.equal(sql(`select synthetic from contributions.submissions where id = '${d.id}';`).out, "t");
+});
+
+test("K10. the total space: atomic under concurrency, the hour's budget given back when the total is full, space returned by deletions", { skip, timeout: 120000 }, async () => {
+  sql("set role mv_contributions_owner; delete from contributions.files where submission_id is null; delete from contributions.usage; reset role;");
+  settings("max_total_bytes = 10000, max_upload_bytes_per_hour = 104857600");
+  const total = () => Number(sql("select coalesce(sum(n), 0) from contributions.usage where kind = 'total';").out);
+  const hour = () => Number(sql("select coalesce(sum(n), 0) from contributions.usage where kind = 'bytes';").out);
+  try {
+    // 12 files of 1,000 bytes against 10,000 in total, 4 at a time
+    const done = await pooled(Array.from({ length: 12 }, () => () => db().file(track(sub()), "image/jpeg", 1000)), 4);
+    const statuses = done.map((d) => d.value.status);
+    assert.equal(statuses.filter((x) => x === "registered").length, 10, statuses.join(","));
+    assert.equal(statuses.filter((x) => x === "storage_full").length, 2);
+    assert.equal(total(), 10000);
+    assert.equal(hour(), 10000, "a refusal for the total takes nothing from the hour");
+    // the hour full while the total has room: the total is given back
+    settings("max_total_bytes = 100000, max_upload_bytes_per_hour = 10000");
+    assert.equal((await db().file(track(sub()), "image/jpeg", 1000)).status, "rate_limited");
+    assert.equal(total(), 10000, "the total given back");
+    // deletions give the space back
+    const owner = (q) => sql(`set role mv_contributions_owner; ${q} reset role;`).out;
+    const orphanIds = owner("select string_agg(id::text, ',') from contributions.files where submission_id is null and byte_size = 1000;").split(",");
+    assert.equal(owner(`select contributions.delete_files(array['${orphanIds.slice(0, 4).join("','")}']::uuid[]);`), "4");
+    assert.equal(total(), 6000);
+  } finally {
+    settings("max_total_bytes = 100000000, max_upload_bytes_per_hour = 104857600");
+    sql("set role mv_contributions_owner; delete from contributions.files where submission_id is null; delete from contributions.usage; reset role;");
+  }
+});
+
+test("K11. confirm_file: only the page that registered the file, only once, only before sending; unconfirmed files are never attached", { skip }, async () => {
+  const s = track(sub());
+  const f = await db().file(s, "image/png", 800);
+  // not yet stored: sending refuses it
+  assert.equal((await db().submit(s, materiale({ attachments: [f.id] }))).status, "invalid");
+  // another page can't confirm it; a made-up id can't be confirmed
+  assert.equal((await db().confirm(track(sub()), f.id)).status, "not_confirmable");
+  assert.equal((await db().confirm(s, randomUUID())).status, "not_confirmable");
+  assert.equal((await db().confirm(s, f.id)).status, "stored");
+  // confirming again changes nothing (no second write to accept)
+  assert.equal((await db().confirm(s, f.id)).status, "not_confirmable");
+  const sent = await db().submit(s, materiale({ attachments: [f.id] }));
+  assert.equal(sent.status, "created");
+  // after sending, nothing of that page is confirmable any more
+  assert.equal((await db().confirm(s, f.id)).status, "not_confirmable");
+  // the database itself refuses an attached file that is not stored
+  const r = sql(`set role mv_contributions_owner; update contributions.files set stored = false where id = '${f.id}'; reset role;`, { allowError: true });
+  assert.equal(r.ok, false);
+  // confirm_file goes through the same first checks
+  marker("development", false);
+  try {
+    assert.equal((await db().confirm(s, f.id)).status, "suspended");
+  } finally {
+    marker("development");
+  }
+  const p = sql(`select contributions.confirm_file('development', '${s}', '${f.id}');`).out;
+  assert.match(p, /wrong_identity/);
+});
+
+test("K12. space counted before anything is written: a registered but never stored file holds its place until the cleanup", { skip }, async () => {
+  sql("set role mv_contributions_owner; delete from contributions.files where submission_id is null; delete from contributions.usage; reset role;");
+  settings("max_total_bytes = 5000");
+  const total = () => Number(sql("select coalesce(sum(n), 0) from contributions.usage where kind = 'total';").out);
+  try {
+    const a = await db().file(track(sub()), "image/jpeg", 3000); // registered, never confirmed (an interrupted upload)
+    assert.equal(a.status, "registered");
+    assert.equal(total(), 3000, "counted at registration, before any write");
+    assert.equal((await db().file(track(sub()), "image/jpeg", 3000)).status, "storage_full", "the unconfirmed one still counts");
+    // it is an orphan; the cleanup gives the space back
+    const owner = (q) => sql(`set role mv_contributions_owner; ${q} reset role;`).out;
+    owner(`update contributions.files set uploaded_on = uploaded_on - 1 where id = '${a.id}';`);
+    assert.match(owner("select string_agg(id::text || ':' || stored, ',') from contributions.orphan_files(1);"), new RegExp(`${a.id}:false`));
+    assert.equal(owner(`select contributions.delete_files(array['${a.id}']::uuid[]);`), "1");
+    assert.equal(total(), 0);
+    assert.equal((await db().file(track(sub()), "image/jpeg", 3000)).status, "registered");
+  } finally {
+    settings("max_total_bytes = 100000000");
+    sql("set role mv_contributions_owner; delete from contributions.files where submission_id is null; delete from contributions.usage; reset role;");
+  }
+});
+
+test("K13. totals per environment: 100 MB by default (staging), 700 MB settable for production, never beyond 900 MB", { skip }, () => {
+  marker(null);
+  try {
+    marker("staging", false);
+    assert.equal(sql("select max_total_bytes from contributions.settings;").out, "100000000");
+    settings("max_total_bytes = 700000000");
+    assert.equal(sql("select max_total_bytes from contributions.settings;").out, "700000000");
+    const tooMuch = sql("set role mv_contributions_owner; update contributions.settings set max_total_bytes = 900000001; reset role;", { allowError: true });
+    assert.equal(tooMuch.ok, false, "above the free KV account's 1 GB minus the other environment's share");
+  } finally {
+    marker(null);
+    marker("development");
+    settings("max_submissions_per_minute = 10, max_upload_bytes_per_hour = 104857600, max_total_bytes = 100000000, max_files_per_submission = 3");
+  }
 });

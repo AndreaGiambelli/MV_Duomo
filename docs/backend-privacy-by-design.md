@@ -115,10 +115,12 @@ minima. Database: migration `20261204200000_contributions_core.sql`.
 |---|---|
 | Cookie | **nessuno** |
 | `localStorage` / `sessionStorage` / IndexedDB | **nessuno**. L'identificativo dell'invio (`submission`) vive in memoria, per la pagina, solo per rendere sicuro un nuovo tentativo |
-| Terze parti | nessuna oltre a Cloudflare (Pages, Access, Hyperdrive, storage degli allegati) e Supabase (database, `eu-central-1`). Storage da decidere tra R2 (giurisdizione UE) e Workers KV. La notifica email del lancio (checklist B13) passerà da Cloudflare Email Service, senza dati personali |
+| Terze parti | nessuna oltre a Cloudflare (Pages, Access, Hyperdrive, **Workers KV** per gli allegati) e Supabase (database, `eu-central-1`). La notifica email del lancio (checklist B13) passerà da Cloudflare Email Service, senza dati personali |
 | Dati del contributo | le risposte del form: tipo, modalità, risposta sui diritti, tipo di ricordo, testo, periodo, autore o provenienza, link; la versione del consenso; il **giorno** di ricezione; lo stato «esaminato» |
 | Dati personali | **nome** (facoltativo) ed **email** (obbligatoria per i materiali, facoltativa per i ricordi), come chiede il form. Azzerabili senza toccare il materiale (`clear_contacts`) |
-| Allegati | immagini o PDF, privati, chiave casuale (UUID), senza nome originale; nessun derivato, nessuna elaborazione. I metadati EXIF restano nell'originale privato: se ne riparla solo per una pubblicazione autorizzata |
+| Allegati | JPG, PNG, HEIC o PDF, al massimo 3 da 10 MB, riconosciuti dal contenuto; privati, chiave casuale (UUID), senza nome originale; nessun derivato, nessuna elaborazione. I metadati EXIF restano nell'originale privato: se ne riparla solo per una pubblicazione autorizzata |
+| Dove stanno gli allegati | **Workers KV, namespace con giurisdizione `eu`**: conservazione durevole nell'UE. **Limite noto:** una lettura può lasciare copie in cache fuori dall'UE per circa 60 secondi. La V1 non legge mai KV (nessuna rotta restituisce un file); la futura dashboard leggerà solo per l'amministrazione. Da valutare all'audit (checklist B6) |
+| Cancellazione degli allegati | il database è la fonte di verità: cancellata la riga, l'applicazione non può più servire il file nemmeno se una cache KV ne avesse ancora una copia; l'oggetto si elimina da KV nella stessa procedura |
 | Non raccolti | IP, user agent, ora del giorno, impronte del browser, account, identificativi persistenti |
 | Ricostruzione di comportamenti | no: nessun collegamento tra contributi, né con il sondaggio o con le statistiche |
 | Conservazione | materiale: archivio della ricerca. Recapiti: fino alla cancellazione (tua o su richiesta), senza automatismi nella V1 (decisione aperta). Allegati mai collegati a un invio: eliminabili con `orphan_files` / `delete_files` |

@@ -373,8 +373,14 @@
 
   /// Files (path A) ///
 
-  const MAX_FILES = 10;
-  const MAX_BYTES = 25 * 1024 * 1024;
+  // as the server (backend/modules/contributions): 3 files of 10 MB at most,
+  // JPEG, PNG, HEIC or PDF (the server checks the content again)
+  const MAX_FILES = 3;
+  const MAX_BYTES = 10 * 1024 * 1024;
+  const TYPES = ["image/jpeg", "image/png", "image/heic", "image/heif", "application/pdf"];
+  const EXTENSIONS = /\.(jpe?g|png|heic|heif|pdf)$/i;
+  // a preview only where every browser can draw it
+  const PREVIEWABLE = ["image/jpeg", "image/png"];
   const fileInput = document.getElementById("contrib-files");
   const fileList = document.getElementById("contrib-file-list");
   const dropzone = fileInput.closest(".dropzone");
@@ -386,14 +392,15 @@
   function addFiles(list) {
     const notes = [];
     Array.from(list).forEach((file) => {
-      const okType = file.type.startsWith("image/") || file.type === "application/pdf";
-      if (!okType) return notes.push(`«${file.name}» non è un’immagine né un PDF.`);
-      if (file.size > MAX_BYTES) return notes.push(`«${file.name}» è troppo grande (più di 25 MB).`);
+      // some browsers give HEIC no type: the name decides, the server checks
+      const okType = TYPES.includes(file.type) || (!file.type && EXTENSIONS.test(file.name));
+      if (!okType) return notes.push(`«${file.name}» non è una fotografia JPG, PNG o HEIC né un PDF.`);
+      if (file.size > MAX_BYTES) return notes.push(`«${file.name}» è troppo grande (più di 10 MB).`);
       if (files.length >= MAX_FILES) return notes.push(`Si possono aggiungere al massimo ${MAX_FILES} file.`);
       const item = {
         file,
         // a preview kept only in this page's memory, released on removal
-        url: file.type.startsWith("image/") ? URL.createObjectURL(file) : null,
+        url: PREVIEWABLE.includes(file.type) ? URL.createObjectURL(file) : null,
         status: "uploading",
         progress: 0,
         remote: null,
@@ -428,7 +435,7 @@
       img.alt = "";
       thumb.append(img);
     } else {
-      thumb.textContent = "PDF";
+      thumb.textContent = file.type === "application/pdf" || /\.pdf$/i.test(file.name) ? "PDF" : "HEIC";
     }
     li.querySelector(".file__name").textContent = item.file.name;
     li.querySelector(".file__remove").setAttribute("aria-label", `Rimuovi ${item.file.name}`);

@@ -114,8 +114,9 @@ fare lo stesso e conservare `version`, per sapere quale testo aveva davanti chi 
 Per collegare il backend basta scrivere `createRemoteAdapter(config)` in
 `js/participation-service.js` con queste cinque operazioni e mettere `mode: "live"` (più
 `endpoint`, se serve). `js/participation.js` non va toccato. Da decidere con il backend:
-come riconoscere chi ha già votato (`hasVoted`), i limiti reali dei file (oggi 10 file da
-25 MB, immagini o PDF, controllati nel browser) e se `demo` deve restare `false` nei
+come riconoscere chi ha già votato (`hasVoted`), i limiti reali dei file (dal 4 dicembre
+2026: 3 file da 10 MB, JPG, PNG, HEIC o PDF, controllati nel browser e di nuovo dal server
+sul contenuto) e se `demo` deve restare `false` nei
 risultati veri.
 
 ## Informative e consenso

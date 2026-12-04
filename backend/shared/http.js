@@ -23,6 +23,8 @@ const MESSAGES = {
   disabled: "This feature is not available.",
   poll_closed: "The poll is closed.",
   poll_not_open: "The poll is not open yet.",
+  unsupported_file: "The file must be a JPEG, PNG, HEIC or PDF.",
+  storage_full: "There is no more room for files.",
   verification_failed: "The request could not be verified.",
   rate_limited: "Too many requests. Try again later.",
   upstream_unavailable: "The service is temporarily unavailable.",

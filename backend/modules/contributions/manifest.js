@@ -13,6 +13,6 @@
 
 export const manifest = Object.freeze({
   feature: "contributions", // MV_FEATURES switch (backend/shared/config.js)
-  functions: Object.freeze(["ping", "register_file", "submit"]), // database functions in the module's schema
-  routes: Object.freeze([]), // under /api/, added with the module
+  functions: Object.freeze(["ping", "register_file", "confirm_file", "submit"]), // database functions in the module's schema
+  routes: Object.freeze(["POST /api/contributions/files", "POST /api/contributions"]),
 });

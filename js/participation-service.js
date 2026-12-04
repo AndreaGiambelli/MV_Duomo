@@ -27,7 +27,8 @@
 //
 // Adapters: createMockAdapter (demo mode: everything simulated in memory),
 // createDisabledAdapter (public page with no backend), createRemoteAdapter
-// (the real poll API, /api/participation; contributions stay disabled).
+// (the real APIs: /api/participation for the poll, /api/contributions for
+// the contributions).
 // docs/partecipazione.md, docs/backend-poll-api.md.
 
 (function () {
@@ -211,8 +212,11 @@
   // sees it. Nothing is stored in the browser by this code: the submission
   // id lives in memory for this page only, so that every retry of the same
   // vote (a lost answer, a double click) is the same vote on the server.
-  // Contributions are not part of this backend yet: they stay disabled.
+  // Contributions (backend/modules/contributions): one id per contribution,
+  // in memory, shared by its files and its sending, so that a retry is the
+  // same contribution on the server; a new one after each success.
   const TIMEOUT_MS = 10000;
+  const UPLOAD_TIMEOUT_MS = 120000;
 
   function randomId() {
     const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -232,20 +236,38 @@
     };
   }
 
+  // an API error, as the pages' codes
+  function errorFor(status, body, { voting = false } = {}) {
+    const code = body && body.error && body.error.code;
+    if (code === "disabled") return new ParticipationError("disabled");
+    if (code === "poll_closed") return new ParticipationError("closed");
+    if (code === "poll_not_open") return new ParticipationError("not_open");
+    if (code === "verification_failed") return new ParticipationError("verification");
+    if (code === "rate_limited") return new ParticipationError("busy");
+    if (status === 400 || status === 413 || status === 415) return new ParticipationError("rejected");
+    // while voting a server-side hiccup is worth a retry: the same
+    // submission id can't count twice
+    if (status >= 500) return new ParticipationError(voting ? "temporary" : "unavailable");
+    return new ParticipationError("network");
+  }
+
   // getVerification: called before every attempt to vote, for a fresh
   // bot-check token (Turnstile tokens are single-use: a retry needs a new
   // one). None by default: the check is off.
   function createRemoteAdapter(config, { getVerification } = {}) {
     const base = (config && config.endpoint) || "/api/participation";
+    const contribBase = (config && config.contributionsEndpoint) || "/api/contributions";
     let submission = null; // one per page, for every retry of the vote
+    let contribution = null; // one per contribution, for its files and its sending
     let known = null; // results already received, to save a request
+    const contributionId = () => (contribution = contribution || randomId());
 
-    async function call(path, init, { voting = false } = {}) {
+    async function call(path, init, { voting = false, root = base } = {}) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
       let response;
       try {
-        response = await fetch(base + path, { ...init, credentials: "same-origin", cache: "no-store", signal: controller.signal });
+        response = await fetch(root + path, { ...init, credentials: "same-origin", cache: "no-store", signal: controller.signal });
       } catch (error) {
         throw new ParticipationError("network");
       } finally {
@@ -258,22 +280,41 @@
         body = null;
       }
       if (response.ok && body && body.ok) return body.data;
-      const code = body && body.error && body.error.code;
-      if (code === "disabled") throw new ParticipationError("disabled");
-      if (code === "poll_closed") throw new ParticipationError("closed");
-      if (code === "poll_not_open") throw new ParticipationError("not_open");
-      if (code === "verification_failed") throw new ParticipationError("verification");
-      if (code === "rate_limited") throw new ParticipationError("busy");
-      if (response.status === 400 || response.status === 413 || response.status === 415) throw new ParticipationError("rejected");
-      // while voting a server-side hiccup is worth a retry: the same
-      // submission id can't count twice
-      if (response.status >= 500) throw new ParticipationError(voting ? "temporary" : "unavailable");
-      throw new ParticipationError("network");
+      throw errorFor(response.status, body, { voting });
+    }
+
+    // a file, as is: the server decides its format from its content
+    function upload(file, { onProgress, signal } = {}) {
+      return new Promise((resolve, reject) => {
+        if (signal && signal.aborted) return reject(new ParticipationError("aborted"));
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", `${contribBase}/files?submission=${encodeURIComponent(contributionId())}`);
+        xhr.timeout = UPLOAD_TIMEOUT_MS;
+        xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+        xhr.upload.onprogress = (event) => {
+          if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total);
+        };
+        xhr.onload = () => {
+          let body = null;
+          try {
+            body = JSON.parse(xhr.responseText);
+          } catch (error) {
+            body = null;
+          }
+          if (xhr.status === 200 && body && body.ok) resolve({ id: body.data.id });
+          else reject(errorFor(xhr.status, body));
+        };
+        xhr.onerror = () => reject(new ParticipationError("network"));
+        xhr.ontimeout = () => reject(new ParticipationError("network"));
+        xhr.onabort = () => reject(new ParticipationError("aborted"));
+        if (signal) signal.addEventListener("abort", () => xhr.abort(), { once: true });
+        xhr.send(file);
+      });
     }
 
     return {
       mode: "live",
-      contributions: false,
+      contributions: true,
 
       async getPollStatus() {
         let data;
@@ -313,8 +354,19 @@
         return known;
       },
 
-      uploadAttachment: () => Promise.reject(new ParticipationError("disabled")),
-      submitContribution: () => Promise.reject(new ParticipationError("disabled")),
+      uploadAttachment(file, options) {
+        return upload(file, options);
+      },
+
+      async submitContribution(fields) {
+        const data = await call(
+          "",
+          { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...fields, submission: contributionId() }) },
+          { root: contribBase }
+        );
+        contribution = null; // sent: the next one is a new contribution
+        return { id: data.id };
+      },
     };
   }
 

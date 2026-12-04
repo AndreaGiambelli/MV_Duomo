@@ -71,6 +71,13 @@ export const MODULE_DATABASE = Object.freeze({
   research_analytics: Object.freeze({ binding: "HYPERDRIVE_RESEARCH_ANALYTICS", role: "mv_research_analytics_backend", schema: "research_analytics" }),
 });
 
+// key-value storage of the modules that keep files: a Workers KV namespace
+// binding, private, EU jurisdiction (Contributions' attachments). Allowed
+// where a database is; one namespace per environment.
+export const MODULE_STORAGE = Object.freeze({ contributions: "CONTRIBUTIONS_FILES" });
+const STORAGE_CODES = ["storage_missing", "storage_not_allowed", "storage_invalid"];
+const isStore = (b) => b && typeof b === "object" && ["put", "get", "delete", "list"].every((m) => typeof b[m] === "function");
+
 // every code loadConfig can report: a closed list, nothing else is logged
 const BINDING_CODES = ["binding_missing", "binding_not_allowed", "binding_invalid", "binding_wrong_role", "binding_not_hyperdrive"];
 export const CONFIG_CODES = Object.freeze([
@@ -83,6 +90,7 @@ export const CONFIG_CODES = Object.freeze([
   "staging_host_mismatch",
   "staging_host_unexpected",
   ...FEATURES.flatMap((f) => BINDING_CODES.map((c) => `${f}_${c}`)),
+  ...Object.keys(MODULE_STORAGE).flatMap((f) => STORAGE_CODES.map((c) => `${f}_${c}`)),
 ]);
 
 // a host name as MV_STAGING_HOST may give it: lowercase labels, no port,
@@ -221,10 +229,33 @@ export function loadConfig(env = {}, { host } = {}) {
     databases[feature] = binding;
   }
 
+  // the modules' object storage: required when the module is on, refused
+  // where no database is allowed, and a real bucket binding
+  const storage = {};
+  for (const [feature, name] of Object.entries(MODULE_STORAGE)) {
+    const bucket = env[name];
+    storage[feature] = null;
+    if (bucket === undefined) {
+      if (requested.includes(feature)) problems.push(`${feature}_storage_missing`);
+      continue;
+    }
+    if (policy === "none") {
+      problems.push(`${feature}_storage_not_allowed`);
+      continue;
+    }
+    if (!isStore(bucket)) {
+      problems.push(`${feature}_storage_invalid`);
+      continue;
+    }
+    storage[feature] = bucket;
+  }
+
   // any problem at all: every feature off (deny by default)
   const valid = problems.length === 0;
   const features = Object.freeze(
-    Object.fromEntries(FEATURES.map((f) => [f, valid && requested.includes(f) && databases[f] !== null]))
+    Object.fromEntries(
+      FEATURES.map((f) => [f, valid && requested.includes(f) && databases[f] !== null && (!(f in MODULE_STORAGE) || storage[f] !== null)])
+    )
   );
   // only the databases of features that are on are handed out, on a
   // non-enumerable property: a JSON.stringify of the configuration never
@@ -237,6 +268,10 @@ export function loadConfig(env = {}, { host } = {}) {
   };
   Object.defineProperty(config, "databases", {
     value: Object.freeze(Object.fromEntries(FEATURES.map((f) => [f, features[f] ? databases[f] : null]))),
+    enumerable: false,
+  });
+  Object.defineProperty(config, "storage", {
+    value: Object.freeze(Object.fromEntries(Object.keys(MODULE_STORAGE).map((f) => [f, features[f] ? storage[f] : null]))),
     enumerable: false,
   });
   return Object.freeze(config);
