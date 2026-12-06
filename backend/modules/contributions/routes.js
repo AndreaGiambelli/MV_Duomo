@@ -121,8 +121,9 @@ async function uploadFile(request, { call, store, requestId }) {
       throw new ApiError(502, "upstream_unavailable");
   }
   try {
-    // the original, untouched; private; under the new id's key
-    await store.put(objectKey(r.id), bytes, { metadata: { contentType } });
+    // the original, untouched; private; under the new id's key. No
+    // metadata: the format lives in the database (files.content_type)
+    await store.put(objectKey(r.id), bytes);
   } catch {
     // KV down or a KV quota reached: the row stays unconfirmed, an orphan
     log("error", "storage_put_failed", { requestId });

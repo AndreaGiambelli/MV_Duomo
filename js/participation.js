@@ -21,8 +21,11 @@
   const MESSAGES = {
     network: "Non è stato possibile inviare. Controlla la connessione e riprova.",
     unavailable: "Il servizio non è disponibile in questo momento. Riprova più tardi.",
-    disabled: "L’invio non è ancora aperto.",
+    // the module switched off, before the launch or by the kill switch
+    disabled: "L’invio non è disponibile in questo momento.",
     rejected: "Qualcosa non va nei dati inviati. Controlla e riprova.",
+    // a file whose content is none of the accepted formats, whatever its name
+    unsupported: "Questo file non è in un formato accettato: JPG, PNG, HEIC o PDF.",
     // the live poll (texts to approve: docs/backend-poll-testing.md)
     temporary: "Non è stato possibile registrare la risposta in questo momento. Riprova tra qualche istante.",
     busy: "Stiamo ricevendo molte risposte. Riprova tra un minuto.",
@@ -43,7 +46,7 @@
   const trackOnce = (key, name, props) => analytics && analytics.once(key, () => analytics.track(name, props));
   const OUTCOMES = ["network", "unavailable", "disabled", "rejected"];
   // the live poll's extra codes, folded into the taxonomy's outcomes
-  const OUTCOME_ALIASES = { temporary: "network", busy: "network", verification: "rejected", closed: "disabled", not_open: "disabled" };
+  const OUTCOME_ALIASES = { unsupported: "rejected", temporary: "network", busy: "network", verification: "rejected", closed: "disabled", not_open: "disabled" };
   const outcomeOf = (error) => {
     const code = error && (OUTCOME_ALIASES[error.code] || error.code);
     return OUTCOMES.includes(code) ? code : "network";
@@ -456,7 +459,7 @@
     if (item.status === "done") status.textContent = `${size} · caricato`;
     if (item.status === "error") status.textContent = `${size} · ${item.error}`;
     li.querySelector(".file__bar i").style.width = `${Math.round(item.progress * 100)}%`;
-    li.querySelector(".file__retry").hidden = item.status !== "error";
+    li.querySelector(".file__retry").hidden = item.status !== "error" || item.retryable === false;
   }
 
   async function upload(item) {
@@ -478,6 +481,7 @@
     } catch (error) {
       if (error.code === "aborted") return;
       item.status = "error";
+      item.retryable = error.code !== "unsupported"; // the same bytes would fail again
       item.error = error.code === "network" ? "caricamento non riuscito" : messageFor(error);
     }
     if (files.includes(item)) updateFile(item);

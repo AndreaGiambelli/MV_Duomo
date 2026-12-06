@@ -23,7 +23,7 @@
 // minute), "unavailable" (service down), "disabled"
 // (sending off on this page), "closed" (the poll is closed), "not_open"
 // (the poll opens later), "rejected"
-// (bad input), "verification" (the bot check failed) or "aborted".
+// (bad input), "unsupported" (a file in none of the accepted formats), "verification" (the bot check failed) or "aborted".
 //
 // Adapters: createMockAdapter (demo mode: everything simulated in memory),
 // createDisabledAdapter (public page with no backend), createRemoteAdapter
@@ -244,6 +244,7 @@
     if (code === "poll_not_open") return new ParticipationError("not_open");
     if (code === "verification_failed") return new ParticipationError("verification");
     if (code === "rate_limited") return new ParticipationError("busy");
+    if (code === "unsupported_file") return new ParticipationError("unsupported");
     if (status === 400 || status === 413 || status === 415) return new ParticipationError("rejected");
     // while voting a server-side hiccup is worth a retry: the same
     // submission id can't count twice

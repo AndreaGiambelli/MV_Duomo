@@ -388,3 +388,50 @@ test("B10. contributions: a PDF and a HEIC without a declared type are listed, u
     sql("set role mv_contributions_owner; delete from contributions.submissions; delete from contributions.files; delete from contributions.usage; reset role;", { allowError: true });
   }
 });
+
+// Found in staging (6 December 2026): a WebP named .jpg passed the page and was
+// refused by the server (415) with the generic "rejected" text and a useless
+// retry; the kill switch showed "not yet open" on a page that had been open.
+test("B11. contributions: a disguised file gets its own message and no retry; the kill switch a neutral one", { skip, timeout: 120000 }, async () => {
+  const settings = (enabled) =>
+    sql(`set role mv_contributions_owner;
+         insert into contributions.settings (singleton, environment, operations_enabled) values (true, 'development', ${enabled})
+         on conflict (singleton) do update set environment = 'development', operations_enabled = ${enabled};
+         reset role;`);
+  settings(true);
+  const files = () => sql("select count(*) from contributions.files;").out;
+  const { context, page } = await open(w.base, "");
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  try {
+    await page.evaluate(() => document.getElementById("contribuisci").scrollIntoView({ block: "start" }));
+    await page.locator('[aria-controls="contrib-materiale"]').click();
+    const form = page.locator("#contrib-materiale");
+    const status = page.locator("#contrib-file-list .file__status").first();
+    await form.locator("#contrib-files").setInputFiles({ name: "finta-foto.jpg", mimeType: "image/jpeg", buffer: Buffer.from("RIFF0000WEBPVP8 " + "x".repeat(200)) });
+    await page.waitForFunction(() => /formato accettato/.test(document.querySelector("#contrib-file-list .file__status")?.textContent || ""));
+    assert.match(await status.textContent(), /Questo file non è in un formato accettato: JPG, PNG, HEIC o PDF\./);
+    assert.equal(await page.locator("#contrib-file-list .file__retry").first().isHidden(), true, "no retry for the same bytes");
+    assert.equal(files(), "0", "nothing registered");
+    await page.locator("#contrib-file-list .file__remove").first().click();
+
+    // the kill switch, with the page open
+    settings(false);
+    await form.locator("#contrib-files").setInputFiles({ name: "insegna.jpg", mimeType: "image/jpeg", buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, ...randomBytes(500)]) });
+    await page.waitForFunction(() => /non è disponibile/.test(document.querySelector("#contrib-file-list .file__status")?.textContent || ""));
+    assert.match(await status.textContent(), /L’invio non è disponibile in questo momento\./);
+    await page.locator('[aria-controls="contrib-ricordo"]').click();
+    const memory = page.locator("#contrib-ricordo");
+    await memory.locator("#r-text").fill("Ricordo le insegne accese.");
+    await memory.locator("input[name=consent]").check();
+    await memory.locator("button[type=submit]").click();
+    await page.waitForFunction(() => /non è disponibile in questo momento/.test(document.querySelector("#contrib-ricordo [data-form-message]")?.textContent || ""));
+    assert.equal(sql("select count(*) from contributions.submissions;").out, "0");
+    assert.equal(files(), "0");
+    assert.deepEqual(errors, [], "no script error");
+  } finally {
+    await context.close();
+    sql("set role mv_contributions_owner; delete from contributions.submissions; delete from contributions.files; delete from contributions.usage; reset role;", { allowError: true });
+    settings(true);
+  }
+});

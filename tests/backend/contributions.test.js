@@ -131,7 +131,7 @@ test("upload: format from the content; registered, written untouched under files
     const stored = bucket.objects.get(objectKey(r.json.data.id));
     assert.ok(stored, "stored under its id");
     assert.deepEqual([...stored.bytes], [...bytes], "the original, byte for byte");
-    assert.equal(stored.metadata.contentType, expected, "the detected type, never the declared one");
+    assert.equal(stored.metadata, undefined, "no metadata in KV: the database holds the format");
     assert.deepEqual(r.db.calls.map((c) => c.fn), ["register_file", "confirm_file"], "space counted before writing, confirmed after");
     assert.deepEqual(bucket.calls.map((c) => c[0]), ["put"], "one write, no read");
     assert.equal(r.db.calls[0].params[2], expected);
