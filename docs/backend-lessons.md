@@ -82,6 +82,20 @@ Riferimenti: migration `20261204180000_participation_rate_atomic.sql`, test C1â€
   diagnostica a tassonomia chiusa (`config_invalid`, `binding_shape`) che spiega un
   rifiuto senza mostrare valori.
 
+### Un formato per ogni ramo del codice
+
+Collaudo di Contributions, 6 dicembre: `renderFile` usava una variabile inesistente solo
+nel ramo dei file **senza anteprima** (PDF, HEIC). I test nel browser caricavano solo
+JPEG, quindi quel ramo non veniva mai eseguito; il difetto Ã¨ emerso nello staging, al
+primo PDF. Regola:
+
+- ogni formato accettato, e ogni caso particolare (HEIC senza tipo dichiarato), va
+  attraversato da almeno un test nel browser;
+- i test nel browser devono fallire anche per un errore di script nella pagina
+  (`pageerror`), non solo per un esito sbagliato.
+
+Test aggiunto: B10.
+
 ## 4. Isolamento dello staging
 
 Difese contro gli incidenti, non un confine di sicurezza (il confine vero: Access,

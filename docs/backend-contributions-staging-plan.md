@@ -39,7 +39,23 @@ Production intatta in ogni passo.
   - Introdotto con il cambio dei limiti; i test, solo con JPEG, non lo vedevano.
   - Corretto in locale, con il nuovo test nel browser B10 (PDF e HEIC senza tipo
     dichiarato: elencati, caricati, inviati, nessun errore di script).
-  - Serve un push prima di proseguire con i contributi 2–4.
+  - Correzione pubblicata (`104c6c4`, deployment `fd246f07`, Access verificato).
+- **Contributi dopo la correzione** (6 dicembre, dal form vero, materiali sintetici):
+
+  | # | Contributo | File (`id`, tipo, byte) | Esito |
+  |---|---|---|---|
+  | 1 | materiale, caricamento | `31ce93f1-…` JPG 43.222 | `created` `8c341194-…` |
+  | 2 | materiale, caricamento | `3493dea2-…` PDF 218 (etichetta «PDF»); `4c1c377f-…` PNG 13.957 | `created` `ad421996-…` |
+  | 2b | materiale, caricamento | `c9c4ad2b-…` HEIC 4.024, **tipo vuoto** come in Chrome (etichetta «HEIC») | `created` `994a0eb8-…` |
+  | 3 | materiale, segnalazione, senza file | — | `created` `ee020a86-…` |
+  | 4 | ricordo | — | `created` `289b429b-…` |
+
+  - In tutta la sessione: nessun errore di script, nessun cookie, nessuno storage nel
+    browser, richieste solo verso l'alias.
+  - L'HEIC è sintetico: ha l'intestazione reale del formato (box `ftyp` con marca
+    `heic`), che è ciò che il server controlla, ma non è un'immagine decodificabile.
+    Una prova con una vera foto da iPhone resta per il collaudo su telefono.
+  - Totale atteso nel contatore: 43.222 + 218 + 13.957 + 4.024 = **61.421** byte.
 
 ### R5b: migration 9 e verifiche (tu, editor SQL e terminale)
 
