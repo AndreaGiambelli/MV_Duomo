@@ -273,9 +273,9 @@ test("logs: route and status only, never the choice, the cookie or the submissio
   t.mock.method(console, "log", (l) => lines.push(l));
   t.mock.method(console, "error", (l) => lines.push(l));
   await vote({ choice: "indeciso", submission: SUB }, { headers: { Cookie: "mv_poll=ZZZZZZZZZZZZZZZZZZZZZZ" } });
-  await api("/api/participation/poll", { env: { ...ENV, PARTICIPATION_PEPPER: "bad" } });
+  await api("/api/participation/poll", { env: { ...ENV, PARTICIPATION_PEPPER: "not-a-pepper" } });
   const all = lines.join("\n");
-  for (const leak of ["indeciso", SUB, "ZZZZZZZZZZZZZZZZZZZZZZ", "bad", PEPPER]) assert.ok(!all.includes(leak), leak);
+  for (const leak of ["indeciso", SUB, "ZZZZZZZZZZZZZZZZZZZZZZ", "not-a-pepper", PEPPER]) assert.ok(!all.includes(leak), leak);
   assert.match(all, /participation_misconfigured/);
   assert.match(all, /"code":"pepper_invalid"/);
 });
