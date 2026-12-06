@@ -121,6 +121,15 @@ credenziali del solo ruolo, privilegi minimi):
   3. si annulla se trova un solo dato reale;
   4. cancella solo righe sintetiche, limitate all'oggetto in prova.
 - Dopo: la fotografia di nuovo, che deve essere identica a quella iniziale.
+- **Con un archivio esterno (KV), la pulizia ha due tempi** (Contributions, 6 dicembre):
+  1. scarto nel database, con lo spazio ancora contato;
+  2. confronto esatto delle chiavi tra il database e KV, poi cancellazione in KV fino a
+     un elenco vuoto;
+  3. solo allora il rilascio, che deve riportare il totale esattamente a zero.
+
+  Ogni passo del database confronta lo stato con i valori attesi della verifica
+  precedente e si annulla se non coincidono. La procedura si prova prima in locale su uno
+  stato identico, compresi i casi che deve rifiutare.
 
 ## 6. Metodo di collaudo che ha funzionato
 

@@ -1,6 +1,7 @@
-# Contributions: piano di staging (preparato, non eseguito)
+# Contributions: piano di staging (eseguito il 6 dicembre 2026)
 
-4 dicembre 2026. Riusa le procedure già collaudate con Participation
+4 dicembre 2026; eseguito e concluso il 6 dicembre. Esito:
+[contributions-staging-report.md](contributions-staging-report.md). Riusa le procedure già collaudate con Participation
 ([backend-staging-guide.md](backend-staging-guide.md) §§ 4–13) e lo stesso progetto
 Supabase `mv-duomo-staging`, lo stesso progetto Pages e lo stesso Access. Proporzionato:
 non ripete i test infrastrutturali già superati da Participation, verifica ciò che
@@ -24,6 +25,10 @@ Production intatta in ogni passo.
 | Adeguamento | il ruolo passa da 4 a **6** connessioni (migration 9 `20261206090000_contributions_connection_limit.sql`), come per Participation (Hyperdrive 5 sotto il ruolo 6). **Da applicare (R5b)** |
 | C2 e migration 9 | pubblicati il 6 dicembre (`03313c0`, deployment `ca869266`); migration 9 applicata; verifiche R5b superate (marcatori spenti, `wrong_identity`, privilegi, funzioni C0, isolamento 15/15, nessun privilegio sulle tabelle) |
 | § 4.2 connettività a moduli spenti | **superata**. Sull'alias: `GET /poll`, `POST /api/contributions` e `POST /files` → 503, con `participation_blocked` / `contributions_blocked` / `suspended` nei log (catena completa; il binding KV `eu` funziona dalle Pages Functions). Sull'URL con hash: `config_invalid` / `staging_host_mismatch`. Database `0 \| 0 \| 0 \| 0 \| 0`, KV vuoto, due connessioni `mv_contributions_backend` e una `mv_participation_backend` in TLSv1.3. Access attivo su pagine e rotte |
+| § 4.4 invii | **superata** dopo la correzione di `104c6c4` (registro sotto) |
+| § 4.5 limiti e kill switch | **superata**: limite totale (507 `storage_full`) e kill switch a pagina aperta (503, `suspended`, nessuna scrittura) |
+| § 4.6 pulizia | **fatta** (utente): database `0 \| 0 \| 0`, limite 100.000.000, KV vuoto, marcatore `staging false` |
+| § 4.3 B2 di Participation | da fare: procedura pronta (§ 4.3) |
 
 ### Collaudo funzionale: registro
 
@@ -56,6 +61,30 @@ Production intatta in ogni passo.
     `heic`), che è ciò che il server controlla, ma non è un'immagine decodificabile.
     Una prova con una vera foto da iPhone resta per il collaudo su telefono.
   - Totale atteso nel contatore: 43.222 + 218 + 13.957 + 4.024 = **61.421** byte.
+    Verificato dall'utente, con la corrispondenza una a una delle righe e delle chiavi KV.
+- **Rifiuti:**
+  - un WebP dichiarato `image/jpeg` dà 415 sia via API sia dalla pagina;
+  - il quarto file dà 400 sul campo `files`;
+  - un file da 10 MiB + 1 byte dà 413;
+  - la pagina blocca da sé il quarto file e quelli oltre 10 MB.
+
+  Nessuna riga né chiave per i file rifiutati.
+- **Validazione:** 7 invii non validi, tutti 400 con il campo giusto.
+- **Idempotenza:** `created`, poi due `duplicate`, con lo stesso `id`.
+- **Dopo i rifiuti:** `6 | 10 | 6 | 0 | 62396 | 0` e 10 chiavi. Sono 6 orfani di prova:
+  3 caricati via API (212, 213 e 214 byte), 3 dalla pagina (112 byte ciascuno).
+- **Limite totale.** L'utente ha abbassato il limite a 63.000 byte.
+  - Un file da 512 byte è accettato: `e9de9bd5-…`, totale 62.908.
+  - Un secondo da 512 byte dà 507 `storage_full`, senza riga né chiave.
+  - Il limite è poi tornato a 100.000.000; risultano `6 | 11 | 7 | 0 | 62908` e 11
+    chiavi.
+- **Kill switch.** L'utente ha eseguito `--disable --module contributions` con la pagina
+  aperta.
+  - Invio e caricamento, dalla pagina e via API, rispondono 503 `disabled`.
+  - Nei log di `fd246f07` ci sono 4 eventi `contributions_blocked` / `suspended`.
+  - Nessuna scrittura: `6 | 11 | 7 | 0 | 62908 | false`, 11 chiavi.
+- **Pulizia** (§ 4.6, utente): fotografia finale `0 | 0 | 0 | 100000000 | staging
+  false`, KV `[]`.
 
 ### R5b: migration 9 e verifiche (tu, editor SQL e terminale)
 
@@ -229,16 +258,73 @@ Log in tempo reale aperti (tu).
 
 ### 4.3 Collaudo remoto di B2 (Participation)
 
-Con il codice nuovo già pubblicato:
+Preparato il 6 dicembre, da eseguire. Il codice di B2 (`9263b25`) è già pubblicato
+(`duomo-2026` a `104c6c4`, deployment `fd246f07`). Contributions resta spento.
 
-1. `scripts/remote/migrate.sh staging --enable` (tu, Participation).
-2. Pagina aperta sull'alias, sondaggio aperto (io).
-3. `opens_at` nel futuro, come owner (tu).
-4. Voto dalla pagina rimasta aperta (io). Atteso: 409 `poll_not_open`, «Il sondaggio
-   aprirà a breve.», nessuna riga.
-5. Ripristino di `opens_at = null` (tu), poi `--disable` (tu).
-6. Un solo voto sintetico al massimo, se serve per il controllo. Pulizia con la
-   transazione già collaudata (§ 13.14 della guida).
+Atteso: con la pagina già aperta, il voto risponde **409 `poll_not_open`** e la pagina
+mostra **«Il sondaggio aprirà a breve.»**. Nessuna riga, e dopo il ripristino lo stato è
+identico a quello iniziale.
+
+0. **Fotografia iniziale** (tu, sola lettura). Sono le tre query della guida, § 13.3:
+
+   ```sql
+   select id, closed, opens_at, closes_at, max_votes_per_minute, array_to_string(choices, ',') as choices from participation.polls order by id;
+   ```
+
+   ```sql
+   select (select environment || ' ' || operations_enabled from participation.settings) as participation, (select environment || ' ' || operations_enabled from contributions.settings) as contributions;
+   ```
+
+   ```sql
+   select (select count(*) from participation.votes) as votes, (select count(*) from participation.votes where not synthetic) as real_votes, (select count(*) from participation.vote_rate) as vote_rate, (select count(*) from participation.daily_totals) as totals, (select count(*) from participation.daily_totals where not synthetic) as real_totals;
+   ```
+
+   Atteso:
+   - `riaccendere-2026 | false | null | null | 60 | permanente,occasioni,no,indeciso`;
+   - `staging false | staging false`;
+   - `0 | 0 | 0 | 0 | 0`.
+1. **Real-time logs** aperti sul deployment attivo (tu).
+2. **Accensione del solo Participation** (tu):
+
+   ```bash
+   scripts/remote/migrate.sh staging --enable
+   ```
+
+   Atteso: 1 riga. Senza `--module` agisce su Participation; Contributions non cambia.
+3. **Pagina aperta sull'alias** (io): ricaricata dopo l'accensione, con il sondaggio
+   aperto e il modulo votabile.
+   - Prima di caricarla tolgo i cookie dell'alias nel browser integrato: un vecchio
+     cookie di voto mostrerebbe «Hai già espresso la tua opinione.».
+   - Nessun voto in questo passo.
+4. **Apertura spostata nel futuro** (tu, come owner):
+
+   ```sql
+   set role mv_participation_owner; update participation.polls set opens_at = now() + interval '1 day' where id = 'riaccendere-2026'; reset role;
+   ```
+
+5. **Voto dalla pagina rimasta aperta** (io), senza ricaricarla. Atteso:
+   - `POST /api/participation/vote` → **409 `poll_not_open`**;
+   - messaggio «Il sondaggio aprirà a breve.» e modulo chiuso;
+   - nessun cookie di voto e nessun errore di script.
+6. **Lettura dello stato** (io). Atteso:
+   - `GET /api/participation/poll` → `state: "not_open"`;
+   - ricaricando la pagina compare «Il sondaggio aprirà a breve.», senza risultati.
+7. **Nessuna scrittura** (tu): la terza query del passo 0 dà ancora
+   `0 | 0 | 0 | 0 | 0`.
+8. **Ripristino** (tu):
+
+   ```sql
+   set role mv_participation_owner; update participation.polls set opens_at = null where id = 'riaccendere-2026'; reset role;
+   ```
+
+   ```bash
+   scripts/remote/migrate.sh staging --disable
+   ```
+
+   Poi le tre query del passo 0, che devono tornare identiche alla fotografia. Se per un
+   errore fosse nato un voto sintetico, si usa il ripristino esatto della guida, § 13.3.
+9. **Logs** (tu): nessun `participation_blocked` durante i passi 3–6, perché il modulo è
+   acceso. Al passo 5 la richiesta risulta conclusa con 409.
 
 ### 4.4 Attivazione e invii (io e tu)
 
@@ -298,63 +384,160 @@ Con il codice nuovo già pubblicato:
 
 ### 4.6 Pulizia finale (tu), KV prima del database
 
-Con l'interruttore di Contributions spento. Tre passi; lo spazio si libera solo
-nell'ultimo, e ogni passo si può ripetere.
+Eseguita il 6 dicembre. Prima l'ho provata in locale, su uno stato identico e dentro
+transazioni annullate. Il percorso normale passa, mentre questi casi vengono rifiutati
+senza modifiche:
+- interruttore acceso;
+- un dato reale;
+- uno stato diverso da quello atteso;
+- il rilascio prima dello scarto;
+- un passo ripetuto dopo un successo.
 
-**1. Scarto (database, nessuno spazio restituito).** I contributi si cancellano e i file
-restano tracciati:
+Si esegue con l'interruttore di Contributions spento. Ogni passo del database è una
+transazione: se una qualsiasi condizione fallisce, non cambia nulla. Lo spazio resta
+contato finché KV non ha cancellato.
+
+Le costanti attese si ricavano dall'ultima verifica (qui i valori del 6 dicembre: 6
+contributi, 11 file, 62.908 byte).
+
+**1. Scarto (database, nessuno spazio restituito).** I contributi si cancellano; i file
+restano tracciati e contati.
 
 ```sql
 begin;
 set local role mv_contributions_owner;
 do $$
-declare s contributions.settings;
+declare
+  s contributions.settings;
+  v_expected_submissions constant bigint := 6;
+  v_expected_files       constant bigint := 11;
+  v_expected_bytes       constant bigint := 62908;
+  v_total_before bigint;
+  v_total_after  bigint;
 begin
   select * into s from contributions.settings where singleton for update;
   if not found or s.environment <> 'staging' or s.operations_enabled then
     raise exception 'not staging with operations disabled: nothing changed';
   end if;
-  if exists (select 1 from contributions.submissions where not synthetic) or exists (select 1 from contributions.files where not synthetic) then
+  if exists (select 1 from contributions.submissions where not synthetic)
+     or exists (select 1 from contributions.files where not synthetic) then
     raise exception 'real data present: nothing changed';
   end if;
+  select coalesce((select n from contributions.usage where kind = 'total' and window_start = 'epoch'), 0) into v_total_before;
+  if (select count(*) from contributions.submissions) <> v_expected_submissions
+     or (select count(*) from contributions.files) <> v_expected_files
+     or (select coalesce(sum(byte_size), 0) from contributions.files) <> v_expected_bytes
+     or v_total_before <> v_expected_bytes then
+    raise exception 'state differs from the last check: nothing changed';
+  end if;
+
+  perform contributions.delete_submission(id) from contributions.submissions;
+  perform contributions.discard_files(coalesce((select array_agg(id) from contributions.files where submission_id is null and not discarded), '{}'));
+
+  select coalesce((select n from contributions.usage where kind = 'total' and window_start = 'epoch'), 0) into v_total_after;
+  if exists (select 1 from contributions.submissions)
+     or exists (select 1 from contributions.files where not discarded)
+     or (select count(*) from contributions.pending_deletions()) <> v_expected_files
+     or (select coalesce(sum(byte_size), 0) from contributions.pending_deletions()) <> v_expected_bytes
+     or v_total_after <> v_total_before then
+    raise exception 'unexpected state after the discard: nothing changed';
+  end if;
 end
 $$;
-select count(contributions.delete_submission(id)) from contributions.submissions;
-select contributions.discard_files(coalesce(array_agg(id), '{}')) from contributions.files where submission_id is null and not discarded;
+select (select count(*) from contributions.submissions) as submissions,
+       (select count(*) from contributions.pending_deletions()) as pending_files,
+       (select sum(byte_size) from contributions.pending_deletions()) as pending_bytes,
+       (select n from contributions.usage where kind = 'total') as total_bytes;
 commit;
 ```
 
-Poi l'elenco delle chiavi da cancellare:
+Atteso `0 | 11 | 62908 | 62908`.
+
+**2. Confronto tra il database e KV.** Le chiavi da cancellare:
 
 ```sql
-set role mv_contributions_owner; select kv_key from contributions.pending_deletions(); reset role;
+set role mv_contributions_owner; select json_agg(kv_key order by kv_key) from contributions.pending_deletions(); reset role;
 ```
 
-**2. KV.** Cancella quelle chiavi dal namespace `mv-staging-contributions` (dashboard KV),
-poi verifica che non resti nessuna chiave `files/`. Se KV rifiuta o la procedura si
-interrompe: nulla da sistemare, si riprende dal passo 2.
+Poi l'elenco in KV, dopo `npx wrangler login` (OAuth, temporaneo):
 
-**3. Rilascio (database, solo dopo KV):**
+```bash
+npx wrangler kv key list --namespace-id abaa2388e2b3481b848d4a6e06484e28 --remote --prefix files/
+```
+
+I due elenchi devono coincidere esattamente. Il JSON del database si salva in un file,
+fuori dal repository (per esempio `pbpaste > ~/mv-staging-kv-delete.json`).
+
+**3. KV.**
+
+```bash
+npx wrangler kv bulk delete ~/mv-staging-kv-delete.json --namespace-id abaa2388e2b3481b848d4a6e06484e28 --remote
+```
+
+Il file è un array JSON di nomi di chiave (formato provato in locale con Wrangler 4.171);
+senza `--force`, Wrangler chiede conferma. Poi due verifiche, attese entrambe `[]`:
+
+```bash
+npx wrangler kv key list --namespace-id abaa2388e2b3481b848d4a6e06484e28 --remote --prefix files/
+```
+
+```bash
+npx wrangler kv key list --namespace-id abaa2388e2b3481b848d4a6e06484e28 --remote
+```
+
+KV è a consistenza eventuale: se resta una chiave, si ripete l'elenco dopo un minuto. Se
+la cancellazione si interrompe, nel database non c'è nulla da sistemare: si ripete il
+passo 3. Alla fine, `npx wrangler logout`.
+
+**4. Rilascio (database, solo dopo i due `[]`).**
 
 ```sql
 begin;
 set local role mv_contributions_owner;
 do $$
-declare s contributions.settings;
+declare
+  s contributions.settings;
+  v_expected_files constant integer := 11;
+  v_released integer;
 begin
   select * into s from contributions.settings where singleton for update;
   if not found or s.environment <> 'staging' or s.operations_enabled then
     raise exception 'not staging with operations disabled: nothing changed';
   end if;
+  if exists (select 1 from contributions.files where not synthetic) then
+    raise exception 'real data present: nothing changed';
+  end if;
+  if exists (select 1 from contributions.submissions)
+     or exists (select 1 from contributions.files where not discarded) then
+    raise exception 'rows other than discarded files present: nothing changed';
+  end if;
+
+  select contributions.release_files(coalesce(array_agg(id), '{}')) into v_released from contributions.pending_deletions();
+  if v_released <> v_expected_files
+     or exists (select 1 from contributions.files)
+     or coalesce((select n from contributions.usage where kind = 'total' and window_start = 'epoch'), 0) <> 0 then
+    raise exception 'space not given back exactly: nothing changed';
+  end if;
+  delete from contributions.usage;
 end
 $$;
-select contributions.release_files(coalesce(array_agg(id), '{}')) from contributions.pending_deletions();
-delete from contributions.usage;
+select (select count(*) from contributions.submissions) as submissions,
+       (select count(*) from contributions.files) as files,
+       (select count(*) from contributions.usage) as usage_rows,
+       (select environment || ' ' || operations_enabled from contributions.settings) as marker;
 commit;
 ```
 
-**4. Fotografia finale** (query del § 4.4): `0 | 0 | 0 | 0`; KV vuoto; marcatore
-`staging false`.
+Atteso `0 | 0 | 0 | staging false`. Il controllo sui file non sintetici l'ha aggiunto
+l'utente durante l'esecuzione.
+
+**5. Fotografia finale:**
+
+```sql
+select (select count(*) from contributions.submissions) as submissions, (select count(*) from contributions.files) as files, (select count(*) from contributions.usage) as usage_rows, (select max_total_bytes from contributions.settings) as max_total, (select environment || ' ' || operations_enabled from contributions.settings) as marker;
+```
+
+Atteso `0 | 0 | 0 | 100000000 | staging false`, con KV vuoto. Ottenuto il 6 dicembre.
 
 ### 4.7 Cosa non si ripete
 

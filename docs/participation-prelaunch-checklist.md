@@ -1,7 +1,8 @@
 # Participation: checklist prima del lancio pubblico
 
 Aggiornata il 4 dicembre 2026, dopo il collaudo in staging
-([participation-staging-report.md](participation-staging-report.md)). Sostituisce come
+([participation-staging-report.md](participation-staging-report.md)), e il 6 dicembre dopo
+quello di Contributions ([contributions-staging-report.md](contributions-staging-report.md)). Sostituisce come
 riferimento l'elenco della [guida staging](backend-staging-guide.md) («Requisiti
 obbligatori»): nessun requisito di quell'elenco è stato tolto.
 
@@ -13,18 +14,19 @@ obbligatori»): nessun requisito di quell'elenco è stato tolto.
 | # | Requisito | Origine | Stato | Note |
 |---|---|---|---|---|
 | B1 | Collaudo completo in staging, desktop e telefono | elenco originale (10) | **fatto** il 4 dicembre | 5 gruppi superati |
-| B2 | Distinguere `poll_not_open` da `poll_closed` (API e testo della pagina) | collaudo, gruppo 2 | **preparato in locale** il 4 dicembre | API `409 poll_not_open`; pagina «Il sondaggio aprirà a breve.»; test unitari e browser B8 (pagina aperta, poi stato cambiato); da pubblicare e provare in staging |
+| B2 | Distinguere `poll_not_open` da `poll_closed` (API e testo della pagina) | collaudo, gruppo 2 | **pubblicato** (`9263b25`, in `duomo-2026`); prova remota da fare | API `409 poll_not_open`; pagina «Il sondaggio aprirà a breve.»; test unitari e browser B8. Procedura remota pronta: [piano Contributions](backend-contributions-staging-plan.md) § 4.3 |
 | B3 | Turnstile: configurazione, prova, valutazione privacy, **o** decisione motivata di non usarlo | elenco originale (2) | predisposto lato server, spento | serve la tua decisione; se attivo, nuova chiave e prova in staging |
 | B4 | Rate limiting al bordo su `/api/participation/*` | elenco originale (3) | da fare | richiede la decisione sulla zona Cloudflare (dominio); il limite nel database è già atomico |
-| B5 | Testi definitivi | elenco originale (4) | approvati con le modifiche del 4 dicembre | conferma finale, anche del nuovo testo di B2 |
+| B5 | Testi definitivi | elenco originale (4) | approvati con le modifiche del 4 dicembre; il 6 dicembre approvati «L'invio non è disponibile in questo momento.» (modulo spento o kill switch) e «Questo file non è in un formato accettato: JPG, PNG, HEIC o PDF.» | conferma finale, anche del testo di B2 |
 | B6 | Audit tecnico e normativo: cookie, informativa, banner-free | elenco originale (5) | da fare | includere `NEL` / `Report-To` di Cloudflare (collaudo, gruppo 1); **Contributions: Workers KV con giurisdizione `eu` conserva gli allegati nell'UE, ma la documentazione dice che i dati «can be cached outside the jurisdiction location» quando un Worker li legge: copie temporanee fuori dall'UE, per la durata della cache (circa 60 secondi, minimo 30). La V1 non legge mai KV; la futura dashboard lo farà solo per l'amministrazione. Da valutare nell'audit e da indicare nell'informativa (dove sono conservati i file), insieme all'eventuale uso di Regional Services** |
 | B7 | Backup ed esportazione dei dati di produzione | elenco originale (6) | strategia scritta | il piano Free non ha backup automatici |
-| B8 | Retention automatica giornaliera, con esito registrato | elenco originale (1) | operazione pronta e collaudata (gruppo 4) | da decidere come pianificarla |
+| B8 | Retention automatica giornaliera, con esito registrato | elenco originale (1) | operazione pronta e collaudata (gruppo 4) | da decidere come pianificarla. **Contributions:** anche gli orfani (file mai allegati), con la cancellazione in due tempi collaudata il 6 dicembre: scarto, KV, rilascio. Il rilascio solo dopo la conferma di KV |
 | B9 | Produzione: 7 migration con `migrate.sh` esteso a production, marcatore `production`, password del ruolo con `\password`, Hyperdrive verify-full con la CA del progetto, caching off, limite 5, pepper di produzione diverso | elenco originale (7) | da fare | `migrate.sh` oggi rifiuta production di proposito |
 | B10 | Produzione: `nodejs_compat` e configurazione versionata | elenco originale (8) | da fare | se `wrangler.toml` va sul branch `production`, togliere prima la configurazione di staging da `[env.preview]` (il build la rifiuterebbe) |
 | B11 | Monitoraggio delle quote Workers e Hyperdrive | elenco originale (9) | da definire | almeno un controllo periodico manuale |
 | B12 | Prova di connettività in produzione con il sondaggio spento (`suspended`), poi kill switch e ripristino come in staging | collaudo | da fare dopo B9–B10 | stessa procedura della fase 1 |
 | B13 | **Contributions: notifica email amministrativa** a ogni contributo salvato (requisito della V1 pubblica, deciso il 4 dicembre) | proposta Contributions § 8 | da fare in preparazione al lancio | dominio con DNS su Cloudflare (decisione condivisa con B4); Email Service; Worker `mv-notify` con binding email, raggiungibile solo tramite service binding; un solo destinatario verificato, fuori dal repository; testo fisso senza dati personali; nessuna coda né nuovo tentativo; il salvataggio non dipende dalla notifica. **Collaudo:** una email per un contributo nuovo, nessuna per un nuovo tentativo con la stessa `submission`, salvataggio riuscito con la notifica che fallisce, testo senza dati personali |
+| B14 | **Contributions dal telefono, con file veri:** una **vera fotografia HEIC scattata con iPhone**, caricata da Safari su iPhone (anche con «Formato più compatibile» disattivato), poi una foto JPG da Chrome su Android e un PDF | collaudo Contributions, 6 dicembre | da fare in staging | l'HEIC del collaudo era sintetico: intestazione reale, non una foto. Verificare: tipo dichiarato dal telefono (anche vuoto), riconoscimento `image/heic` dal contenuto, dimensione esatta in PostgreSQL e in KV, file intatto byte per byte (impronta calcolata prima e dopo), foto sopra i 3–4 MB, barra di avanzamento, rete mobile; poi la pulizia in due tempi |
 
 ## 2. Facoltativi
 
@@ -45,7 +47,9 @@ Tutti i requisiti di questa checklist restano validi.
 1. **Consolidamento di Participation e correzione B2.** Push dei commit del collaudo
    fatto (`5909421`, deployment `f1c81843`); B2 preparato in locale (codice
    `poll_not_open`, test B8).
-2. **Contributions: implementazione e collaudo.** V1 implementata in locale (KV `eu`);
+2. **Contributions: implementazione e collaudo.** **Collaudo in staging superato** il 6
+   dicembre ([report](contributions-staging-report.md)); restano il collaudo remoto di
+   B2 e la prova dal telefono (B14). V1 con KV `eu`;
    piano di staging in [backend-contributions-staging-plan.md](backend-contributions-staging-plan.md). Prima una proposta architetturale da
    discutere ([backend-contributions-proposal.md](backend-contributions-proposal.md)),
    nessuna implementazione prima della decisione.

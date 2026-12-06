@@ -23,6 +23,7 @@ Eseguito a mano dall'utente, passi 4–6 di questa guida:
 | Fase 1 (connettività) | **superata** il 4 dicembre: § 12.11 |
 | Fase 2 | **completata** il 4 dicembre: collaudo in 5 gruppi (§ 13.11), report in [participation-staging-report.md](participation-staging-report.md) |
 | Stato finale dello staging | 7 migration; marcatore `staging`, `operations_enabled = false`; nessun dato; pagina `duomo-2026` live (sondaggio spento dal database) |
+| Contributions (6 dicembre) | collaudo **superato**: [contributions-staging-report.md](contributions-staging-report.md); 9 migration; KV `mv-staging-contributions` (`eu`) vuoto; Hyperdrive `mv-staging-contributions`; entrambi i marcatori `staging`, interruttori spenti; `duomo-2026` a `104c6c4` (deployment `fd246f07`) |
 | Produzione | invariata |
 
 Prossimo passo: requisiti pre-lancio ([participation-prelaunch-checklist.md](participation-prelaunch-checklist.md)).
