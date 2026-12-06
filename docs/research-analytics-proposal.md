@@ -1,329 +1,247 @@
-# Research Analytics: proposta architetturale (da discutere)
+# Research Analytics: proposta V1 (da discutere)
 
-6 dicembre 2026. Punto 3 della roadmap. **Nessuna implementazione** prima della
-decisione.
+6 dicembre 2026, seconda versione. Punto 3 della roadmap. **Nessuna implementazione**
+prima della decisione.
 
-Si parte da ciò che esiste già:
-- la tassonomia 1.0 e il tracciamento locale ([analytics.md](analytics.md));
-- l'infrastruttura collaudata con Participation e Contributions: Pages Functions,
-  Hyperdrive, uno schema PostgreSQL per modulo, interruttore e marcatore d'ambiente;
-- i vincoli fissati: piani Free, privacy by design, nessuna profilazione, nessun cookie
-  o identificativo persistente, banner-free subordinatamente all'audit (B6), massima
-  semplicità.
+Questa versione sostituisce la prima (commit `34bd5c2`). La scelta di fondo resta la
+stessa, cioè **contatori giornalieri**. Il disegno però è ridotto al minimo, con un solo
+criterio: entra nella V1 solo ciò che serve a ottenere dati utili, abbastanza
+affidabili, rispettosi della privacy e quasi senza manutenzione. Il resto è in § 7, con
+il motivo per cui aspetta.
 
-## 0. In sintesi
+## 1. In sintesi
 
-**Proposta:** nessun evento conservato singolarmente. La pagina invia gli eventi della
-tassonomia già validati, in piccoli lotti all'uscita (`sendBeacon`). Il Worker li
-valida di nuovo e il database li somma subito in **contatori giornalieri**: chiave
-`giorno × evento × valore`.
-
-Ne segue che:
-- non si conserva nessuna riga per visita o per evento, nessun orario più fine del
-  giorno e nessun identificativo;
-- non servono una tabella grezza da ripulire né una retention per gli eventi individuali;
-- le analisi sono query sui contatori;
-- l'infrastruttura è quella che c'è già: lo schema `research_analytics`, il ruolo, la
-  rotta prevista `POST /api/analytics/events`. Niente servizi nuovi, niente script di
-  terzi.
-
-Il prezzo: non si possono collegare tra loro gli eventi di una stessa visita (§ 5). Le
-poche domande che lo richiedono si coprono calcolando il dato **nella pagina** e
-inviandolo come un evento in più, a bande (§ 4.3). Resta un'opzione da decidere.
-
-## 1. Punto di partenza
-
-| Elemento | Stato |
+| | V1 |
 |---|---|
-| Tassonomia 1.0 | 24 eventi; valori solo da liste chiuse, anni, secondi, identificativi pubblici, codici d'errore, `utm_*` ripuliti; nessun testo libero; al massimo 4 proprietà per evento |
-| Deduplicazione | «una volta per visita», solo in memoria, per gli eventi che misurano una presenza (`section_view`, `year_select`, `photo_open`, …). Per questo i conteggi giornalieri **sono già conteggi di visite** |
-| Modalità | `dev` (console e pannello) solo in locale; `off` su ogni pagina pubblicata. Nessun adapter remoto |
-| Invio all'uscita | `section_time` parte su `visibilitychange` / `pagehide`; manca solo l'adapter |
-| Backend | schema, owner, ruolo `mv_research_analytics_backend` (limite 4 connessioni), binding `HYPERDRIVE_RESEARCH_ANALYTICS`, interruttore `research_analytics`: solo fondamenta, nessuna rotta |
-| Bozza precedente | `supabase/proposals/0001_modules_draft.sql`: tabella di **eventi grezzi** con `props` jsonb e retention da decidere (13 mesi). Questa proposta la sostituisce (§ 3) |
+| Cosa si raccoglie | gli eventi della **tassonomia 1.0 così com'è**: nessun evento, proprietà o dimensione nuova |
+| Come arriva | **un solo endpoint**, `POST /api/analytics/events`; al massimo **2 invii per visita**, con `sendBeacon` all'uscita |
+| Cosa si conserva | **una tabella di contatori** per giorno; nessun evento grezzo, nessuna riga per visita |
+| Quando si aggrega | subito, nella stessa istruzione che riceve il lotto |
+| Identificativi | nessuno: niente cookie, storage o id di visita |
+| Servizi nuovi | nessuno: lo schema, il ruolo e il binding esistono già |
+| Esportazione | una vista SQL, scaricata come CSV dall'editor di Supabase |
+| Manutenzione | nessun job pianificato e nessuna retention da far girare |
+| Costi | zero: Workers, Hyperdrive e Supabase sui piani Free già in uso |
 
-## 2. Domande di ricerca
+## 2. Cosa ci serve sapere
 
-Il primo punto da discutere: **cosa vogliamo sapere**. Le domande sotto sono quelle a
-cui la tassonomia attuale permette già di rispondere. Ciascuna indica i dati che usa.
+Le domande di ricerca, divise in due gruppi. Tutte si ricavano da eventi che la
+tassonomia 1.0 già produce.
 
-**A. Lettura**
-1. Fin dove si arriva? Raggiungimento delle 20 sezioni (`section_view`) rispetto alle
-   visite (`page_view`): la curva di abbandono.
-2. Dove ci si ferma a leggere o a guardare? Tempo attivo e di visibilità per sezione
-   (`section_time`: somme e bande).
-3. Il racconto funziona allo stesso modo su telefono e su desktop? Le stesse misure, per
-   `device`.
+### Indispensabili per la V1
 
-**B. Esplorazione**
-4. Quanto si usano i controlli dell'anno, e quali anni attirano (`year_select`)?
-5. Quali insegne interessano, e in quale vista (`sign_inspect`: catalogo, cronologia,
-   treemap)?
-6. Quali fotografie si aprono, e da dove (`photo_open`)?
-7. I video si guardano per scelta e fino in fondo (`video_*` per `trigger`)?
+| # | Domanda | Dati |
+|---|---|---|
+| 1 | Quante visite, e da dove arrivano? | `page_view`: totale, `referrer_host`, `utm_*` |
+| 2 | Fin dove si legge? La curva di abbandono lungo le 20 sezioni | `section_view` per `section` / `page_view` |
+| 3 | Dove ci si ferma? Tempo attivo per sezione | somma di `section_time.active_s` per `section` |
+| 4 | Il sondaggio funziona? Il funnel | `section_view: sondaggio` → `poll_answer_select` → `poll_submit` → `poll_result` per `outcome` |
+| 5 | I contributi funzionano? Il funnel e gli attriti | `contrib_open` → `contrib_submit` → `contrib_result` per `path` e `outcome`; `contrib_invalid` per `field` |
+| 6 | La pagina si rompe da qualche parte? | `error` per `kind`, `code`, `origin` |
 
-**C. Partecipazione**
-8. Quanti di chi arriva al sondaggio scelgono, inviano e riescono? (funnel
-   `section_view: sondaggio` → `poll_answer_select` → `poll_submit` → `poll_result`). La
-   risposta non c'è mai.
-9. Dove si inceppano i contributi? (`contrib_open` → `contrib_submit` →
-   `contrib_result`; `contrib_invalid` per campo; `contrib_close`)
-10. Si condivide dopo il voto, e come (`share`)?
+### Interessanti, raccolte senza costo aggiuntivo
 
-**D. Provenienza**
-11. Da dove arrivano i lettori? (`page_view.referrer_host`, `utm_*`)
+Questi eventi esistono già e la pagina li produce: escluderli richiederebbe codice in
+più. Si raccolgono, ma non orientano le scelte della V1.
 
-**E. Qualità**
-12. Ci sono errori tecnici, su quali dispositivi? (`error` per `kind`, `code`, `origin`)
-13. Quanti lettori chiedono meno animazioni (`reduced_motion`)?
+| # | Domanda | Dati |
+|---|---|---|
+| 7 | Telefono o desktop? | `page_view.device` |
+| 8 | Quanto si esplora: anni, insegne, foto, video? | `year_select`, `sign_inspect`, `photo_open`, `video_*` |
+| 9 | Come ci si muove nella pagina, dove si esce? | `nav_click`, `outbound_click`, `notice_open`, `contrib_close` |
+| 10 | Si condivide dopo il voto? | `share` |
+| 11 | Quanti chiedono meno animazioni? | `page_view.reduced_motion` |
 
-**Domande che il disegno esclude di proposito:**
-- chi torna e quante volte;
-- il percorso individuale nella pagina;
-- la risposta al sondaggio di chi ha letto cosa;
-- l'ora di lettura;
-- la posizione geografica;
-- qualunque dato demografico.
+### Escluse di proposito
 
-## 3. Tre opzioni a confronto
+- lettori diversi o di ritorno;
+- percorsi individuali;
+- incroci tra domande (per esempio la lettura di chi vota);
+- la risposta al sondaggio;
+- l'ora;
+- il luogo.
 
-| | A. Eventi grezzi (bozza 0001) | **B. Contatori giornalieri (proposta)** | C. Servizio esterno (Umami, Plausible, Cloudflare Web Analytics) |
-|---|---|---|---|
-| Cosa resta nel database | una riga per evento, con il minuto | una riga per `giorno × evento × valore`, con un numero e due somme | nulla da noi; i dati stanno dal fornitore |
-| Collegamento tra eventi della stessa visita | possibile solo con un identificativo di visita, che escludiamo; senza, nessuno | nessuno | dipende dal fornitore (di solito un hash giornaliero di IP e user agent) |
-| Privacy e audit | righe individuali (anche se anonime) e orario: da giustificare, da cancellare | solo aggregati per giorno: il caso più semplice per l'esenzione | terza parte, script esterno, trasferimenti: una scheda propria, probabilmente un'informativa più lunga |
-| Retention | obbligatoria (job di cancellazione) | facoltativa: gli aggregati non sono dati personali | del fornitore |
-| Flessibilità | massima: domande nuove sui dati vecchi | le domande devono stare nella tassonomia prima di raccogliere | limitata agli strumenti del fornitore; eventi personalizzati spesso a pagamento o limitati |
-| Costi | Free | Free | Cloudflare Web Analytics è gratuito ma non ha eventi personalizzati; Umami Cloud e Plausible hanno soglie o costi. Self-hosting: servizi in più |
-| Componenti nuovi | job di retention | nessuno | script, account, adapter |
+## 3. Il disegno
 
-**Proposta: B.** È l'opzione più semplice che risponde alle domande della § 2, e
-anche la più difendibile all'audit. La flessibilità persa di A conta poco: la
-tassonomia è chiusa e versionata, e una domanda nuova si aggiunge con un evento nuovo
-(versione minore). C contraddice «nessun servizio esterno» e non aggiunge nulla che ci
-serva.
+### 3.1 Nella pagina
 
-## 4. Il disegno proposto
-
-### 4.1 Nella pagina
-
-- **Nuova modalità `server`** in `js/analytics-config.js`. `auto` la sceglie solo sulle
-  pagine pubblicate costruite per la produzione o per lo staging, decise nel build come
-  per il sondaggio (`MV_POLL_MODE`). Nessun parametro dell'indirizzo può accenderla.
-  Resta l'interruttore nel database.
-- **Un adapter `server`** accanto a quello di sviluppo, con questo comportamento:
+- **Un adapter `server`** accanto a quello di sviluppo, in `js/analytics.js`:
   - accumula in memoria gli eventi già validati della visita;
-  - li invia con `navigator.sendBeacon` a `visibilitychange: hidden` e `pagehide`, cioè
-    dove oggi parte `section_time`;
-  - a ogni invio manda solo gli eventi nuovi, quindi gli invii si sommano senza doppi
+  - li invia con `navigator.sendBeacon` alla **prima** uscita (`visibilitychange:
+    hidden` o `pagehide`) e a una **seconda**, se c'è;
+  - oltre la seconda, gli eventi si scartano;
+  - ogni invio porta solo gli eventi nuovi, quindi gli invii si sommano senza doppi
     conteggi;
-  - un lotto contiene al massimo 50 eventi e 8 KB;
-  - ogni visita fa al massimo **4 invii**: oltre, gli eventi si scartano in silenzio;
-  - nessun nuovo tentativo, nessuna coda persistente: un lotto perso è perso.
-- **Contesto del lotto:** `v` (versione della tassonomia), `device` (`phone`, `tablet`,
-  `desktop`) e `rate` (campionamento, § 6). Nessun altro dato del browser.
-- **Nessuno storage:** niente cookie, `localStorage` o `sessionStorage`; nessun
-  identificativo di visita, nemmeno in memoria. Le deduplicazioni restano quelle di oggi.
+  - lotto massimo di 100 eventi;
+  - nessun nuovo tentativo e nessuna coda.
+- **Modalità.** `auto` resta `off` online, salvo una variabile di build come
+  `MV_POLL_MODE`, che accende `server` solo dove deciso. Nessun parametro
+  dell'indirizzo la accende. Spegnerla è anche il freno d'emergenza per il budget delle
+  richieste (§ 5).
+- **Niente di nuovo da salvare nel browser:** le deduplicazioni restano quelle di oggi,
+  in memoria.
 
-### 4.2 Nel Worker
+### 3.2 Nel Worker
 
-`POST /api/analytics/events`, con lo stesso schema degli altri moduli:
-- controllo dell'host, `MV_ENV` e interruttore `research_analytics`;
-- validazione contro **la stessa tassonomia** della pagina. Oggi `EVENTS` vive in
-  `js/analytics.js`; la si sposta in un file di dati condiviso (`analytics-taxonomy.json`
-  o un modulo comune), da cui leggono pagina e backend, così non possono divergere;
-- un evento non valido si scarta; un lotto malformato si rifiuta per intero (400);
-- la risposta è `204`, senza corpo né cookie;
-- log a codici chiusi, come per gli altri moduli: mai le proprietà degli eventi;
-- l'IP e lo user agent della richiesta non vengono letti né registrati dal codice.
+- La rotta passa per il middleware esistente: controllo dell'host, `MV_ENV`,
+  interruttore `research_analytics` in `MV_FEATURES`.
+- **Una sola tassonomia.** `EVENTS` esce da `js/analytics.js` e va in un file proprio,
+  caricato dalla pagina e importato dal Worker. Così non possono divergere.
+- Ogni evento viene rivalidato: quelli non validi si scartano. Un corpo malformato
+  riceve 400.
+- La risposta è `204`, senza corpo né cookie.
+- Log a codici chiusi; mai le proprietà degli eventi, l'IP o lo user agent.
 
-### 4.3 Nel database
+### 3.3 Nel database
 
-Una sola tabella e una sola funzione applicativa:
+**Una tabella:**
 
 ```
 research_analytics.daily_counts
-  day          date      -- giorno a Roma, deciso dal database (nessun orario dal browser)
-  v            text      -- versione della tassonomia
-  device       text      -- phone | tablet | desktop
-  name         text      -- l'evento
-  key          text      -- i valori delle proprietà, in forma canonica (es. "section=poesia")
-  n            bigint    -- quante volte
-  active_s     bigint    -- solo section_time: somma
-  visible_s    bigint    -- solo section_time: somma
-  synthetic    boolean   -- deciso dal trigger, come negli altri moduli
-  primary key (day, v, device, name, key)
+  day      date     -- giorno di Roma, deciso dal database
+  v        text     -- versione della tassonomia
+  name     text     -- l'evento
+  key      text     -- i valori delle proprietà, in forma canonica (vedi sotto)
+  n        bigint   -- quante volte
+  seconds  bigint   -- solo section_time: somma di active_s (0 altrove)
+  primary key (day, v, name, key)
 ```
 
-- `research_analytics.record(p_env, p_batch jsonb)` fa i controlli abituali: per primo
-  l'identità (`session_user`), poi il marcatore, poi l'interruttore. Quindi esegue un
-  **upsert additivo** per riga: `on conflict … do update set n = n + excluded.n`. È
-  atomico per costruzione (lezione § 2), senza letture preventive.
-- **Limite giornaliero atomico** sugli invii accettati, per esempio 200.000 eventi al
-  giorno, con lo stesso schema del limite dei voti. Protegge il database da un'ondata o
-  da un abuso, non le richieste al Worker (§ 6).
-- **Proprietà a cardinalità aperta:** nessuna. Ogni valore viene da una lista chiusa o
-  da un insieme pubblico e finito: 20 sezioni, 55 anni, le insegne di `logos.csv`, le
-  foto dell'archivio. Fanno eccezione i `utm_*` e `referrer_host`: per non far crescere
-  le chiavi senza limite, oltre i primi 50 valori distinti del giorno si contano come
-  `other`.
-- **Dimensioni:** prevedibilmente qualche migliaio di righe al giorno nei giorni di
-  picco, qualche decina di righe nei giorni quieti. Qualche MB l'anno: nessun problema
-  con i 500 MB di Supabase Free.
+**Le chiavi:**
+- **Una regola generale:** la chiave è la combinazione di tutte le proprietà dell'evento,
+  ordinate, per esempio `path=materiale;outcome=ok`. Per `section_time` i secondi vanno
+  nelle somme e la chiave è solo la sezione.
+- **Una sola eccezione, `page_view`:** è l'unico evento con molte proprietà indipendenti
+  e con valori aperti. Si conta una volta come totale, più una volta per ciascuna delle
+  sue proprietà presa da sola (`device=phone`, `utm_source=newsletter`, …). Così non
+  nascono incroci tra provenienza e dispositivo, e le righe restano poche.
+- **Valori aperti** (`referrer_host`, `utm_*`): oltre 100 valori distinti nello stesso
+  giorno, i nuovi si contano come `other`. È l'unica protezione dello spazio contro un
+  abuso, perché ogni altro valore viene da una lista chiusa o pubblica.
 
-**Facoltativo: legami «dentro la visita», calcolati nella pagina.** Alcune domande
-uniscono due fatti della stessa visita. Per esempio «chi vota, quanto ha letto?» oppure
-«qual è la sezione più lontana raggiunta?». Senza identificativo il database non può
-collegarli. Li può collegare la pagina, che conosce la sua visita, mandando un solo
-evento di riepilogo a bande. Un esempio:
+**Una funzione applicativa**, `research_analytics.record(p_env, p_batch)`:
+- prima l'identità (`session_user`), poi il marcatore d'ambiente, poi l'interruttore:
+  le protezioni già collaudate;
+- poi un **upsert additivo** (`on conflict … do update set n = n + excluded.n, seconds =
+  seconds + excluded.seconds`), atomico per costruzione e senza letture preventive.
 
-| Evento (tassonomia 1.1) | Quando | Proprietà |
-|---|---|---|
-| `visit_summary` | una volta, al primo invio dopo 10 secondi di tempo attivo | `farthest` (ultima sezione raggiunta), `active_bucket` (tempo attivo totale, a bande), `explored` (bool: almeno un `year_select`, `sign_inspect` o `photo_open`), `participated` (`none`, `poll`, `contrib`, `both`) |
+**Una vista per l'esportazione**, `research_analytics.export`: giorno, versione, evento,
+chiave, `n`, secondi. L'owner la scarica come CSV dall'editor SQL di Supabase, per un
+periodo qualsiasi. Le analisi della § 2 sono rapporti di somme su queste righe, in un
+foglio di calcolo o in SQL.
 
-Sono 4 proprietà, tutte a bande. Il risultato resta un contatore giornaliero, non una
-riga per visita. Da decidere: se serve, e quali incroci ammettere. Escluso in ogni caso
-l'incrocio con la risposta al sondaggio.
+**Dimensioni:** qualche centinaio di righe al giorno con traffico normale, qualche
+migliaio nei giorni di picco. Ordine di grandezza: pochi MB l'anno sui 500 MB di
+Supabase Free. Nessuna retention necessaria.
 
-### 4.4 Le analisi
+## 4. Cosa si riusa e cosa no
 
-Sono query aggregate sui contatori, prima nell'editor SQL e poi nella dashboard (punto 4
-della roadmap). Ogni metrica di [analytics.md](analytics.md) («Metriche che se ne
-ricavano») si ottiene come rapporto di somme. Esempi:
-
-- **Raggiungimento** di una sezione = `n(section_view, section=x)` / `n(page_view)`,
-  per giorno, settimana o periodo, e per `device`.
-- **Tempo attivo medio** = `active_s(section_time, section=x)` /
-  `n(section_view, section=x)`.
-- **Funnel del sondaggio:** i quattro conteggi in fila. Gli eventi sono «una volta per
-  visita», quindi ogni passo è un sottoinsieme del precedente.
-
-**Soglia di pubblicazione:** in ogni vista condivisa fuori dal gruppo di lavoro, nessun
-valore sotto 10 si mostra per un giorno singolo. Con pochi lettori un conteggio
-giornaliero potrebbe raccontare il comportamento di una persona.
-
-## 5. Cosa non si potrà sapere
-
-- Quanti **lettori diversi**: si contano visite (caricamenti della pagina), non persone.
-- Le **sequenze** dentro una visita, salvo i riepiloghi a bande della § 4.3.
-- L'**ora** e il giorno della settimana oltre al giorno.
-- Il **paese** o la città.
-- Qualunque dato per **singola visita** o singolo lettore.
-
-Questi limiti sono intenzionali: sono la ragione per cui il disegno resta
-banner-free-compatibile.
-
-## 6. Costi e budget delle richieste
-
-- **Cloudflare Workers Free:** 100.000 richieste al giorno per l'account, condivise con
-  Participation e Contributions. Gli asset statici di Pages non le consumano. Oltre il
-  limite, le Functions **falliscono**: niente costi, ma anche voti e contributi
-  bloccati fino al giorno dopo.
-- **Stima:** 1–2 invii per visita, al massimo 4. Al limite, circa 30.000 visite al
-  giorno con margine per gli altri moduli.
-- **Protezioni:**
-  1. **Campionamento nella pagina.** Il `rate` del lotto è una costante del build:
-     predefinito 1, cioè tutte le visite. In un picco si abbassa con un rilascio, per
-     esempio a 0,25. La scelta avviene per visita, con un numero casuale non
-     conservato; i conteggi si riportano al totale dividendo per `rate`.
-  2. **Massimo 4 invii per visita** (§ 4.1).
-  3. **Interruttore nel database:** spegne la registrazione. Le richieste però arrivano
-     comunque al Worker, quindi per fermarle davvero serve il campionamento a 0 o il
-     modulo tolto da `MV_FEATURES`.
-  4. **Priorità ai moduli di partecipazione:** se il budget è a rischio, si sacrificano
-     prima gli analytics. Da scrivere nella procedura di monitoraggio (B11).
-- **Hyperdrive Free:** una query per invio. Il limite giornaliero di query del piano
-  Free va verificato sulla documentazione al momento dell'implementazione.
-- **Supabase Free:** scritture e spazio trascurabili (§ 4.3).
-
-Nessun costo aggiuntivo e nessun servizio a consumo.
-
-## 7. Privacy e banner-free
-
-Da riportare nella scheda di [backend-privacy-by-design.md](backend-privacy-by-design.md)
-prima di implementare:
-
-| Voce | Disegno |
+| Protezione | V1 |
 |---|---|
-| Cookie, storage | nessuno |
-| Identificativi | nessuno, nemmeno temporaneo |
-| Dati letti dal dispositivo | larghezza della finestra (ridotta a `device`) e preferenza `prefers-reduced-motion`, come oggi nella tassonomia |
-| Dati conservati | solo contatori giornalieri, senza orario; nessuna riga individuale |
+| Access sullo staging, controllo dell'host, `MV_ENV`, build per branch | **riusata** così com'è |
+| Ruolo del modulo, owner NOLOGIN, SECURITY DEFINER, `search_path` vuoto, RLS | **riusata**; lo schema, i ruoli e il binding esistono già |
+| Identità `session_user` prima di tutto, marcatore d'ambiente, interruttore | **riusata** |
+| Hyperdrive verify-full, caching off, limite 5, sotto il ruolo | **riusata**: il ruolo passa da 4 a 6 connessioni con una migration di una riga, come per gli altri moduli |
+| Validazione con `backend/shared/validate.js`, log a codici chiusi | **riusata** |
+| Atomicità | **implicita** nell'upsert additivo; nessun contatore di limite da gestire |
+| Classificazione `synthetic` per riga | **non serve**: lo staging ha un database separato e il marcatore impedisce di scrivere nell'ambiente sbagliato. Dopo il collaudo, la pulizia è una sola `delete` |
+| Limiti per minuto o per ora, idempotenza, cookie di deduplicazione | **non servono**: un lotto ripetuto conta due volte, un errore trascurabile per statistiche aggregate |
+| Turnstile, cancellazione in due tempi, storage esterno | **non servono** |
+| Retention con job pianificato | **non serve**: solo aggregati |
+
+## 5. Budget e costi
+
+- **Workers Free:** 100.000 richieste al giorno per l'account, condivise con il sondaggio
+  e i contributi; gli asset statici non contano.
+  - Con al massimo 2 invii per visita bastano per circa 40.000 visite al giorno, con
+    margine per gli altri moduli.
+  - Oltre il limite le Functions falliscono senza costi, ma si bloccano anche voti e
+    contributi.
+  - Se un picco si avvicina al limite, si spegne la modalità `server` con un rilascio:
+    gli analytics si sacrificano per primi. Da scrivere nel monitoraggio (B11).
+- **Hyperdrive Free:** una query per invio. Il limite giornaliero di query va verificato
+  sulla documentazione prima dell'implementazione.
+- **Supabase Free:** spazio e scritture trascurabili.
+
+Nessun servizio nuovo e nessun costo a consumo.
+
+## 6. Privacy e banner-free
+
+| Voce | V1 |
+|---|---|
+| Cookie, storage, identificativi | nessuno |
+| Dati letti dal dispositivo | quelli della tassonomia di oggi: larghezza della finestra (ridotta a `device`), preferenza di movimento, dominio di provenienza, `utm_*` ripuliti |
+| Dati conservati | solo contatori per giorno, senza orario |
 | IP, user agent | arrivano al Worker per il trasporto; mai letti, registrati o conservati dal codice |
-| Terze parti | nessuna oltre all'infrastruttura già in uso (Cloudflare, Supabase UE) |
-| Incroci | nessuno con il sondaggio, i contributi o altre fonti |
-| Finalità | solo statistiche, per la ricerca e per migliorare la pagina |
+| Terze parti nuove | nessuna |
+| Incroci con il sondaggio o i contributi | nessuno |
 
-**Da sottoporre all'audit (B6):**
-- **Esenzione dal consenso.** Nessuna informazione viene archiviata sul dispositivo.
-  L'invio di dati letti dal browser (larghezza, preferenza di movimento, eventi) va
-  però valutato rispetto all'ambito dell'art. 122 del Codice privacy e dell'art. 5(3)
-  ePrivacy, come lo interpretano le linee guida EDPB 2/2023 sull'ambito tecnico.
-  L'impostazione aggregata e senza identificativi segue le condizioni del Garante (linee
-  guida 2021) per gli strumenti statistici.
-- **Informativa.** Una sezione «Statistiche di visita» che descriva il disegno.
-- **Il caso dei pochi lettori:** la soglia di pubblicazione della § 4.4.
+**Da compilare prima dell'implementazione:** la scheda in
+[backend-privacy-by-design.md](backend-privacy-by-design.md).
 
-Questo documento non è una valutazione legale: il banner-free resta subordinato
-all'audit.
+**Da verificare all'audit (B6):**
+- l'esenzione dal consenso, per l'invio di dati letti dal browser senza archiviare nulla
+  (art. 122 del Codice privacy, art. 5(3) ePrivacy, linee guida EDPB 2/2023; linee guida
+  del Garante 2021 sugli strumenti statistici);
+- la sezione «Statistiche di visita» dell'informativa.
 
-## 8. Qualità dei dati e abusi
+**Regola d'uso, non di codice:** nelle viste condivise fuori dal gruppo di lavoro non si
+mostrano conteggi giornalieri sotto 10.
 
-- **Bot.** Gli script automatici senza JavaScript non inviano nulla; quelli con
-  JavaScript sì. Il dato va letto come visite di browser, non di persone.
-- **Invii falsificati.** Chiunque può mandare lotti validi e gonfiare i contatori. Non
-  si può impedire senza identificativi o verifiche, e Turnstile per gli analytics
-  sarebbe sproporzionato. Si contiene con:
-  - lotti piccoli e validati;
-  - il limite giornaliero atomico;
-  - il rate limiting al bordo, quando ci sarà (B4);
-  - un controllo di plausibilità nella dashboard: un giorno con `section_time` senza
-    `page_view` corrispondenti è sospetto.
-- **Perdite.** Un lotto non inviato (rete, chiusura brusca su iOS) è perso, e ciò
-  sottostima di poco i passi finali. Lo stesso vale per qualunque strumento basato su
-  `sendBeacon`.
-- **Versioni.** Ogni contatore porta `v`, quindi i dati di tassonomie diverse si
-  separano.
+Il banner-free resta subordinato all'audit.
 
-## 9. Ambienti e collaudo
+## 7. Non nella V1, e perché
 
-- Stesso metodo degli altri moduli:
-  - marcatore d'ambiente;
-  - dati sintetici per costruzione in development e staging;
-  - interruttore spento fino all'autorizzazione;
-  - Hyperdrive proprio (limite 5) sotto il ruolo, che va portato da 4 a **6**
-    connessioni come gli altri;
-  - collaudo in staging con fotografia e ripristino.
-- **Test da avere:**
-  - stessa tassonomia nella pagina e nel backend;
-  - un evento non valido viene scartato;
-  - nessun campo fuori tassonomia arriva al database;
-  - upsert additivo sotto **concorrenza reale**;
-  - limite giornaliero atomico;
-  - massimo 4 invii per visita;
-  - nessun cookie o storage nel browser;
-  - campionamento corretto;
-  - `pagehide` su Safari iOS (telefono vero).
+| Idea | Perché aspetta |
+|---|---|
+| Riepilogo della visita (sezione più lontana, chi vota quanto ha letto) | serve un evento nuovo e apre la porta agli incroci. Si rivaluta solo davanti a una domanda di ricerca precisa |
+| `device` o provenienza su tutti gli eventi | moltiplica le righe e crea incroci; oggi basta la composizione delle visite da `page_view` |
+| Campionamento | il freno d'emergenza è spegnere la modalità; il campionamento serve solo con traffico stabilmente vicino al limite |
+| Limite giornaliero di eventi | i conteggi gonfiati non occupano spazio; lo spazio è già protetto dal limite sui valori aperti |
+| Bande di `section_time` (`bucket`) | servivano per i provider che non sommano; qui si sommano i secondi |
+| Somma di `visible_s` | una seconda colonna serve solo a capire se il limite di inattività di 60 secondi va rivisto; si aggiunge se quella domanda diventa concreta. La V1 somma solo `active_s` |
+| Dashboard | punto 4 della roadmap; per ora, vista e CSV |
+| Rate limiting al bordo | B4, trasversale, con il dominio |
+
+## 8. Affidabilità: cosa aspettarsi
+
+- Si contano **visite di browser con JavaScript**, non persone. I bot che eseguono
+  JavaScript sono inclusi.
+- **Perdite:** un invio non partito (chiusura brusca, rete) è perso, quindi i passi
+  finali sono leggermente sottostimati, come con ogni strumento basato su `sendBeacon`.
+- **Invii falsificati:** possono gonfiare i numeri e non si possono escludere senza
+  identificativi. Si contengono con la validazione e con il limite sui valori aperti; un
+  giorno anomalo si riconosce nei dati, per esempio molti `section_time` senza
+  `page_view`.
+- **Versioni:** ogni riga porta `v`.
+
+Sono dati adatti a capire tendenze e proporzioni della lettura, non a misure esatte.
+
+## 9. Lavoro previsto, dopo la decisione
+
+1. La tassonomia in un file condiviso, senza cambiarne la versione.
+2. Una migration con la tabella, la funzione, la vista e il ruolo a 6 connessioni, con i
+   test:
+   - identità;
+   - marcatore e interruttore;
+   - upsert sotto concorrenza reale;
+   - limite sui valori aperti;
+   - nessun privilegio sulle tabelle.
+3. La rotta e l'adapter, con i test:
+   - unitari;
+   - nel browser: 2 invii al massimo, nessun cookie o storage, nessun invio in modalità
+     `off`;
+   - `pagehide` su Safari iOS, con un telefono vero.
+4. La scheda privacy.
+5. Il collaudo in staging con fotografia e pulizia. Hyperdrive dello staging (limite 5).
+
+Nessuna configurazione di produzione prima del punto 6 della roadmap.
 
 ## 10. Decisioni da prendere
 
-1. **Le domande di ricerca** (§ 2): quali tenere, quali aggiungere, quali escludere.
-2. **Modello dei dati:** contatori giornalieri (B, proposto) o eventi grezzi (A).
-3. **Riepilogo della visita** (§ 4.3): se serve, e con quali proprietà e incroci.
-4. **Dimensioni dei contatori:** solo `device` (proposto) oppure anche la provenienza
-   (`utm_source` / `referrer_host`) su tutti gli eventi. In questo secondo caso le righe
-   si moltiplicano e si possono rifare le analisi di lettura per campagna.
-5. **Giorno:** fuso di Roma (proposto) o UTC.
-6. **Conservazione dei contatori:** senza scadenza (sono aggregati) oppure per la durata
-   del progetto di ricerca, con un'esportazione finale.
-7. **Soglia di pubblicazione** (§ 4.4): 10, o un altro valore.
-8. **Ordine:** prima la scheda privacy e la parte di audit su questo disegno, poi
-   l'implementazione.
-
-Dopo la decisione, si procede come per Contributions:
-1. tassonomia condivisa e versione 1.1, se serve;
-2. migration con test;
-3. rotta e adapter;
-4. test locali e nel browser;
-5. piano di staging;
-6. collaudo.
+1. Le domande indispensabili della § 2: sono queste?
+2. L'eccezione per `page_view`, con le proprietà contate una per una.
+3. Il giorno secondo il fuso di Roma.
+4. La conservazione dei contatori: senza scadenza, o fino alla fine del progetto con
+   un'esportazione finale.
+5. La soglia di 10 per le viste condivise.
