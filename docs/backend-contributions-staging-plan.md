@@ -28,7 +28,7 @@ Production intatta in ogni passo.
 | § 4.4 invii | **superata** dopo la correzione di `104c6c4` (registro sotto) |
 | § 4.5 limiti e kill switch | **superata**: limite totale (507 `storage_full`) e kill switch a pagina aperta (503, `suspended`, nessuna scrittura) |
 | § 4.6 pulizia | **fatta** (utente): database `0 \| 0 \| 0`, limite 100.000.000, KV vuoto, marcatore `staging false` |
-| § 4.3 B2 di Participation | da fare: procedura pronta (§ 4.3) |
+| § 4.3 B2 di Participation | **superato** il 6 dicembre (registro in § 4.3); staging ripristinato, entrambi i moduli spenti |
 
 ### Collaudo funzionale: registro
 
@@ -258,8 +258,9 @@ Log in tempo reale aperti (tu).
 
 ### 4.3 Collaudo remoto di B2 (Participation)
 
-Preparato il 6 dicembre, da eseguire. Il codice di B2 (`9263b25`) è già pubblicato
-(`duomo-2026` a `104c6c4`, deployment `fd246f07`). Contributions resta spento.
+Eseguito il 6 dicembre, su `duomo-2026` a `dfd7adf` (deployment successivo al push dei
+commit del collaudo Contributions). Il codice di B2 è `9263b25`. Contributions è rimasto
+spento.
 
 Atteso: con la pagina già aperta, il voto risponde **409 `poll_not_open`** e la pagina
 mostra **«Il sondaggio aprirà a breve.»**. Nessuna riga, e dopo il ripristino lo stato è
@@ -325,6 +326,36 @@ identico a quello iniziale.
    errore fosse nato un voto sintetico, si usa il ripristino esatto della guida, § 13.3.
 9. **Logs** (tu): nessun `participation_blocked` durante i passi 3–6, perché il modulo è
    acceso. Al passo 5 la richiesta risulta conclusa con 409.
+
+**Esito (6 dicembre):**
+- **Passo 0:** fotografia iniziale conforme (utente).
+- **Accensione:** solo Participation acceso (`true | false`, utente).
+- **Pagina, prima di spostare l'apertura:**
+  - pagina caricata dopo l'accensione; `GET /poll` → 200 con `voted: false`;
+  - sondaggio aperto e votabile;
+  - il server non associava nessun voto a questo browser.
+- **Voto dalla pagina rimasta aperta**, con `opens_at` spostato a domani (utente),
+  18:09:39 UTC:
+  - `POST /vote` → **409 `poll_not_open`**;
+  - la pagina rilegge lo stato e mostra **«Il sondaggio aprirà a breve.»**, con il
+    modulo chiuso e senza risultati;
+  - nessun errore di script.
+- **Nessun cookie.** `mv_poll` è HttpOnly, quindi la verifica è indiretta:
+  - il server lo imposta solo dopo `accepted` / `duplicate`;
+  - dopo il tentativo, `GET /poll` dà `voted: false`;
+  - `document.cookie` è vuoto.
+- **Stato e ricaricamento:** `GET /poll` → `state: "not_open"`, `results: null`. Dopo
+  il ricaricamento, quando la sezione del sondaggio entra in vista, la pagina mostra lo
+  stesso messaggio.
+- **Nessuna scrittura** (utente): `0 | 0 | 0 | 0 | 0`.
+- **Ripristino** (utente): `opens_at = null` e `--disable`. La fotografia finale è
+  identica a quella iniziale; entrambi i moduli spenti.
+- **Limite:** nei Real-time logs non è stata recuperata la riga dell'invocazione con il
+  409. Il Worker scrive una riga `api_request` per ogni richiesta, con route, stato e
+  codice: qui sarebbe stata `status: 409`, `code: poll_not_open`. I log in tempo reale
+  non conservano le righe passate. L'esito si basa sulla risposta osservata nel browser,
+  sul corpo JSON e sui conteggi nel database. Per una prova futura che debba citare i
+  log, si annota l'ora esatta e si controlla la riga prima di chiudere la finestra.
 
 ### 4.4 Attivazione e invii (io e tu)
 

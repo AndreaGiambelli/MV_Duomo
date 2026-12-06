@@ -14,7 +14,7 @@ obbligatori»): nessun requisito di quell'elenco è stato tolto.
 | # | Requisito | Origine | Stato | Note |
 |---|---|---|---|---|
 | B1 | Collaudo completo in staging, desktop e telefono | elenco originale (10) | **fatto** il 4 dicembre | 5 gruppi superati |
-| B2 | Distinguere `poll_not_open` da `poll_closed` (API e testo della pagina) | collaudo, gruppo 2 | **pubblicato** (`9263b25`, in `duomo-2026`); prova remota da fare | API `409 poll_not_open`; pagina «Il sondaggio aprirà a breve.»; test unitari e browser B8. Procedura remota pronta: [piano Contributions](backend-contributions-staging-plan.md) § 4.3 |
+| B2 | Distinguere `poll_not_open` da `poll_closed` (API e testo della pagina) | collaudo, gruppo 2 | **fatto** il 6 dicembre: pubblicato (`9263b25`) e superato in staging | API `409 poll_not_open`; pagina «Il sondaggio aprirà a breve.», anche dopo il ricaricamento; nessun cookie né scrittura; test unitari e browser B8. Registro: [piano Contributions](backend-contributions-staging-plan.md) § 4.3. La riga dell'invocazione non è stata recuperata dai Real-time logs; verificato dal browser e dal database |
 | B3 | Turnstile: configurazione, prova, valutazione privacy, **o** decisione motivata di non usarlo | elenco originale (2) | predisposto lato server, spento | serve la tua decisione; se attivo, nuova chiave e prova in staging |
 | B4 | Rate limiting al bordo su `/api/participation/*` | elenco originale (3) | da fare | richiede la decisione sulla zona Cloudflare (dominio); il limite nel database è già atomico |
 | B5 | Testi definitivi | elenco originale (4) | approvati con le modifiche del 4 dicembre; il 6 dicembre approvati «L'invio non è disponibile in questo momento.» (modulo spento o kill switch) e «Questo file non è in un formato accettato: JPG, PNG, HEIC o PDF.» | conferma finale, anche del testo di B2 |
@@ -48,12 +48,14 @@ Tutti i requisiti di questa checklist restano validi.
    fatto (`5909421`, deployment `f1c81843`); B2 preparato in locale (codice
    `poll_not_open`, test B8).
 2. **Contributions: implementazione e collaudo.** **Collaudo in staging superato** il 6
-   dicembre ([report](contributions-staging-report.md)); restano il collaudo remoto di
-   B2 e la prova dal telefono (B14). V1 con KV `eu`;
+   dicembre ([report](contributions-staging-report.md)); B2 superato in staging lo stesso
+   giorno; resta la prova dal telefono (B14). V1 con KV `eu`;
    piano di staging in [backend-contributions-staging-plan.md](backend-contributions-staging-plan.md). Prima una proposta architetturale da
    discutere ([backend-contributions-proposal.md](backend-contributions-proposal.md)),
    nessuna implementazione prima della decisione.
-3. **Research Analytics: implementazione e collaudo.**
+3. **Research Analytics: implementazione e collaudo.** Proposta da discutere:
+   [research-analytics-proposal.md](research-analytics-proposal.md) (6 dicembre); nessuna
+   implementazione prima della decisione.
 4. **Dashboard amministrativa.**
 5. **Hardening trasversale dei tre moduli:** Turnstile (B3), rate limiting al bordo (B4),
    privacy e audit (B6), backup (B7), retention automatica (B8), monitoraggio (B11).
