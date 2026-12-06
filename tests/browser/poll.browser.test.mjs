@@ -353,3 +353,38 @@ test("B9. contributions: a photo and a memory, from the real forms to the databa
     sql("set role mv_contributions_owner; delete from contributions.submissions; delete from contributions.files; delete from contributions.usage; reset role;", { allowError: true });
   }
 });
+
+// Found in staging (6 December 2026): a PDF or a HEIC (no preview) broke the
+// file list (renderFile referenced an undefined variable): the file was never
+// shown nor uploaded, and the form waited forever. JPEG-only tests missed it.
+test("B10. contributions: a PDF and a HEIC without a declared type are listed, uploaded and sent", { skip, timeout: 120000 }, async () => {
+  sql(`set role mv_contributions_owner;
+       insert into contributions.settings (singleton, environment, operations_enabled) values (true, 'development', true)
+       on conflict (singleton) do update set environment = 'development', operations_enabled = true;
+       reset role;`);
+  const { context, page } = await open(w.base, "");
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  try {
+    await page.evaluate(() => document.getElementById("contribuisci").scrollIntoView({ block: "start" }));
+    await page.locator('[aria-controls="contrib-materiale"]').click();
+    const form = page.locator("#contrib-materiale");
+    const heic = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypheic\0\0\0\0mif1heic"), randomBytes(200)]);
+    await form.locator("#contrib-files").setInputFiles([
+      { name: "documento.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n") },
+      { name: "foto.heic", mimeType: "", buffer: heic },
+    ]);
+    await page.waitForFunction(() => [...document.querySelectorAll("#contrib-file-list .file__status")].filter((e) => /caricato/.test(e.textContent)).length === 2);
+    assert.deepEqual(await page.locator("#contrib-file-list .file__thumb").allTextContents(), ["PDF", "HEIC"]);
+    await form.locator('label.chip:has(input[name=rights][value="non-so"])').click();
+    await form.locator("#m-email").fill("pdf@example.org");
+    await form.locator("input[name=consent]").check();
+    await form.locator("button[type=submit]").click();
+    await page.locator("#contrib-thanks").waitFor({ state: "visible" });
+    assert.equal(sql("select string_agg(f.content_type, ',' order by f.content_type) from contributions.files f join contributions.submissions c on c.id = f.submission_id where c.email = 'pdf@example.org';").out, "application/pdf,image/heic");
+    assert.deepEqual(errors, [], "no script error");
+  } finally {
+    await context.close();
+    sql("set role mv_contributions_owner; delete from contributions.submissions; delete from contributions.files; delete from contributions.usage; reset role;", { allowError: true });
+  }
+});

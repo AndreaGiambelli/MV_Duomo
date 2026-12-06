@@ -435,7 +435,7 @@
       img.alt = "";
       thumb.append(img);
     } else {
-      thumb.textContent = file.type === "application/pdf" || /\.pdf$/i.test(file.name) ? "PDF" : "HEIC";
+      thumb.textContent = item.file.type === "application/pdf" || /\.pdf$/i.test(item.file.name) ? "PDF" : "HEIC";
     }
     li.querySelector(".file__name").textContent = item.file.name;
     li.querySelector(".file__remove").setAttribute("aria-label", `Rimuovi ${item.file.name}`);

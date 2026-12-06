@@ -22,7 +22,24 @@ Production intatta in ogni passo.
 | R2–R4 migration 8, marcatore, password | applicata; marcatore Contributions `staging`, interruttore spento; password di `mv_contributions_backend` impostata (utente) |
 | R5 Hyperdrive | `mv-staging-contributions`, id `6be44a48638c41ed865f11bd4f5a6ebb`, verify-full con `mv-supabase-staging-ca`, caching off, limite d'origine **5**: Cloudflare non accetta meno |
 | Adeguamento | il ruolo passa da 4 a **6** connessioni (migration 9 `20261206090000_contributions_connection_limit.sql`), come per Participation (Hyperdrive 5 sotto il ruolo 6). **Da applicare (R5b)** |
-| C2 | fatto in locale: binding in `[env.preview]`, `MV_FEATURES = "participation,contributions"`; non pubblicato |
+| C2 e migration 9 | pubblicati il 6 dicembre (`03313c0`, deployment `ca869266`); migration 9 applicata; verifiche R5b superate (marcatori spenti, `wrong_identity`, privilegi, funzioni C0, isolamento 15/15, nessun privilegio sulle tabelle) |
+| § 4.2 connettività a moduli spenti | **superata**. Sull'alias: `GET /poll`, `POST /api/contributions` e `POST /files` → 503, con `participation_blocked` / `contributions_blocked` / `suspended` nei log (catena completa; il binding KV `eu` funziona dalle Pages Functions). Sull'URL con hash: `config_invalid` / `staging_host_mismatch`. Database `0 \| 0 \| 0 \| 0 \| 0`, KV vuoto, due connessioni `mv_contributions_backend` e una `mv_participation_backend` in TLSv1.3. Access attivo su pagine e rotte |
+
+### Collaudo funzionale: registro
+
+- **6 dicembre, Contributions acceso** (utente; Participation resta spento).
+- **Contributo 1:** materiale con una foto JPG sintetica (43.222 byte), dal form vero.
+  Upload 200, `id` del file `31ce93f1-…`; invio `created`, contributo `8c341194-…`;
+  nessun cookie, nessuno storage.
+- **Contributo 2 (PDF + PNG): difetto del frontend trovato.** `renderFile` usava una
+  variabile inesistente (`file` invece di `item.file`) per l'etichetta dei file senza
+  anteprima (PDF, HEIC). Il file entrava nell'elenco interno ma non veniva mostrato né
+  caricato, e il form restava in «Attendi che finiscano i caricamenti».
+  - Nessuna scrittura sul server: nessuna richiesta partita.
+  - Introdotto con il cambio dei limiti; i test, solo con JPEG, non lo vedevano.
+  - Corretto in locale, con il nuovo test nel browser B10 (PDF e HEIC senza tipo
+    dichiarato: elencati, caricati, inviati, nessun errore di script).
+  - Serve un push prima di proseguire con i contributi 2–4.
 
 ### R5b: migration 9 e verifiche (tu, editor SQL e terminale)
 
