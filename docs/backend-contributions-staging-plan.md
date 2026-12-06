@@ -14,6 +14,57 @@ Contributions aggiunge.
 
 Production intatta in ogni passo.
 
+## Stato (6 dicembre 2026)
+
+| Passo | Stato |
+|---|---|
+| R1 namespace KV | `mv-staging-contributions`, id `abaa2388e2b3481b848d4a6e06484e28`, giurisdizione `eu`, Workers Free, nessun upgrade (utente, Wrangler 4.170.0) |
+| R2–R4 migration 8, marcatore, password | applicata; marcatore Contributions `staging`, interruttore spento; password di `mv_contributions_backend` impostata (utente) |
+| R5 Hyperdrive | `mv-staging-contributions`, id `6be44a48638c41ed865f11bd4f5a6ebb`, verify-full con `mv-supabase-staging-ca`, caching off, limite d'origine **5**: Cloudflare non accetta meno |
+| Adeguamento | il ruolo passa da 4 a **6** connessioni (migration 9 `20261206090000_contributions_connection_limit.sql`), come per Participation (Hyperdrive 5 sotto il ruolo 6). **Da applicare (R5b)** |
+| C2 | fatto in locale: binding in `[env.preview]`, `MV_FEATURES = "participation,contributions"`; non pubblicato |
+
+### R5b: migration 9 e verifiche (tu, editor SQL e terminale)
+
+1. `scripts/remote/migrate.sh staging --check`: in sospeso solo
+   `20261206090000_contributions_connection_limit.sql`; entrambi i marcatori
+   `staging (disabled)`.
+2. `scripts/remote/migrate.sh staging --apply`.
+3. Verifiche nell'editor SQL, tutte in sola lettura:
+
+   ```sql
+   select (select environment || ' ' || operations_enabled from participation.settings) as participation, (select environment || ' ' || operations_enabled from contributions.settings) as contributions, participation.ping() as p_ping, contributions.ping() as c_ping;
+   ```
+
+   Atteso: `staging false | staging false | wrong_identity | wrong_identity`.
+
+   ```sql
+   select string_agg(p.proname, ',' order by p.proname) filter (where has_function_privilege('mv_contributions_backend', p.oid, 'execute')) as backend_can_execute, string_agg(p.proname, ',' order by p.proname) as all_functions from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'contributions';
+   ```
+
+   Atteso:
+   - `backend_can_execute` = `confirm_file,ping,register_file,submit`;
+   - `all_functions` comprende `discard_files`, `pending_deletions`, `release_files` e
+     **non** `delete_files`. Questo conferma che sullo staging c'è la versione con C0.
+
+   ```sql
+   select has_schema_privilege('mv_contributions_backend', 'participation', 'usage') as c_into_p, has_schema_privilege('mv_participation_backend', 'contributions', 'usage') as p_into_c, has_schema_privilege('anon', 'contributions', 'usage') as anon, has_schema_privilege('authenticated', 'contributions', 'usage') as authenticated, (select count(*) from information_schema.role_table_grants where table_schema = 'contributions' and grantee in ('mv_contributions_backend', 'anon', 'authenticated', 'service_role')) as table_grants;
+   ```
+
+   Atteso: `f | f | f | f | 0`.
+
+   ```sql
+   select string_agg(rolname || '=' || rolconnlimit, ' ' order by rolname) from pg_roles where rolname in ('mv_participation_backend', 'mv_contributions_backend');
+   ```
+
+   Atteso: `mv_contributions_backend=6 mv_participation_backend=6`.
+
+   ```sql
+   select (select count(*) from contributions.submissions) as submissions, (select count(*) from contributions.files) as files, (select max_total_bytes from contributions.settings) as total_limit, (select max_files_per_submission from contributions.settings) as files_limit, (select count(*) from participation.votes) as votes;
+   ```
+
+   Atteso: `0 | 0 | 100000000 | 3 | 0`.
+
 ## 0. Esito della verifica sulla pulizia degli orfani
 
 Requisito: lo spazio nel database non deve liberarsi prima che la cancellazione da KV sia
@@ -94,7 +145,7 @@ aperto.».
 | R2 | `scripts/remote/migrate.sh staging --check` | **tu** | in sospeso solo `20261204200000_contributions_core.sql`; marcatore di Participation `staging (disabled)` |
 | R3 | `scripts/remote/migrate.sh staging --apply` | **tu** | una transazione; dichiara il marcatore di Contributions `staging` con l'interruttore **spento**; totale predefinito 100 MB |
 | R4 | password del ruolo: `scripts/remote/migrate.sh staging --module contributions --set-backend-password` | **tu** | `\password` in `psql`: solo l'hash lascia il Mac; mai in chat |
-| R5 | Hyperdrive `mv-staging-contributions` | **tu** | origine `db.pyfjaexoqxlwbxgkomlg.supabase.co:5432`, database `postgres`, utente `mv_contributions_backend`, password di R4, SSL **verify-full** con la CA già caricata `mv-supabase-staging-ca`, caching **off**, limite di connessioni **3** (il ruolo ne ammette 4). Mi serve l'**id** |
+| R5 | Hyperdrive `mv-staging-contributions` | **tu** | origine `db.pyfjaexoqxlwbxgkomlg.supabase.co:5432`, database `postgres`, utente `mv_contributions_backend`, password di R4, SSL **verify-full** con la CA già caricata `mv-supabase-staging-ca`, caching **off**, limite di connessioni **5**, il minimo che Cloudflare accetta. Il ruolo passa da 4 a 6 con la migration `20261206090000`, come per Participation. Mi serve l'**id** |
 | R6 | Verifiche nell'editor SQL (sola lettura) | **tu** | query del § 4.1 |
 | R7 | C2 con gli id di R1 e R5, test, riepilogo, `git fetch`, push | **io** | dopo la tua autorizzazione |
 | R8 | Build: riuscito; Access su alias e URL con hash | **io** | come nella fase 1 |

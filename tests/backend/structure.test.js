@@ -116,17 +116,23 @@ test("wrangler.toml: one date, nodejs_compat; Preview = staging (Participation o
   assert.match(code, /^compatibility_date = "2026-12-01"$/m);
   assert.match(code, /^pages_build_output_dir = "dist"$/m);
   assert.match(code, /^compatibility_flags = \["nodejs_compat"\]$/m);
-  // Preview: exactly one binding, Participation's, the staging configuration
+  // Preview = staging: Participation's and Contributions' Hyperdrive, Contributions' KV
+  // namespace, nothing of Research Analytics, no local connection string
   const preview = code.slice(code.indexOf("[env.preview]"), code.indexOf("[env.production]"));
-  assert.equal((preview.match(/\[\[env\.preview\.hyperdrive\]\]/g) || []).length, 1);
+  assert.equal((preview.match(/\[\[env\.preview\.hyperdrive\]\]/g) || []).length, 2);
   assert.match(preview, /\[\[env\.preview\.hyperdrive\]\]\s*\nbinding = "HYPERDRIVE_PARTICIPATION"\s*\nid = "efc349d680624a40a7ea451c03789e20"/);
-  assert.ok(!/localConnectionString|HYPERDRIVE_CONTRIBUTIONS|HYPERDRIVE_RESEARCH_ANALYTICS/.test(preview));
-  assert.match(preview, /\[env\.preview\.vars\]\s*\nMV_ENV = "staging"\s*\nMV_FEATURES = "participation"\s*\nMV_STAGING_HOST = "duomo-2026\.mv-duomo\.pages\.dev"\s*\nMV_POLL_MODE = "live"\s*$/);
+  assert.match(preview, /\[\[env\.preview\.hyperdrive\]\]\s*\nbinding = "HYPERDRIVE_CONTRIBUTIONS"\s*\nid = "6be44a48638c41ed865f11bd4f5a6ebb"/);
+  assert.equal((preview.match(/\[\[env\.preview\.kv_namespaces\]\]/g) || []).length, 1);
+  assert.match(preview, /\[\[env\.preview\.kv_namespaces\]\]\s*\nbinding = "CONTRIBUTIONS_FILES"\s*\nid = "abaa2388e2b3481b848d4a6e06484e28"/);
+  assert.ok(!/localConnectionString|HYPERDRIVE_RESEARCH_ANALYTICS|r2_buckets/.test(preview));
+  // the staging ids appear only in Preview
+  for (const id of ["efc349d680624a40a7ea451c03789e20", "6be44a48638c41ed865f11bd4f5a6ebb", "abaa2388e2b3481b848d4a6e06484e28"]) assert.equal(code.split(id).length - 1, 1, id);
+  assert.match(preview, /\[env\.preview\.vars\]\s*\nMV_ENV = "staging"\s*\nMV_FEATURES = "participation,contributions"\s*\nMV_STAGING_HOST = "duomo-2026\.mv-duomo\.pages\.dev"\s*\nMV_POLL_MODE = "live"\s*$/);
   // the live page: only in Preview (staging), never at the top level or in Production
   assert.equal((code.match(/MV_POLL_MODE/g) || []).length, 1);
   // Production: no binding, no feature, its own MV_ENV
   const production = code.slice(code.indexOf("[env.production]"));
-  assert.match(production, /^\[env\.production\]\s*\nhyperdrive = \[\]/);
+  assert.match(production, /^\[env\.production\]\s*\nhyperdrive = \[\]\s*\nkv_namespaces = \[\]/);
   assert.match(production, /\[env\.production\.vars\]\s*\nMV_ENV = "production"\s*$/);
   assert.ok(!/MV_FEATURES|MV_STAGING_HOST|\bid = /.test(production));
   // the top level (local development): placeholder ids, a placeholder password at most

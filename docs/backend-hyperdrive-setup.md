@@ -137,12 +137,14 @@ cronologia della shell): *Storage & Databases → Hyperdrive → Create configur
 | Utente | `mv_participation_backend` (o `….<ref>`) | `mv_contributions_backend` | `mv_research_analytics_backend` |
 | Password | quella del passo 3 | quella del passo 3 | quella del passo 3 |
 | **Caching** | **disattivato** | **disattivato** | **disattivato** |
-| Origin connection limit (se disponibile) | 5 | 3 | 3 |
+| Origin connection limit | 5 | **5** (Cloudflare non accetta meno di 5) | 5 |
 
 Il limite di connessioni di Hyperdrive verso l'origine è **soft** (la documentazione
 avverte che può essere superato occasionalmente). Il limite duro è il `CONNECTION LIMIT`
-del ruolo in PostgreSQL (6 per Participation): oltre, la connessione è rifiutata e il
-backend risponde 503, senza scritture parziali.
+del ruolo in PostgreSQL, che deve restare **sopra** quello di Hyperdrive: 6 per
+Participation e, dalla migration `20261206090000`, 6 anche per Contributions. Oltre, la
+connessione è rifiutata e il backend risponde 503, senza scritture parziali. Research
+Analytics (oggi 4) andrà portato a 6 quando avrà il suo Hyperdrive.
 
 **In alternativa, da Wrangler** (`devtools/node_modules/.bin/wrangler`, dopo
 `wrangler login`): `wrangler hyperdrive create mv-participation --caching-disabled
@@ -239,7 +241,7 @@ noi diventano 503 `upstream_unavailable`, il sito statico non ne risente.
 
 **Budget delle connessioni:** 3 configurazioni × ~20 connessioni potrebbero chiedere 60
 connessioni, cioè tutte quelle di Supabase. Per questo ogni ruolo ha un `CONNECTION
-LIMIT` nella migration (participation 6, contributions 4, research_analytics 4: 14 in
+LIMIT` nella migration (participation 6, contributions 6, research_analytics 4: 16 in
 tutto) e si imposta un limite d'origine in Hyperdrive dove disponibile. Un picco di un
 modulo esaurisce le **sue** connessioni, non quelle degli altri né quelle della
 piattaforma.

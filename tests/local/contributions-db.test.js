@@ -241,7 +241,7 @@ test("K7. limits under concurrency: never more contributions per minute nor byte
   settings("max_submissions_per_minute = 5, max_upload_bytes_per_hour = 30000");
   sql("set role mv_contributions_owner; delete from contributions.usage; reset role;");
   try {
-    // 20 contributions, 4 at a time (the role's connection limit)
+    // 20 contributions, 4 at a time (within the role's connection limit, 6)
     const done = await pooled(Array.from({ length: 20 }, () => () => db().submit(track(sub()), ricordo())), 4);
     assert.ok(done.every((d) => d.status === "fulfilled"));
     const statuses = done.map((d) => d.value.status);

@@ -93,7 +93,7 @@ test("2a. module roles: attributes, limits, settings", { skip }, () => {
            array_to_string(rolconfig, ';')
     from pg_roles where rolname like 'mv\\_%' order by rolname;`).out.split("\n");
   assert.deepEqual(rows, [
-    "mv_contributions_backend|t|f|f|f|f|f|f|4|search_path=\"\";statement_timeout=5s;idle_in_transaction_session_timeout=10s",
+    "mv_contributions_backend|t|f|f|f|f|f|f|6|search_path=\"\";statement_timeout=5s;idle_in_transaction_session_timeout=10s",
     "mv_contributions_owner|f|f|f|f|f|f|f|-1|",
     "mv_participation_backend|t|f|f|f|f|f|f|6|search_path=\"\";statement_timeout=5s;idle_in_transaction_session_timeout=10s",
     "mv_participation_owner|f|f|f|f|f|f|f|-1|",
