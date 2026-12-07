@@ -330,6 +330,9 @@ test("B9. contributions: a photo and a memory, from the real forms to the databa
     // a WebP is refused already in the page
     await form.locator("#contrib-files").setInputFiles({ name: "x.webp", mimeType: "image/webp", buffer: Buffer.from("RIFF0000WEBPVP8 ") });
     await page.waitForFunction(() => /non è una fotografia JPG, PNG o HEIC né un PDF/.test(document.querySelector("#contrib-materiale [data-form-message]")?.textContent || ""));
+    // analytics (development mode, in memory): one attempt each, outcome only
+    const fileEvents = await page.evaluate(() => window.LuciAnalytics.log.filter((e) => e.name === "contrib_file").map((e) => e.props));
+    assert.deepEqual(fileEvents, [{ outcome: "ok" }, { outcome: "unsupported" }]);
     await form.locator('label.chip:has(input[name=rights][value="autore"])').click();
     await form.locator("#m-email").fill("prova@example.org");
     await form.locator("input[name=consent]").check();
@@ -382,6 +385,9 @@ test("B10. contributions: a PDF and a HEIC without a declared type are listed, u
     await form.locator("button[type=submit]").click();
     await page.locator("#contrib-thanks").waitFor({ state: "visible" });
     assert.equal(sql("select string_agg(f.content_type, ',' order by f.content_type) from contributions.files f join contributions.submissions c on c.id = f.submission_id where c.email = 'pdf@example.org';").out, "application/pdf,image/heic");
+    // taxonomy 1.1: two attachments are "2" (bands 0-3), each upload one contrib_file "ok"
+    const sent = await page.evaluate(() => window.LuciAnalytics.log.filter((e) => e.name === "contrib_submit" || e.name === "contrib_file").map((e) => [e.name, e.props.files ?? e.props.outcome]));
+    assert.deepEqual(sent, [["contrib_file", "ok"], ["contrib_file", "ok"], ["contrib_submit", "2"]]);
     assert.deepEqual(errors, [], "no script error");
   } finally {
     await context.close();
@@ -420,6 +426,11 @@ test("B11. contributions: a disguised file gets its own message and no retry; th
     await form.locator("#contrib-files").setInputFiles({ name: "insegna.jpg", mimeType: "image/jpeg", buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, ...randomBytes(500)]) });
     await page.waitForFunction(() => /non è disponibile/.test(document.querySelector("#contrib-file-list .file__status")?.textContent || ""));
     assert.match(await status.textContent(), /L’invio non è disponibile in questo momento\./);
+    assert.deepEqual(
+      await page.evaluate(() => window.LuciAnalytics.log.filter((e) => e.name === "contrib_file").map((e) => e.props.outcome)),
+      ["unsupported", "other"],
+      "the server's refusal (415) and the switched-off service (503), as closed outcomes"
+    );
     await page.locator('[aria-controls="contrib-ricordo"]').click();
     const memory = page.locator("#contrib-ricordo");
     await memory.locator("#r-text").fill("Ricordo le insegne accese.");

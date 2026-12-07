@@ -109,12 +109,20 @@ test("BA1. a visit: nothing sent while reading; at most two sendings, when hidde
     assert.equal(beacons.length, 2, JSON.stringify(beacons.map((b) => b.body.events.length)));
     for (const b of beacons) {
       assert.match(b.type, /^text\/plain/);
-      assert.equal(b.body.v, "1.0");
+      assert.equal(b.body.v, "1.1");
       assert.deepEqual(Object.keys(b.body).sort(), ["events", "v"]);
     }
     const first = beacons[0].body.events.map((e) => e.name);
     assert.ok(first.includes("page_view") && first.includes("section_view") && first.includes("section_time"), first.join(","));
     assert.ok(!beacons[1].body.events.some((e) => e.name === "page_view"), "the second carries only what is new");
+    // nothing sent twice: no event of the first sending is in the second
+    // (section_time pieces are new pieces, never the same seconds again)
+    const sentFirst = new Set(beacons[0].body.events.map((e) => JSON.stringify(e)));
+    for (const e of beacons[1].body.events) {
+      if (e.name !== "section_time") assert.ok(!sentFirst.has(JSON.stringify(e)), `resent: ${JSON.stringify(e)}`);
+    }
+    const sectionViews = [...beacons[0].body.events, ...beacons[1].body.events].filter((e) => e.name === "section_view").map((e) => e.props.section);
+    assert.equal(new Set(sectionViews).size, sectionViews.length, "each section reached once per visit, whatever the sendings");
 
     // the counters: one visit, the sections reached, active seconds summed
     await page.waitForTimeout(500);
@@ -125,6 +133,9 @@ test("BA1. a visit: nothing sent while reading; at most two sendings, when hidde
     assert.match(c, /section_view\|section=copertina\|1/);
     assert.match(c, /section_view\|section=poesia\|1/);
     assert.ok(!/section=facciata/.test(c), "after the second sending, nothing more");
+    const sent = [...beacons[0].body.events, ...beacons[1].body.events].filter((e) => e.name === "section_view").length;
+    const counted = sql("set role mv_research_analytics_owner; select coalesce(sum(n), 0) from research_analytics.daily_counts where name = 'section_view'; reset role;").out;
+    assert.equal(Number(counted), sent, "the database counts exactly what was sent, once");
 
     assert.deepEqual(await context.cookies(), [], "no cookie");
     assert.deepEqual(await page.evaluate(() => [Object.keys(localStorage).length, Object.keys(sessionStorage).length]), [0, 0]);

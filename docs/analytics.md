@@ -94,7 +94,8 @@ Nessun testo libero arriva all'adapter, nemmeno il messaggio di un errore.
 
 ## Versioni
 
-`TAXONOMY_VERSION` in `js/analytics.js`, oggi **1.0**. Va aumentata quando un evento o una
+`TAXONOMY_VERSION` in `js/analytics.js` (e nel suo specchio lato server,
+`backend/modules/research-analytics/taxonomy.js`), oggi **1.1**. Va aumentata quando un evento o una
 proprietà viene aggiunto, tolto o cambia significato:
 
 - **Versione minore** (1.1): aggiunte compatibili, come un evento nuovo o un valore nuovo
@@ -108,6 +109,7 @@ possono separare. Le modifiche vanno annotate qui sotto.
 | Versione | Data | Modifiche |
 |---|---|---|
 | 1.0 | 30 novembre 2026 | Prima versione. |
+| 1.1 | 7 dicembre 2026 | Prima versione destinata alla pubblicazione, 23 eventi. `contrib_submit.files` passa a `0`, `1`, `2`, `3` (il limite è di 3 allegati); nuovo evento `contrib_file`. La 1.0 non è mai stata pubblicata: il server accetta solo la 1.1. |
 
 ## Tassonomia degli eventi
 
@@ -239,15 +241,18 @@ La risposta scelta non viene mai registrata.
 
 ### Contributi
 
-Né i testi, né i nomi, né le email, né i file entrano negli eventi.
+Né i testi, né i nomi, né le email, né i file entrano negli eventi. Di un allegato si
+registra solo l'esito: mai il nome, la dimensione, il contenuto, l'identificativo o il
+messaggio d'errore.
 
 | Evento | Quando | Proprietà |
 |---|---|---|
 | `contrib_open` | Apertura di un modulo, una volta per modulo. | `path` (`materiale`, `ricordo`) |
 | `contrib_close` | Chiusura con «Chiudi» senza inviare. | `path` |
 | `contrib_invalid` | Un campo ferma l'invio: solo il **nome del campo**, una volta per campo. | `path`, `field` (`files`, `text`, `rights`, `email`, `consent`) |
-| `contrib_submit` | Invio. | `path`, `mode` (`caricamento`, `segnalazione`, `testo` per i ricordi), `files` (`0`, `1`, `2-5`, `6-10`) |
+| `contrib_submit` | Invio. | `path`, `mode` (`caricamento`, `segnalazione`, `testo` per i ricordi), `files` (`0`, `1`, `2`, `3`) |
 | `contrib_result` | Esito dell'invio. | `path`, `outcome` |
+| `contrib_file` | Ogni tentativo di aggiungere un allegato: rifiutato già nella pagina, oppure caricato (riuscito o no). Anche i «Riprova». | `outcome`: `ok`; `unsupported` (formato non accettato, dalla pagina o dal server); `too_large` (oltre 10 MB, dalla pagina o 413 dal server); `network`; `other` (servizio spento, limiti, altri rifiuti) |
 
 ### Condivisioni ed errori
 
@@ -298,6 +303,7 @@ e solo in memoria. Ecco che cosa viene deduplicato e su quale chiave:
 | `contrib_close` | ogni chiusura senza invio | — |
 | `contrib_invalid` | una volta per campo e modulo | `path` + `field` |
 | `contrib_submit`, `contrib_result` | ogni invio (si può inviare più di un contributo) | — |
+| `contrib_file` | **non deduplicato**: ogni tentativo | — |
 | `share` | ogni condivisione riuscita | — |
 | `error` | una volta per combinazione, massimo 5 per visita | `kind` + `code` + `origin` |
 
@@ -358,6 +364,9 @@ descritte nell'informativa privacy, sezione «Statistiche di visita».
   `contrib_submit` → `contrib_result: ok`.
   - **Attriti:** `contrib_invalid` per campo, `contrib_close` come abbandono.
   - **Quanto si usa la sola segnalazione:** `contrib_submit.mode`.
+  - **Caricamenti:** `contrib_file` per `outcome`. È la quota di tentativi falliti e il
+    motivo. Il quarto file, che la pagina rifiuta perché si supera il limite di 3, non è
+    un tentativo di caricamento e non viene contato.
 - **Condivisioni:** `share` / voti riusciti, per metodo.
 
 **Qualità**

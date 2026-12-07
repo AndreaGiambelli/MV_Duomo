@@ -236,8 +236,15 @@
     };
   }
 
-  // an API error, as the pages' codes
-  function errorFor(status, body, { voting = false } = {}) {
+  // an API error, as the pages' codes. The HTTP status rides along (never
+  // shown, never changing the code): analytics tells a file too large (413)
+  // apart from other refusals
+  function errorFor(status, body, options) {
+    const error = classifyError(status, body, options);
+    error.status = status;
+    return error;
+  }
+  function classifyError(status, body, { voting = false } = {}) {
     const code = body && body.error && body.error.code;
     if (code === "disabled") return new ParticipationError("disabled");
     if (code === "poll_closed") return new ParticipationError("closed");

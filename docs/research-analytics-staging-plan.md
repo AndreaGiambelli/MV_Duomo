@@ -1,6 +1,7 @@
 # Research Analytics: piano di staging (preparato, non eseguito)
 
-7 dicembre 2026. Riusa le procedure già collaudate con Participation e Contributions:
+7 dicembre 2026, aggiornato alla **tassonomia 1.1** (23 eventi, `contrib_file`). Riusa le
+procedure già collaudate con Participation e Contributions:
 - [backend-staging-guide.md](backend-staging-guide.md);
 - [backend-contributions-staging-plan.md](backend-contributions-staging-plan.md).
 
@@ -87,8 +88,16 @@ Atteso:
 - atteso: `device=phone` (+1) e i passi della visita. È la prova di `sendBeacon` su iOS,
   che i test locali non possono dare.
 
+**3.4b Contributi e allegati** (io, browser integrato), solo se Contributions è acceso
+per la prova, con la tua autorizzazione separata. Altrimenti si verifica in locale
+(B9–B11) e qui solo via API:
+- un lotto con `contrib_file` (`ok`, `unsupported`) e `contrib_submit` con `files=2`;
+- atteso: righe `contrib_file|outcome=ok`, `contrib_file|outcome=unsupported`,
+  `contrib_submit|files=2;mode=…;path=…`.
+
 **3.5 Rifiuti e riduzione** (io, via API), tutti senza scritture:
-- versione sbagliata, oltre 100 eventi, campo in più, corpo non JSON → 400;
+- versione sbagliata (anche `1.0`), oltre 100 eventi, campo in più, corpo non JSON → 400;
+- `contrib_submit` con le vecchie bande (`2-5`) o `contrib_file` con un nome di file → scartati;
 - eventi fuori tassonomia scartati, gli altri contati;
 - `utm_campaign` sconosciuta → `utm_campaign=other`; referrer sconosciuto → `other`.
 
@@ -102,6 +111,10 @@ Atteso:
 1. tu esegui `--disable --module research_analytics`;
 2. io nascondo la pagina, che fa un nuovo invio. Atteso: 503, `suspended` nei log,
    contatori invariati.
+
+Questo passo mostra anche il limite noto: una pagina già aperta continua a provare i
+suoi invii, al massimo 2. Interruttore, `MV_FEATURES` e rollback fermano le scritture
+o le query, non le richieste di pagine già caricate.
 
 **3.8 Quote** (tu): nel pannello Cloudflare, richieste Functions e query Hyperdrive del
 giorno coerenti con le prove (poche decine). Si annotano come riferimento per B15.
@@ -134,7 +147,11 @@ database è separato dalla produzione e il marcatore lo garantisce.
 
 1. `--disable --module research_analytics`: nessuna scrittura, subito.
 2. Rollback di Pages al deployment precedente, oppure revert del commit di configurazione
-   (§ 2) e push: la pagina non invia più nulla e la rotta risponde 503 senza query.
+   (§ 2) e push:
+   - le pagine **caricate da quel momento** non inviano più nulla;
+   - quelle **già aperte** possono ancora fare i loro invii (al massimo 2 ciascuna)
+     finché restano aperte. Ricevono 404 o 503: richieste delle Functions sì, query
+     no, se il deployment attivo non ha `research_analytics` in `MV_FEATURES`.
 3. Pulizia (§ 4).
 4. L'Hyperdrive `mv-staging-research-analytics` si può eliminare: è indipendente dagli
    altri moduli.

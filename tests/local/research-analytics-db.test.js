@@ -205,3 +205,36 @@ test("A7. the day's key budget: past it, new keys go to 'overflow'; keys already
     clear();
   }
 });
+
+// The key budget is read before the insert, on purpose without a lock
+// (docs/research-analytics.md § 2): concurrent batches can each see the
+// day below the budget and add their new keys. The overshoot is bounded by
+// what the batches running at the same time carry; nothing is lost (every
+// count lands, in its key or in 'overflow').
+test("A8. the key budget under concurrency: bounded overshoot, every count kept", { skip, timeout: 120000 }, async () => {
+  const BUDGET = 50;
+  const CONNECTIONS = 6;
+  const PER_BATCH = 5;
+  budget(BUDGET);
+  const dbs = Array.from({ length: CONNECTIONS }, () => database());
+  try {
+    // 60 batches of 5 keys never seen: 300 distinct keys offered
+    const batches = Array.from({ length: 60 }, (_, b) => Array.from({ length: PER_BATCH }, (_, i) => row("sign_inspect", `sign=k${b}-${i};view=catalog`)));
+    let next = 0;
+    const results = [];
+    await Promise.all(dbs.map(async (d) => {
+      while (next < batches.length) results.push(await record(batches[next++], { d }));
+    }));
+    assert.ok(results.every((r) => r.status === "recorded"));
+    const [keys, overflow, total] = sql(`set role mv_research_analytics_owner;
+      select count(*) filter (where key <> 'overflow') || '|' || coalesce(sum(n) filter (where key = 'overflow'), 0) || '|' || sum(n) from research_analytics.daily_counts;
+      reset role;`).out.split("|").map(Number);
+    assert.equal(total, 300, "every event counted");
+    assert.ok(keys >= BUDGET, `the budget is reached (${keys})`);
+    assert.ok(keys <= BUDGET + (CONNECTIONS - 1) * PER_BATCH, `overshoot bounded by the concurrent batches: ${keys} keys for a budget of ${BUDGET}`);
+    assert.equal(overflow, 300 - keys);
+  } finally {
+    budget(3000);
+    clear();
+  }
+});

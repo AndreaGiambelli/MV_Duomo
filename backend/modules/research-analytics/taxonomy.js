@@ -5,7 +5,7 @@
 // value: they cannot drift apart unnoticed. Change both together, and the
 // version with them (docs/analytics.md, "Versioni").
 
-export const TAXONOMY_VERSION = "1.0";
+export const TAXONOMY_VERSION = "1.1";
 
 const ID = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 const T = {
@@ -52,8 +52,10 @@ export const EVENTS = Object.freeze({
   contrib_open: { path: PATH },
   contrib_close: { path: PATH },
   contrib_invalid: { path: PATH, field: oneOf("files", "text", "rights", "email", "consent") },
-  contrib_submit: { path: PATH, mode: oneOf("caricamento", "segnalazione", "testo"), files: oneOf("0", "1", "2-5", "6-10") },
+  contrib_submit: { path: PATH, mode: oneOf("caricamento", "segnalazione", "testo"), files: oneOf("0", "1", "2", "3") },
   contrib_result: { path: PATH, outcome: OUTCOME },
+  // one attachment's attempt: never its name, size, content or id
+  contrib_file: { outcome: oneOf("ok", "unsupported", "too_large", "network", "other") },
   share: { context: oneOf("poll"), method: oneOf("native", "clipboard", "manual") },
   error: { kind: oneOf("js", "promise", "resource"), code: ERROR_CODE, origin: oneOf("app", "vendor", "other") },
 });

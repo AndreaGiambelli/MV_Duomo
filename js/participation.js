@@ -397,8 +397,14 @@
     Array.from(list).forEach((file) => {
       // some browsers give HEIC no type: the name decides, the server checks
       const okType = TYPES.includes(file.type) || (!file.type && EXTENSIONS.test(file.name));
-      if (!okType) return notes.push(`«${file.name}» non è una fotografia JPG, PNG o HEIC né un PDF.`);
-      if (file.size > MAX_BYTES) return notes.push(`«${file.name}» è troppo grande (più di 10 MB).`);
+      if (!okType) {
+        track("contrib_file", { outcome: "unsupported" });
+        return notes.push(`«${file.name}» non è una fotografia JPG, PNG o HEIC né un PDF.`);
+      }
+      if (file.size > MAX_BYTES) {
+        track("contrib_file", { outcome: "too_large" });
+        return notes.push(`«${file.name}» è troppo grande (più di 10 MB).`);
+      }
       if (files.length >= MAX_FILES) return notes.push(`Si possono aggiungere al massimo ${MAX_FILES} file.`);
       const item = {
         file,
@@ -462,6 +468,11 @@
     li.querySelector(".file__retry").hidden = item.status !== "error" || item.retryable === false;
   }
 
+  // an upload's outcome for analytics: closed values, never the file's name,
+  // size or the error's message (one event per attempt, retries included)
+  const fileOutcome = (error) =>
+    error.code === "unsupported" ? "unsupported" : error.status === 413 ? "too_large" : error.code === "network" ? "network" : "other";
+
   async function upload(item) {
     item.status = "uploading";
     item.progress = 0;
@@ -478,8 +489,10 @@
       item.remote = result.id;
       item.status = "done";
       item.progress = 1;
+      track("contrib_file", { outcome: "ok" });
     } catch (error) {
       if (error.code === "aborted") return;
+      track("contrib_file", { outcome: fileOutcome(error) });
       item.status = "error";
       item.retryable = error.code !== "unsupported"; // the same bytes would fail again
       item.error = error.code === "network" ? "caricamento non riuscito" : messageFor(error);
@@ -524,7 +537,7 @@
 
   /// Sending ///
 
-  const filesBucket = (n) => (n === 0 ? "0" : n === 1 ? "1" : n <= 5 ? "2-5" : "6-10");
+  const filesBucket = (n) => String(Math.min(n, 3)); // "0" to "3", the limit
 
   async function send(form, contribution) {
     const button = form.querySelector("button[type=submit]");

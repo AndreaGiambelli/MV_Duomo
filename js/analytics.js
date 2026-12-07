@@ -30,7 +30,7 @@
   // added, removed or changes meaning (docs/analytics.md, "Versioni").
   // Every event carries it as `v`, outside its props; an adapter decides
   // how to send it (docs/analytics.md, "Collegare un provider").
-  const TAXONOMY_VERSION = "1.0";
+  const TAXONOMY_VERSION = "1.1";
 
   const config = window.ANALYTICS_CONFIG || {};
   // development switches (?analytics=, ?analytics-debug) count only on a
@@ -99,8 +99,10 @@
     contrib_open: { path: PATH },
     contrib_close: { path: PATH },
     contrib_invalid: { path: PATH, field: oneOf("files", "text", "rights", "email", "consent") },
-    contrib_submit: { path: PATH, mode: oneOf("caricamento", "segnalazione", "testo"), files: oneOf("0", "1", "2-5", "6-10") },
+    contrib_submit: { path: PATH, mode: oneOf("caricamento", "segnalazione", "testo"), files: oneOf("0", "1", "2", "3") },
     contrib_result: { path: PATH, outcome: OUTCOME },
+    // one attachment's upload attempt: never its name, size, content or id
+    contrib_file: { outcome: oneOf("ok", "unsupported", "too_large", "network", "other") },
     // sharing
     share: { context: oneOf("poll"), method: oneOf("native", "clipboard", "manual") },
     // technical errors

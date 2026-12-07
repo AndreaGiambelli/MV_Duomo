@@ -66,6 +66,10 @@ test("RA2. an event the page would not send is dropped: unknown name or property
     { name: "poll_result", props: { outcome: "ok", answer: "no" } },
     { name: "year_select", props: { year: 2001, control: "dock" } },
     { name: "contrib_submit", props: { path: "materiale", mode: "caricamento", files: 2 } },
+    { name: "contrib_submit", props: { path: "materiale", mode: "caricamento", files: "2-5" } }, // 1.0 bands, gone in 1.1
+    { name: "contrib_file", props: { outcome: "ok", name: "foto.jpg" } },
+    { name: "contrib_file", props: { outcome: "rejected" } },
+    { name: "contrib_file", props: {} },
     { name: "page_view", props: { path: "/", device: "phone", reduced_motion: false, utm_source: "mario@rossi.it" } },
     { name: "page_view", props: { path: "/", device: "phone", reduced_motion: false, email: "x" } },
     { name: "section_view", props: [] },
@@ -75,6 +79,18 @@ test("RA2. an event the page would not send is dropped: unknown name or property
 });
 
 // ------------------------------------------------------------ folding
+test("RA2b. taxonomy 1.1: 23 events (22 of 1.0 + contrib_file); contrib_file carries only a closed outcome; contrib_submit.files is 0 to 3", () => {
+  assert.equal(TAXONOMY_VERSION, "1.1");
+  assert.equal(Object.keys(EVENTS).length, 23);
+  assert.deepEqual(Object.keys(EVENTS.contrib_file), ["outcome"]);
+  for (const outcome of ["ok", "unsupported", "too_large", "network", "other"]) {
+    assert.deepEqual(cleanEvent({ name: "contrib_file", props: { outcome } }), { name: "contrib_file", props: { outcome } });
+  }
+  for (const files of ["0", "1", "2", "3"]) assert.ok(cleanEvent({ name: "contrib_submit", props: { path: "materiale", mode: "caricamento", files } }));
+  for (const files of ["4", "2-5", "6-10", 1]) assert.equal(cleanEvent({ name: "contrib_submit", props: { path: "materiale", mode: "caricamento", files } }), null);
+  assert.deepEqual(fold([{ name: "contrib_file", props: { outcome: "too_large" } }, { name: "contrib_file", props: { outcome: "too_large" } }]), [{ name: "contrib_file", key: "outcome=too_large", n: 2, seconds: 0 }]);
+});
+
 test("RA3. folding: one row per event and key; properties sorted; section_time sums active seconds only", () => {
   const rows = fold([
     { name: "section_view", props: { section: "poesia" } },
@@ -141,7 +157,7 @@ test("RA6. every key the server can build fits the database's pattern", () => {
     { name: "outbound_click", props: { host: "www.linkedin.com" } },
     { name: "year_select", props: { year: 1961, control: "dock_range" } },
     { name: "video_progress", props: { video: "milan-me-bel-belee", percent: 75, trigger: "user" } },
-    { name: "contrib_submit", props: { path: "ricordo", mode: "testo", files: "2-5" } },
+    { name: "contrib_submit", props: { path: "ricordo", mode: "testo", files: "2" } },
     { name: "error", props: { kind: "resource", code: "other_resource", origin: "vendor" } },
     { name: "share", props: { context: "poll", method: "clipboard" } },
   ];
@@ -186,7 +202,7 @@ const visit = [
 
 test("RA7. a batch as sendBeacon sends it (text/plain) or as JSON: 204, no body, no cookie, one database call", async () => {
   for (const type of ["text/plain;charset=UTF-8", "application/json"]) {
-    const r = await post({ v: "1.0", events: visit }, { type });
+    const r = await post({ v: "1.1", events: visit }, { type });
     assert.equal(r.status, 204, r.text);
     assert.equal(r.text, "");
     assert.equal(r.headers.get("Set-Cookie"), null);
@@ -194,19 +210,19 @@ test("RA7. a batch as sendBeacon sends it (text/plain) or as JSON: 204, no body,
     const [env, v, rows] = r.db.calls[0].params;
     assert.equal(r.db.calls[0].fn, "record");
     assert.equal(env, "development");
-    assert.equal(v, "1.0");
+    assert.equal(v, "1.1");
     assert.equal(JSON.parse(rows).length, 7); // 5 page_view rows (whole, path, device, motion, referrer), section_view, section_time
   }
 });
 
 test("RA8. invalid events are dropped, the rest recorded; nothing valid: 204 and no database call", async () => {
-  const r = await post({ v: "1.0", events: [...visit, { name: "nope" }, { name: "section_view", props: { section: "X" } }] });
+  const r = await post({ v: "1.1", events: [...visit, { name: "nope" }, { name: "section_view", props: { section: "X" } }] });
   assert.equal(r.status, 204);
   assert.equal(JSON.parse(r.db.calls[0].params[2]).length, 7);
-  const none = await post({ v: "1.0", events: [{ name: "nope" }, 5, null] });
+  const none = await post({ v: "1.1", events: [{ name: "nope" }, 5, null] });
   assert.equal(none.status, 204);
   assert.equal(none.db.calls.length, 0, "no query spent on nothing");
-  const empty = await post({ v: "1.0", events: [] });
+  const empty = await post({ v: "1.1", events: [] });
   assert.equal(empty.status, 204);
   assert.equal(empty.db.calls.length, 0);
 });
@@ -214,45 +230,46 @@ test("RA8. invalid events are dropped, the rest recorded; nothing valid: 204 and
 test("RA9. a malformed body is refused before the database: version, shape, size, type, method", async () => {
   const cases = [
     [{ v: "2.0", events: visit }, 400],
+    [{ v: "1.0", events: visit }, 400], // the previous version: never published, refused
     [{ events: visit }, 400],
-    [{ v: "1.0" }, 400],
-    [{ v: "1.0", events: "x" }, 400],
-    [{ v: "1.0", events: visit, id: "abc" }, 400],
-    [{ v: "1.0", events: Array.from({ length: MAX_EVENTS + 1 }, () => visit[1]) }, 400],
+    [{ v: "1.1" }, 400],
+    [{ v: "1.1", events: "x" }, 400],
+    [{ v: "1.1", events: visit, id: "abc" }, 400],
+    [{ v: "1.1", events: Array.from({ length: MAX_EVENTS + 1 }, () => visit[1]) }, 400],
     ["not json", 400],
     ["[]", 400],
-    [JSON.stringify({ v: "1.0", events: visit, pad: "x".repeat(17000) }), 413],
+    [JSON.stringify({ v: "1.1", events: visit, pad: "x".repeat(17000) }), 413],
   ];
   for (const [body, status] of cases) {
     const r = await post(body);
     assert.equal(r.status, status, JSON.stringify(body).slice(0, 80));
     assert.equal(r.db.calls.length, 0);
   }
-  assert.equal((await post({ v: "1.0", events: visit }, { type: "application/x-www-form-urlencoded" })).status, 415);
+  assert.equal((await post({ v: "1.1", events: visit }, { type: "application/x-www-form-urlencoded" })).status, 415);
   assert.equal((await post(null, { method: "GET", type: null })).status, 405);
-  assert.equal((await post({ v: "1.0", events: visit }, { path: "/api/analytics/other" })).status, 404);
+  assert.equal((await post({ v: "1.1", events: visit }, { path: "/api/analytics/other" })).status, 404);
 });
 
 test("RA10. switched off: feature absent -> 503 without a query; database marker or switch -> 503 'disabled'; database 'invalid' -> 400", async () => {
-  const off = await post({ v: "1.0", events: visit }, { env: { ...ENV, MV_FEATURES: "participation" } });
+  const off = await post({ v: "1.1", events: visit }, { env: { ...ENV, MV_FEATURES: "participation" } });
   assert.equal(off.status, 503);
   assert.equal(off.json.error.code, "disabled");
   assert.equal(off.db.calls.length, 0);
   for (const status of ["suspended", "wrong_identity", "environment_missing"]) {
-    const r = await post({ v: "1.0", events: visit }, { db: fakeDb(status) });
+    const r = await post({ v: "1.1", events: visit }, { db: fakeDb(status) });
     assert.equal(r.status, 503, status);
     assert.equal(r.json.error.code, "disabled");
   }
-  assert.equal((await post({ v: "1.0", events: visit }, { db: fakeDb("invalid") })).status, 400);
-  assert.equal((await post({ v: "1.0", events: visit }, { db: fakeDb("weird") })).status, 502);
+  assert.equal((await post({ v: "1.1", events: visit }, { db: fakeDb("invalid") })).status, 400);
+  assert.equal((await post({ v: "1.1", events: visit }, { db: fakeDb("weird") })).status, 502);
 });
 
 test("RA11. logs: route and status only, never an event, a property or a source", async (t) => {
   const lines = [];
   t.mock.method(console, "log", (l) => lines.push(l));
   t.mock.method(console, "error", (l) => lines.push(l));
-  await post({ v: "1.0", events: [{ name: "page_view", props: { path: "/le-luci-in-duomo/", device: "phone", reduced_motion: false, referrer_host: "secret-host.example", utm_source: "zzcampaign" } }] });
-  await post({ v: "1.0", events: visit }, { db: fakeDb("suspended") });
+  await post({ v: "1.1", events: [{ name: "page_view", props: { path: "/le-luci-in-duomo/", device: "phone", reduced_motion: false, referrer_host: "secret-host.example", utm_source: "zzcampaign" } }] });
+  await post({ v: "1.1", events: visit }, { db: fakeDb("suspended") });
   const all = lines.join("\n");
   for (const leak of ["secret-host", "zzcampaign", "copertina", "page_view", "phone"]) assert.ok(!all.includes(leak), leak);
   assert.match(all, /research_analytics_blocked/);

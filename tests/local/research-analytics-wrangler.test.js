@@ -49,7 +49,7 @@ const beacon = (body) =>
 
 test("WA1. two sendings of one visit become daily counters; nothing else is stored", { skip, timeout: 120000 }, async () => {
   const first = await beacon({
-    v: "1.0",
+    v: "1.1",
     events: [
       { name: "page_view", props: { path: "/le-luci-in-duomo/", device: "phone", reduced_motion: false, referrer_host: "www.google.com", utm_source: "newsletter", utm_campaign: "mario-rossi" } },
       { name: "section_view", props: { section: "copertina" } },
@@ -61,7 +61,7 @@ test("WA1. two sendings of one visit become daily counters; nothing else is stor
   assert.equal(first.status, 204, first.text);
   assert.equal(first.text, "");
   assert.equal(first.cookie, null);
-  const second = await beacon({ v: "1.0", events: [{ name: "section_time", props: { section: "copertina", active_s: 5, visible_s: 5, bucket: "0-10s" } }] });
+  const second = await beacon({ v: "1.1", events: [{ name: "section_time", props: { section: "copertina", active_s: 5, visible_s: 5, bucket: "0-10s" } }] });
   assert.equal(second.status, 204);
   assert.equal(
     counts(),
@@ -79,7 +79,7 @@ test("WA2. the switch off with the server running: 503, nothing added", { skip, 
   const before = counts();
   switchTo(false);
   try {
-    const r = await beacon({ v: "1.0", events: [{ name: "poll_submit", props: {} }] });
+    const r = await beacon({ v: "1.1", events: [{ name: "poll_submit", props: {} }] });
     assert.equal(r.status, 503);
     assert.equal(counts(), before);
   } finally {

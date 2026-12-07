@@ -17,9 +17,9 @@ generico.
 
 ```
 pagina (js/analytics.js, modalità "server")
-  eventi della tassonomia 1.0, validati nella pagina, tenuti in memoria
+  eventi della tassonomia 1.1, validati nella pagina, tenuti in memoria
   → alla 1ª e alla 2ª volta che la pagina viene nascosta o lasciata: sendBeacon
-POST /api/analytics/events      { v: "1.0", events: [...] }  (text/plain, ≤ 100 eventi)
+POST /api/analytics/events      { v: "1.1", events: [...] }  (text/plain, ≤ 100 eventi)
   → middleware comune: origine, host, MV_ENV, configurazione
   → MV_FEATURES contiene research_analytics? altrimenti 503, nessuna query
   → ogni evento rivalidato contro la tassonomia (taxonomy.js); i non validi scartati
@@ -50,7 +50,10 @@ Hyperdrive dedicato → PostgreSQL, login mv_research_analytics_backend
 - Al massimo **2 per visita**: alla prima e alla seconda volta che la pagina viene
   nascosta (`visibilitychange`) o lasciata (`pagehide`). Prima di ogni invio i tempi per
   sezione in corso vengono chiusi (`analytics:flush`).
-- Ogni invio porta solo gli eventi nuovi. Dopo il secondo, gli eventi si scartano.
+- Ogni invio porta solo gli eventi nuovi: la coda si svuota a ogni invio, quindi nessun
+  evento già trasmesso dalla stessa pagina viene contato di nuovo (verificato da BA1:
+  nessun evento ripetuto tra i due invii, e i contatori nel database uguali agli eventi
+  inviati). Dopo il secondo, gli eventi si scartano.
 - Nessun nuovo tentativo, nessuna coda, nulla salvato nel browser.
 - Durante la lettura non parte nessuna richiesta.
 
@@ -77,8 +80,18 @@ research_analytics.export        vista per l'esportazione (solo owner)
   campagna si aggiunge il valore e si rilascia.
 - **Limite di chiavi per giorno:** quando il giorno ha già 3.000 righe, una chiave mai
   vista quel giorno finisce in `overflow`. Protegge lo spazio da eventi inventati con
-  valori sempre nuovi. È un limite approssimato di proposito: alcuni lotti concorrenti
-  possono superarlo di poche righe.
+  valori sempre nuovi.
+  - **Sotto concorrenza è approssimato, di proposito.** Il numero di righe si legge prima
+    dell'inserimento, senza lock. Lotti contemporanei possono vedere il giorno ancora
+    sotto il limite e aggiungere ciascuno le proprie chiavi nuove.
+  - **Superamento:** al massimo quanto portano i lotti in corso nello stesso istante,
+    cioè (connessioni − 1) × chiavi nuove per lotto. Con 6 connessioni e lotti di poche
+    chiavi sono decine di righe, non migliaia.
+  - **Nessun conteggio si perde:** finisce nella sua chiave o in `overflow`.
+  - Verificato dal test A8: 300 chiavi nuove offerte su 6 connessioni, con limite 50 e
+    lotti da 5; superamento entro 25 righe, totale dei conteggi esatto.
+  - Un limite esatto richiederebbe un lock per giorno, cioè serializzare tutte le
+    scritture: non serve per proteggere lo spazio.
 - **Spazio:** con traffico normale, qualche centinaio di righe al giorno.
 
 **Non esistono:**
@@ -91,9 +104,27 @@ research_analytics.export        vista per l'esportazione (solo owner)
 - idempotenza: un lotto ripetuto conta due volte;
 - processi periodici o retention.
 
-## 3. Copertura della tassonomia 1.0 (verifica del 7 dicembre)
+## 3. Copertura della tassonomia (verifica del 7 dicembre) e versione 1.1
 
-La tassonomia resta invariata: tutti i 24 eventi esistenti sono mantenuti.
+La verifica ha confermato la copertura degli obiettivi e ha trovato due lacune nei
+contributi. Sono state corrette con la **tassonomia 1.1**, approvata il 7 dicembre: è la
+prima versione destinata alla pubblicazione, con **23 eventi** (i 22 della 1.0 più
+`contrib_file`):
+
+- `contrib_submit.files` passa da `0`, `1`, `2-5`, `6-10` a `0`, `1`, `2`, `3`, il limite
+  di allegati;
+- nuovo evento **`contrib_file`**, con la sola proprietà `outcome`: `ok`, `unsupported`,
+  `too_large`, `network`, `other`. Si registra a ogni tentativo di aggiungere un file:
+  rifiutato nella pagina, oppure caricato con o senza successo, «Riprova» compreso. Mai
+  il nome, la dimensione, il contenuto, l'identificativo o il messaggio d'errore. Il
+  quarto file, bloccato nella pagina dal limite di 3, non è un tentativo di caricamento
+  e non viene contato.
+
+Il comportamento di Contributions non cambia: la pagina aggiunge solo chiamate di
+tracciamento. Lo stato HTTP dell'errore viaggia con l'errore, senza cambiarne il codice
+né il messaggio, solo per distinguere un 413.
+
+La 1.0 non è mai stata pubblicata: il server accetta solo la 1.1.
 
 | Obiettivo | Eventi | Copertura |
 |---|---|---|
@@ -104,24 +135,13 @@ La tassonomia resta invariata: tutti i 24 eventi esistenti sono mantenuti.
 | Insegne e catalogo | `sign_inspect` (`timeline`, `catalog`, `treemap`) | completa: il catalogo non ha filtri o ricerche da misurare |
 | Fotografie e video | `photo_open`, `video_play`, `video_progress`, `video_complete` | completa; il video degli MM non è ancora nella pagina |
 | Funnel del sondaggio | `section_view: sondaggio`, `poll_answer_select`, `poll_submit`, `poll_result` | completa (mai la risposta) |
-| Funnel dei contributi | `contrib_open`, `contrib_invalid`, `contrib_close`, `contrib_submit`, `contrib_result` | **lacune 1 e 2** |
+| Funnel dei contributi, caricamenti, completamenti, errori | `contrib_open`, `contrib_invalid`, `contrib_close`, `contrib_file`, `contrib_submit`, `contrib_result` | completa dalla 1.1 |
 | Animazioni ridotte | `page_view.reduced_motion` | completa |
 
-**Lacune segnalate, da decidere prima di toccare la tassonomia:**
-
-1. **Bande di `contrib_submit.files` superate.** I valori `0`, `1`, `2-5`, `6-10` vengono
-   da prima del limite di 3 allegati: `2-5` vale oggi «2 o 3» e `6-10` non può più
-   comparire. Il dato resta corretto ma meno preciso. Proposta (1.1): `0`, `1`, `2`, `3`.
-2. **Nessun evento per i caricamenti degli allegati.** La tassonomia vede l'invio del
-   contributo, non i singoli file: né i caricamenti riusciti né quelli rifiutati (formato
-   non accettato, oltre 10 MB, oltre 3 file, rete). Se interessa sapere quanto i
-   caricamenti falliscono, si aggiunge un evento: `contrib_file`, con `outcome` (`ok`,
-   `unsupported`, `too_large`, `too_many`, `network`). Senza nomi di file e senza
-   dimensioni. Tassonomia 1.1.
-3. **Esiti a grana grossa.** Per sondaggio e contributi `poll_result.outcome` e
-   `contrib_result.outcome` riducono gli esiti a cinque valori: per esempio «limite
-   raggiunto» diventa `network`, «non ancora aperto» diventa `disabled`. Per gli
-   obiettivi basta; segnalato solo per completezza.
+**Limite noto, accettato:** gli esiti di sondaggio e contributi sono a grana grossa.
+`poll_result.outcome` e `contrib_result.outcome` riducono gli esiti a cinque valori: per
+esempio «limite raggiunto» diventa `network`, «non ancora aperto» diventa `disabled`.
+Per gli obiettivi basta.
 
 ## 4. Le analisi e l'esportazione
 
@@ -207,9 +227,9 @@ Colonne: `day`, `taxonomy_version`, `event`, `key`, `count`, `active_seconds`.
 | Operazione | Come | Effetto |
 |---|---|---|
 | Interruttore del database | `scripts/remote/migrate.sh <target> --enable\|--disable --module research_analytics` | `record()` risponde `suspended`, nessuna scrittura. **Non** ferma richieste né query |
-| Funzionalità del Worker | `research_analytics` dentro o fuori `MV_FEATURES` (`wrangler.toml`, poi rilascio) | fuori: 503 immediato, **nessuna query Hyperdrive**; le richieste arrivano ancora |
+| Funzionalità del Worker | `research_analytics` dentro o fuori `MV_FEATURES` (`wrangler.toml`, poi rilascio) | fuori, dal deployment successivo: 503 senza **nessuna query Hyperdrive**, anche per le pagine già aperte; le richieste arrivano ancora |
 | Modalità della pagina | `MV_ANALYTICS_MODE=server` al build, oppure assente (rilascio) | assente: la pagina non invia più nulla. È il vero freno sulle richieste |
-| Rollback di Pages | dashboard → deployment precedente senza analytics → «Rollback» | immediato, senza build |
+| Rollback di Pages | dashboard → deployment precedente senza analytics → «Rollback» | senza build, e subito per le **pagine caricate da quel momento**. Le pagine **già aperte** hanno lo script di prima in memoria: possono ancora fare i loro 2 invii, finché il visitatore non le chiude o ricarica. Quegli invii consumano richieste delle Functions, e query Hyperdrive solo se il deployment attivo ha ancora `research_analytics` in `MV_FEATURES`. Lo stesso vale per un rilascio senza `MV_ANALYTICS_MODE` |
 | Esportazione | vista `export` (§ 4) | sola lettura |
 | Svuotare lo staging | `set role mv_research_analytics_owner; delete from research_analytics.daily_counts; reset role;` | solo in staging, dopo il collaudo |
 
@@ -218,8 +238,14 @@ Colonne: `day`, `taxonomy_version`, `event`, `key`, `count`, `active_seconds`.
   Functions hanno 100.000 richieste al giorno, Hyperdrive 100.000 query al giorno.
 - Ogni visita con analytics consuma al massimo 2 richieste e 2 query.
 - Research Analytics è il modulo sacrificabile. In caso di traffico eccezionale si
-  spegne per primo, nell'ordine: modalità della pagina (oppure rollback), poi
-  `MV_FEATURES`.
+  spegne per primo:
+  1. rollback (o rilascio) senza modalità `server`: le nuove pagine non inviano più;
+  2. `research_analytics` fuori da `MV_FEATURES`: gli invii delle pagine già aperte
+     ricevono 503 senza consumare query.
+- **L'effetto non è istantaneo.** Le pagine già aperte possono ancora inviare, al
+  massimo 2 volte ciascuna, per tutta la durata della visita. Nessun meccanismo lo
+  impedisce lato pagina, per scelta: non c'è un interruttore remoto letto dalla pagina.
+  Per questo la soglia d'intervento (B15) è prudente.
 - La procedura e il controllo delle quote sono nella checklist pre-lancio (B15).
 
 **Prestazioni.**
@@ -232,8 +258,8 @@ Colonne: `day`, `taxonomy_version`, `event`, `key`, `count`, `active_seconds`.
 
 | Livello | File | Cosa verifica |
 |---|---|---|
-| Unitari | `tests/backend/research-analytics.test.js` (RA1–RA11) | tassonomia identica a quella della pagina; eventi non validi scartati; riduzione in righe; `page_view` senza incroci; sorgenti; chiavi compatibili col database; rotta: 204, `text/plain`, rifiuti, interruttori, log senza dati |
+| Unitari | `tests/backend/research-analytics.test.js` (RA1–RA11, RA2b) | tassonomia 1.1 identica a quella della pagina, 23 eventi, `contrib_file` e bande 0–3; eventi non validi scartati; riduzione in righe; `page_view` senza incroci; sorgenti; chiavi compatibili col database; rotta: 204, `text/plain`, rifiuti, interruttori, log senza dati |
 | Build | `tests/backend/build-mode.test.js` | `MV_ANALYTICS_MODE` solo `server`, su Pages solo da `duomo-2026`, versione degli asset distinta |
-| Database locale | `tests/local/research-analytics-db.test.js` (A1–A7) | ruoli e privilegi; identità prima di tutto; marcatore e interruttore; somme e giorno di Roma; lotti malformati senza effetti; 120 lotti concorrenti su 6 connessioni con totali esatti; limite di chiavi |
+| Database locale | `tests/local/research-analytics-db.test.js` (A1–A8) | ruoli e privilegi; identità prima di tutto; marcatore e interruttore; somme e giorno di Roma; lotti malformati senza effetti; 120 lotti concorrenti su 6 connessioni con totali esatti; limite di chiavi, anche sotto concorrenza (superamento limitato, nessun conteggio perso) |
 | Wrangler locale | `tests/local/research-analytics-wrangler.test.js` (WA1–WA2) | due invii di una visita → contatori; nient'altro nel database; interruttore spento → 503 |
-| Browser | `tests/browser/analytics.browser.test.mjs` (BA1–BA2) | pagina vera in modalità `server`: nulla durante la lettura, al massimo 2 invii, `text/plain`, contatori nel database, nessun cookie o storage, nessuna richiesta esterna, nessun errore; uscita dalla pagina; `?analytics=off` |
+| Browser | `tests/browser/analytics.browser.test.mjs` (BA1–BA2); `poll.browser.test.mjs` B9–B11 per `contrib_file` e `files` | pagina vera in modalità `server`: nulla durante la lettura, al massimo 2 invii, nessun evento ricontato, `text/plain`, contatori nel database, nessun cookie o storage, nessuna richiesta esterna, nessun errore; uscita dalla pagina; `?analytics=off` |
