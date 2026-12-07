@@ -37,8 +37,9 @@ insert into participation.settings (singleton, environment, operations_enabled)
 values (true, 'development', true)
 on conflict (singleton) do update set environment = 'development';
 SQL
-# the same for contributions, once its schema exists (migration
-# 20261204200000_contributions_core)
+# the same for contributions and research_analytics, once their schemas
+# exist (migrations 20261204200000_contributions_core and
+# 20261207090000_research_analytics_core)
 docker exec -i "$CONTAINER" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres >/dev/null <<'SQL'
 do $$
 begin
@@ -50,7 +51,18 @@ begin
   end if;
 end
 $$;
+do $$
+begin
+  if to_regclass('research_analytics.settings') is not null then
+    set local role mv_research_analytics_owner;
+    insert into research_analytics.settings (singleton, environment, operations_enabled)
+    values (true, 'development', true)
+    on conflict (singleton) do update set environment = 'development';
+  end if;
+end
+$$;
 SQL
 echo "local passwords set for 3 roles; connection strings in .env.hyperdrive.local (not printed)"
 echo "participation environment marker: development"
 echo "contributions environment marker: development"
+echo "research_analytics environment marker: development"

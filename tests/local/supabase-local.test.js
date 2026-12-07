@@ -80,9 +80,9 @@ test("1. migrations apply to a clean database, reproducibly", { skip, timeout: 3
   // as postgres: the modules without the identity check yet answer "ok";
   // participation answers only to its backend login (migration
   // 20261204150000_participation_identity)
-  // as postgres: the modules with the identity check (participation,
-  // contributions) refuse; research_analytics has none yet
-  for (const s of SCHEMAS) assert.equal(sql(`select ${s}.ping();`).out, s === "research_analytics" ? "ok" : "wrong_identity", s);
+  // as postgres: every module's ping has the identity check and refuses
+  // (participation, contributions, research_analytics: migration 20261207090000)
+  for (const s of SCHEMAS) assert.equal(sql(`select ${s}.ping();`).out, "wrong_identity", s);
   // no module schema or ping in "public", no old "api" schema
   assert.equal(sql(`select count(*) from pg_namespace where nspname = 'api';`).out, "0");
 });
@@ -97,7 +97,7 @@ test("2a. module roles: attributes, limits, settings", { skip }, () => {
     "mv_contributions_owner|f|f|f|f|f|f|f|-1|",
     "mv_participation_backend|t|f|f|f|f|f|f|6|search_path=\"\";statement_timeout=5s;idle_in_transaction_session_timeout=10s",
     "mv_participation_owner|f|f|f|f|f|f|f|-1|",
-    "mv_research_analytics_backend|t|f|f|f|f|f|f|4|search_path=\"\";statement_timeout=3s;idle_in_transaction_session_timeout=10s",
+    "mv_research_analytics_backend|t|f|f|f|f|f|f|6|search_path=\"\";statement_timeout=3s;idle_in_transaction_session_timeout=10s",
     "mv_research_analytics_owner|f|f|f|f|f|f|f|-1|",
   ]);
 });
@@ -160,7 +160,7 @@ test("2d. functions: each ping executable by its own backend only; pinned search
     select coalesce(string_agg(format('%s.%s %s', n.nspname, p.proname, pg_get_userbyid(p.proowner)), ',' order by n.nspname, p.proname), '')
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname in (${SCHEMAS.map((s) => `'${s}'`).join(",")}) and p.prosecdef;`).out;
-  assert.equal(definers, "contributions.classify_synthetic mv_contributions_owner,contributions.confirm_file mv_contributions_owner,contributions.register_file mv_contributions_owner,contributions.submit mv_contributions_owner,participation.cast_vote mv_participation_owner,participation.classify_synthetic mv_participation_owner,participation.poll_state mv_participation_owner");
+  assert.equal(definers, "contributions.classify_synthetic mv_contributions_owner,contributions.confirm_file mv_contributions_owner,contributions.register_file mv_contributions_owner,contributions.submit mv_contributions_owner,participation.cast_vote mv_participation_owner,participation.classify_synthetic mv_participation_owner,participation.poll_state mv_participation_owner,research_analytics.record mv_research_analytics_owner");
 });
 
 test("2e. default privileges: what the owners and postgres create later is closed", { skip }, () => {

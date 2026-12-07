@@ -366,7 +366,7 @@ test("M10. --check shows every module's marker; another environment in any of th
 });
 
 test("M11. --module: only with the switch or the password, only known modules; a module without its marker refuses", { skip }, () => {
-  for (const args of [["--check", "--module", "contributions"], ["--apply", "--module", "contributions"], ["--enable", "--module", "research_analytics"], ["--enable", "--module"], ["--enable", "contributions"]]) {
+  for (const args of [["--check", "--module", "contributions"], ["--apply", "--module", "contributions"], ["--enable", "--module", "analytics"], ["--enable", "--module"], ["--enable", "contributions"]]) {
     const r = run(["local", ...args]);
     assert.notEqual(r.status, 0, args.join(" "));
   }

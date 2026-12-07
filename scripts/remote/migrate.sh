@@ -12,7 +12,7 @@
 #   scripts/remote/migrate.sh staging --set-backend-password
 #                                                 psql's \password for mv_participation_backend
 #                                                 (hashed on this Mac, never sent in clear)
-#   ... --enable|--disable|--set-backend-password --module contributions
+#   ... --enable|--disable|--set-backend-password --module contributions|research_analytics
 #                                                 the same for another module: each module has
 #                                                 its own marker and switch (<module>.settings)
 #                                                 and its own role; without --module:
@@ -76,14 +76,14 @@ case "$target" in
   staging) expected_env=staging ;;
   local) expected_env=development ;;
   production) die "production is not in this phase (docs/backend-staging-guide.md)" ;;
-  *) die "usage: $0 staging|local --check|--apply|--enable|--disable|--set-backend-password [--module participation|contributions]" ;;
+  *) die "usage: $0 staging|local --check|--apply|--enable|--disable|--set-backend-password [--module participation|contributions|research_analytics]" ;;
 esac
 case "$action" in --check | --apply | --enable | --disable | --set-backend-password) ;; *) die "unknown action '${action}'" ;; esac
 # the modules with a marker and a switch of their own (<module>.settings)
-MODULES=(participation contributions)
+MODULES=(participation contributions research_analytics)
 module=participation
 if [ $# -gt 2 ]; then
-  [ "${3:-}" = --module ] && [ $# -eq 4 ] || die "usage: $0 $target $action [--module participation|contributions]"
+  [ "${3:-}" = --module ] && [ $# -eq 4 ] || die "usage: $0 $target $action [--module participation|contributions|research_analytics]"
   case "$action" in --enable | --disable | --set-backend-password) ;; *) die "--module goes with --enable, --disable or --set-backend-password" ;; esac
   module="$4"
 fi
