@@ -95,9 +95,11 @@ export function checkOrigin(request) {
 // The JSON body as an object, read with a hard limit on its size: refused
 // before reading if Content-Length says too much, and cut off while reading
 // if the body turns out bigger than announced (or announced nothing).
-export async function readJson(request, maxBytes = LIMITS.jsonBytes) {
+// `types`: the content types accepted; a route may add text/plain (what
+// navigator.sendBeacon sends for a string), the body is JSON all the same.
+export async function readJson(request, maxBytes = LIMITS.jsonBytes, { types = ["application/json"] } = {}) {
   const type = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
-  if (type !== "application/json") throw new ApiError(415, "unsupported_media_type");
+  if (!types.includes(type)) throw new ApiError(415, "unsupported_media_type");
   const declared = Number(request.headers.get("Content-Length"));
   if (Number.isFinite(declared) && declared > maxBytes) throw new ApiError(413, "payload_too_large");
   if (!request.body) throw new ApiError(400, "bad_request");

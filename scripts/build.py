@@ -34,6 +34,13 @@ poll API). Unset: the file is copied as is ("auto": demo locally, disabled
 online). Refused on Cloudflare Pages' production branch, and on any Pages
 build that doesn't say which branch it is: production can't turn live by
 accident (docs/backend-staging-guide.md).
+
+Research Analytics, the same way:
+    MV_ANALYTICS_MODE=server python3 scripts/build.py
+writes mode "server" into the published js/analytics-config.js (events sent
+to /api/analytics/events, daily counters only: docs/research-analytics.md).
+Unset: "auto" (development locally, off online). On Pages, refused outside
+the staging branch until production is prepared.
 """
 
 import hashlib
@@ -115,6 +122,7 @@ def files_to_publish():
 
 
 POLL_MODES = ("", "live")
+ANALYTICS_MODES = ("", "server")
 
 # The one branch whose deployments may carry the staging configuration
 # (docs/backend-staging-guide.md § 12).
@@ -181,9 +189,23 @@ def poll_mode():
     return mode
 
 
-def asset_version(pairs, mode=""):
+def analytics_mode():
+    """Research Analytics' mode, as poll_mode(): server only where decided,
+    fail-closed on Pages outside the staging branch."""
+    mode = os.environ.get("MV_ANALYTICS_MODE", "")
+    if mode not in ANALYTICS_MODES:
+        sys.exit(f"MV_ANALYTICS_MODE: unknown value {mode!r} (allowed: server, or unset)")
+    if mode == "server" and os.environ.get("CF_PAGES") == "1":
+        branch = os.environ.get("CF_PAGES_BRANCH", "")
+        if branch != STAGING_BRANCH:
+            sys.exit(f"MV_ANALYTICS_MODE=server is refused on {branch or 'an unknown branch'}: only {STAGING_BRANCH} (staging) may build it")
+    return mode
+
+
+def asset_version(pairs, mode="", analytics=""):
     h = hashlib.sha256()
     h.update(f"poll-mode:{mode}".encode())
+    h.update(f"analytics-mode:{analytics}".encode())
     for src, _ in pairs:
         h.update(src.encode())
         h.update(open(os.path.join(ROOT, src), "rb").read())
@@ -210,7 +232,8 @@ def main():
         if not os.path.isfile(os.path.join(ROOT, src)):
             sys.exit(f"missing: {src}")
     mode = poll_mode()
-    version = asset_version(pairs, mode)
+    analytics = analytics_mode()
+    version = asset_version(pairs, mode, analytics)
 
     if os.path.isdir(DIST):
         shutil.rmtree(DIST)
@@ -250,6 +273,15 @@ def main():
             sys.exit('js/participation-config.js: mode: "auto" not found exactly once')
         open(config, "w", encoding="utf-8").write(text.replace('  mode: "auto",', '  mode: "live", // MV_POLL_MODE=live at build time', 1))
         print("poll: live (real API)")
+
+    # Research Analytics' mode, likewise
+    if analytics == "server":
+        config = os.path.join(OUT, "js/analytics-config.js")
+        text = open(config, encoding="utf-8").read()
+        if text.count('  mode: "auto",') != 1:
+            sys.exit('js/analytics-config.js: mode: "auto" not found exactly once')
+        open(config, "w", encoding="utf-8").write(text.replace('  mode: "auto",', '  mode: "server", // MV_ANALYTICS_MODE=server at build time', 1))
+        print("analytics: server (daily counters)")
 
     write_root_files()
     check(version)

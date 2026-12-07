@@ -1,42 +1,31 @@
-# Modulo `research_analytics` — non ancora implementato
+# Modulo `research_analytics` — Research Analytics V1
 
-Gli eventi comportamentali della tassonomia 1.0 (docs/analytics.md).
+Contatori giornalieri degli eventi della tassonomia 1.0. Implementato in locale; spento
+in staging e in produzione. Documentazione: [docs/research-analytics.md](../../../docs/research-analytics.md).
 
-**Stato:** solo fondamenta. Nessuna rotta, nessuna tabella applicata, funzionalità spenta
-(`MV_FEATURES` non lo contiene).
+**Rotta:** `POST /api/analytics/events` (`functions/api/analytics/events.js`)
+- `{ v: "1.0", events: [...] }`, al massimo 100 eventi; `text/plain` (sendBeacon) o JSON;
+- risposta 204, senza corpo e senza cookie.
 
-**Rotte previste** (proposta, da confermare):
+**File:**
+- `routes.js`: validazione, riduzione in righe, una chiamata a `record()`;
+- `taxonomy.js`: specchio di `EVENTS` di `js/analytics.js`. Il test RA1 li confronta
+  valore per valore, quindi vanno cambiati insieme;
+- `sources.js`: categorie di referrer e valori UTM ammessi;
+- `manifest.js`: funzionalità `research_analytics`, funzioni `ping` e `record`.
 
-- `POST /api/analytics/events` — un piccolo lotto di eventi (anche con `navigator.sendBeacon`)
-
-**Dati:** eventi validati contro la tassonomia, senza identificativi di visitatore o di sessione e senza IP.
+**Database** (migration `20261207090000_research_analytics_core.sql`):
+- `settings`: marcatore, interruttore e limite di chiavi per giorno;
+- `daily_counts`: i contatori;
+- `export`: la vista per il CSV, solo owner;
+- `record()`: controlla per prima l'identità (`session_user`), poi il marcatore e
+  l'interruttore; poi un upsert additivo in una sola istruzione;
+- il ruolo backend ha un limite di 6 connessioni.
 
 **Regole per il modulo:**
 - importa solo `backend/shared/`, mai un altro modulo;
-- parla con il database solo tramite `createModuleDatabase(config.databases.research_analytics, { module: "research_analytics", allow: manifest.functions })`:
-  binding `HYPERDRIVE_RESEARCH_ANALYTICS`, ruolo `mv_research_analytics_backend`, solo le funzioni
-  dello schema `research_analytics` elencate in `manifest.js` (oggi `ping`), solo parametri;
-- le sue tabelle stanno nello schema `research_analytics`, possedute da `mv_research_analytics_owner`, con RLS
-  forzata; il ruolo backend non ha privilegi su di esse;
-- risponde «disabled» se la sua funzionalità non è attiva (`featureEnabled(config, "research_analytics")`);
-- valida ogni richiesta con `backend/shared/validate.js` prima di qualunque chiamata;
-- **prima dell'implementazione:** scheda in `docs/backend-privacy-by-design.md` (cookie,
-  memorizzazione, terze parti, dati, identificativi, alternative aggregate).
-
-Schema proposto: `supabase/proposals/0001_modules_draft.sql` e
-`docs/backend-schema-proposal.md`.
-
-## Identità del login (obbligatoria dalla prima migration applicativa)
-
-Come Participation (migration `20261204150000_participation_identity.sql`): ogni
-funzione applicativa di `research_analytics`, `ping` compreso, controlla **per prima** che
-`session_user` sia `mv_research_analytics_backend`, scritto nel codice SQL e mai passato dal chiamante, prima
-di qualunque altro controllo o dato. Si usa `session_user`, non `current_user`: dentro
-SECURITY DEFINER `current_user` è l'owner, e `SET ROLE` non cambia `session_user`. Le
-funzioni amministrative restano separate. Il motivo: dietro Hyperdrive `user` e `host`
-del binding sono quelli del proxy, e il Worker non può verificare il ruolo
-([docs/backend-architecture.md](../../../docs/backend-architecture.md)).
-
-Anche ogni limite o contatore (per esempio invii per minuto) va applicato in modo
-**atomico**, con test concorrenti reali. Regole e checklist completa per un modulo nuovo:
-[docs/backend-lessons.md](../../../docs/backend-lessons.md) § 7.
+- parla con il database solo tramite `createModuleDatabase(config.databases.research_analytics, …)`,
+  con il binding `HYPERDRIVE_RESEARCH_ANALYTICS` e il ruolo `mv_research_analytics_backend`;
+- non legge né registra IP, user agent o altre intestazioni;
+- non conserva eventi grezzi;
+- nei log scrive solo codici chiusi.

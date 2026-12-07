@@ -13,8 +13,12 @@
 //                shown in the debug panel. Published, it is ignored
 //                ("off").
 //     "off"   -- nothing is listened to or recorded.
-//     later: "umami", "plausible"... once an adapter is written
-//                (docs/analytics.md, "Collegare un provider").
+//     "server" -- Research Analytics V1 (docs/research-analytics.md): the
+//                visit's events go to /api/analytics/events, at most twice,
+//                when the page is hidden or left; the server keeps daily
+//                counters only. Written here by the build only
+//                (MV_ANALYTICS_MODE=server, scripts/build.py), never by a
+//                URL parameter.
 //
 //   debugPanel -- the on-page list of events, bottom right, in "dev" mode
 //                 only. Also turned on by ?analytics-debug in the URL.
@@ -25,6 +29,8 @@
 //   the panel.
 window.ANALYTICS_CONFIG = {
   mode: "auto",
+  // for "server": where the events go (null: /api/analytics/events)
+  endpoint: null,
   debugPanel: false,
   console: true,
 };

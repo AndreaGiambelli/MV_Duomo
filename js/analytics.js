@@ -17,10 +17,13 @@
 // enums, years, counts and short identifiers of public things (a sign, a
 // photo, a section).
 //
-// Adapters receive { name, props } and do the sending. Today there is only
-// the development adapter (console + debug panel). docs/analytics.md has
-// the taxonomy, the metrics it allows, and how to plug in Umami or
-// Plausible without touching the page's code.
+// Adapters receive { name, props } and do the sending: the development
+// adapter (console + debug panel) and "server", Research Analytics V1
+// (docs/research-analytics.md): the visit's events, kept in memory and sent
+// to /api/analytics/events with navigator.sendBeacon when the page is
+// hidden or left, at most twice per visit, never retried. The server only
+// keeps daily counters. EVENTS is mirrored, value by value, in
+// backend/modules/research-analytics/taxonomy.js (a test compares them).
 
 (function () {
   // The taxonomy's version: raise it whenever an event or a property is
@@ -117,12 +120,52 @@
     const mode = config.mode || "auto";
     if (!env.local) {
       // published: never the development adapter, whatever the config or
-      // the URL say; "off", or a provider once one is written
-      return mode === "auto" || mode === "dev" ? "off" : mode;
+      // the URL say; "off", or "server" when the build wrote it
+      // (MV_ANALYTICS_MODE=server, scripts/build.py): no URL turns it on
+      return mode === "server" ? "server" : "off";
     }
     const forced = devParams.get("analytics");
     if (forced === "dev" || forced === "off") return forced;
     return mode === "auto" ? "dev" : mode;
+  }
+
+  // Research Analytics V1: the events of this visit, sent with sendBeacon
+  // the first two times the page is hidden or left. Each sending carries
+  // only what is new, so the server can add them up; after the second, the
+  // rest is dropped. No retry, no queue kept anywhere, nothing stored in
+  // the browser; nothing is sent while the visitor is reading.
+  const MAX_SENDS = 2;
+  const MAX_BATCH = 100;
+  function createServerAdapter() {
+    const endpoint = config.endpoint || "/api/analytics/events";
+    let queue = [];
+    let sends = 0;
+    function beacon() {
+      if (sends >= MAX_SENDS || !navigator.sendBeacon) return;
+      // the section times still counting, first (js/analytics-bindings.js)
+      document.dispatchEvent(new CustomEvent("analytics:flush"));
+      if (queue.length === 0) return;
+      const events = queue.slice(0, MAX_BATCH);
+      queue = [];
+      sends += 1;
+      try {
+        // a string: sent as text/plain, a simple request
+        navigator.sendBeacon(endpoint, JSON.stringify({ v: TAXONOMY_VERSION, events }));
+      } catch (error) {
+        /* lost, as a closed tab would lose it */
+      }
+    }
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") beacon();
+    });
+    addEventListener("pagehide", beacon);
+    return {
+      name: "server",
+      send(event) {
+        if (sends < MAX_SENDS) queue.push({ name: event.name, props: event.props });
+      },
+      warn() {},
+    };
   }
 
   const startedAt = performance.now();
@@ -207,8 +250,8 @@
   }
 
   const mode = resolveMode();
-  const adapter = mode === "dev" ? createDevAdapter() : null;
-  if (mode !== "dev" && mode !== "off") {
+  const adapter = mode === "dev" ? createDevAdapter() : mode === "server" ? createServerAdapter() : null;
+  if (mode !== "dev" && mode !== "off" && mode !== "server") {
     // a provider named in the config but not written yet: measure nothing
     console.warn(`[analytics] nessun adapter per «${mode}»: analytics disattivati`);
   }
@@ -235,8 +278,10 @@
       clean[key] = value;
     }
     const event = { name, props: clean, v: TAXONOMY_VERSION, t: (performance.now() - startedAt) / 1000 };
-    log.push(event);
-    if (log.length > 500) log.shift();
+    if (mode === "dev") {
+      log.push(event);
+      if (log.length > 500) log.shift();
+    }
     adapter.send(event);
   }
 

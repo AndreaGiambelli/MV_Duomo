@@ -148,3 +148,40 @@ test("the committed wrangler.toml asks for the live page only in Preview, and th
   assert.equal(none.mode, "auto");
   assert.ok(!/poll: live/.test(none.out));
 });
+
+// ---------------------------------------- Research Analytics' mode
+const analyticsMode = () => /^ {2}mode: "(\w+)"/m.exec(readFileSync(join(copy, "dist/le-luci-in-duomo/js/analytics-config.js"), "utf8"))[1];
+
+test("MV_ANALYTICS_MODE=server: written into analytics-config.js locally and on duomo-2026, with its own asset version", () => {
+  const plain = build({});
+  assert.equal(analyticsMode(), "auto");
+  for (const vars of [{ MV_ANALYTICS_MODE: "server" }, { MV_ANALYTICS_MODE: "server", CF_PAGES: "1", CF_PAGES_BRANCH: "duomo-2026" }]) {
+    const b = build(vars);
+    assert.equal(b.status, 0, b.out);
+    assert.equal(analyticsMode(), "server");
+    assert.equal(b.mode, "auto", "the poll's mode is independent");
+    assert.notEqual(b.version, plain.version, "browsers must not keep the other build's files");
+  }
+});
+
+test("only duomo-2026 can build analytics 'server' on Pages; unknown values refused", () => {
+  for (const vars of [
+    { MV_ANALYTICS_MODE: "server", CF_PAGES: "1", CF_PAGES_BRANCH: "production" },
+    { MV_ANALYTICS_MODE: "server", CF_PAGES: "1", CF_PAGES_BRANCH: "lab-facciata" },
+    { MV_ANALYTICS_MODE: "server", CF_PAGES: "1" },
+    { MV_ANALYTICS_MODE: "dev" },
+    { MV_ANALYTICS_MODE: "SERVER" },
+  ]) {
+    const b = build(vars, { toml: PLAIN_TOML });
+    assert.notEqual(b.status, 0, JSON.stringify(vars));
+    assert.match(b.out, /MV_ANALYTICS_MODE/);
+  }
+});
+
+test("the committed analytics configuration says auto, and only the build can say server", () => {
+  assert.match(readFileSync(join(ROOT, "js/analytics-config.js"), "utf8"), /^ {2}mode: "auto",$/m);
+  const core = readFileSync(join(ROOT, "js/analytics.js"), "utf8");
+  // the URL may force only dev or off, and only locally
+  assert.match(core, /if \(forced === "dev" \|\| forced === "off"\) return forced;/);
+  assert.match(core, /return mode === "server" \? "server" : "off";/);
+});
