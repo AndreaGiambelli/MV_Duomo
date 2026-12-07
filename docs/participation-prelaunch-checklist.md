@@ -23,10 +23,11 @@ obbligatori»): nessun requisito di quell'elenco è stato tolto.
 | B8 | Retention automatica giornaliera, con esito registrato | elenco originale (1) | operazione pronta e collaudata (gruppo 4) | da decidere come pianificarla. **Contributions:** anche gli orfani (file mai allegati), con la cancellazione in due tempi collaudata il 6 dicembre: scarto, KV, rilascio. Il rilascio solo dopo la conferma di KV |
 | B9 | Produzione: 7 migration con `migrate.sh` esteso a production, marcatore `production`, password del ruolo con `\password`, Hyperdrive verify-full con la CA del progetto, caching off, limite 5, pepper di produzione diverso | elenco originale (7) | da fare | `migrate.sh` oggi rifiuta production di proposito |
 | B10 | Produzione: `nodejs_compat` e configurazione versionata | elenco originale (8) | da fare | se `wrangler.toml` va sul branch `production`, togliere prima la configurazione di staging da `[env.preview]` (il build la rifiuterebbe) |
-| B11 | Monitoraggio delle quote Workers e Hyperdrive | elenco originale (9) | da definire | almeno un controllo periodico manuale |
+| B11 | Monitoraggio delle quote Workers e Hyperdrive | elenco originale (9) | da definire | almeno un controllo periodico manuale; con Research Analytics, la procedura di B15 |
 | B12 | Prova di connettività in produzione con il sondaggio spento (`suspended`), poi kill switch e ripristino come in staging | collaudo | da fare dopo B9–B10 | stessa procedura della fase 1 |
 | B13 | **Contributions: notifica email amministrativa** a ogni contributo salvato (requisito della V1 pubblica, deciso il 4 dicembre) | proposta Contributions § 8 | da fare in preparazione al lancio | dominio con DNS su Cloudflare (decisione condivisa con B4); Email Service; Worker `mv-notify` con binding email, raggiungibile solo tramite service binding; un solo destinatario verificato, fuori dal repository; testo fisso senza dati personali; nessuna coda né nuovo tentativo; il salvataggio non dipende dalla notifica. **Collaudo:** una email per un contributo nuovo, nessuna per un nuovo tentativo con la stessa `submission`, salvataggio riuscito con la notifica che fallisce, testo senza dati personali |
 | B14 | **Contributions dal telefono, con file veri:** una **vera fotografia HEIC scattata con iPhone**, caricata da Safari su iPhone (anche con «Formato più compatibile» disattivato), poi una foto JPG da Chrome su Android e un PDF | collaudo Contributions, 6 dicembre | da fare in staging | l'HEIC del collaudo era sintetico: intestazione reale, non una foto. Verificare: tipo dichiarato dal telefono (anche vuoto), riconoscimento `image/heic` dal contenuto, dimensione esatta in PostgreSQL e in KV, file intatto byte per byte (impronta calcolata prima e dopo), foto sopra i 3–4 MB, barra di avanzamento, rete mobile; poi la pulizia in due tempi |
+| B15 | **Protezione delle quote condivise** (Workers / Pages Functions 100.000 richieste al giorno, Hyperdrive 100.000 query al giorno, per tutti i moduli insieme) | Research Analytics, 7 dicembre | da preparare prima di accendere Research Analytics in produzione | Research Analytics è il modulo sacrificabile. Il solo kill switch SQL non ferma né le richieste né le query. **Procedura semplice:** (1) prima del lancio, un deployment di riserva identico ma senza `MV_ANALYTICS_MODE`, da usare con il **Rollback** di Pages (immediato); (2) nei primi 14 giorni e nei giorni di picco (stampa, social), controllo quotidiano di richieste e query nel pannello Cloudflare; (3) **oltre il 60%** di una quota a metà giornata: rollback al deployment senza analytics, poi `research_analytics` fuori da `MV_FEATURES` al rilascio successivo; (4) nota nel registro. Stima: al massimo 2 richieste e 2 query per visita con analytics |
 
 ## 2. Facoltativi
 
@@ -37,7 +38,7 @@ obbligatori»): nessun requisito di quell'elenco è stato tolto.
 | F3 | Retry automatico lato pagina dopo `rate_limited` (`Retry-After: 60`) | oggi messaggio e nuovo clic manuale |
 | F4 | Pausa del progetto Supabase Free: un controllo prima del lancio | il progetto si sospende dopo una settimana di inattività |
 | F5 | Allineare Wrangler locale (4.170) e Cloudflare (3.114.17) | oggi entrambi verificati; Wrangler 3 è segnalato come vecchio |
-| F6 | Controllo d'identità per `contributions.ping()` e `research_analytics.ping()` | obbligatorio alla prima migration applicativa di quei moduli, non prima |
+| F6 | Controllo d'identità per `contributions.ping()` e `research_analytics.ping()` | **fatto**: migration 8 (Contributions) e `20261207090000` (Research Analytics) |
 
 ## 3. Roadmap decisa (4 dicembre 2026)
 
@@ -53,9 +54,10 @@ Tutti i requisiti di questa checklist restano validi.
    piano di staging in [backend-contributions-staging-plan.md](backend-contributions-staging-plan.md). Prima una proposta architetturale da
    discutere ([backend-contributions-proposal.md](backend-contributions-proposal.md)),
    nessuna implementazione prima della decisione.
-3. **Research Analytics: implementazione e collaudo.** Proposta da discutere:
-   [research-analytics-proposal.md](research-analytics-proposal.md) (6 dicembre); nessuna
-   implementazione prima della decisione.
+3. **Research Analytics: implementazione e collaudo.** Proposta minima approvata il 7
+   dicembre ([research-analytics-proposal.md](research-analytics-proposal.md)); V1
+   implementata in locale ([research-analytics.md](research-analytics.md)); piano di
+   staging pronto ([research-analytics-staging-plan.md](research-analytics-staging-plan.md)).
 4. **Dashboard amministrativa.**
 5. **Hardening trasversale dei tre moduli:** Turnstile (B3), rate limiting al bordo (B4),
    privacy e audit (B6), backup (B7), retention automatica (B8), monitoraggio (B11).

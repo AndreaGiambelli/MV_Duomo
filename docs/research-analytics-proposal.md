@@ -1,7 +1,14 @@
-# Research Analytics: proposta V1 (da discutere)
+# Research Analytics: proposta V1 (approvata il 7 dicembre 2026)
 
-6 dicembre 2026, seconda versione. Punto 3 della roadmap. **Nessuna implementazione**
-prima della decisione.
+6 dicembre 2026, seconda versione; **approvata il 7 dicembre** con queste decisioni:
+- giorno nel fuso Europe/Rome;
+- proprietà di `page_view` contate separatamente;
+- referrer e UTM limitati a categorie e valori ammessi, il resto `other`;
+- conservazione a lungo termine degli aggregati, subordinatamente all'audit;
+- soglia di 10 nelle viste condivise, nessuna nella consultazione privata;
+- al massimo **due** invii per visita.
+
+Implementazione: [research-analytics.md](research-analytics.md).
 
 Questa versione sostituisce la prima (commit `34bd5c2`). La scelta di fondo resta la
 stessa, cioè **contatori giornalieri**. Il disegno però è ridotto al minimo, con un solo

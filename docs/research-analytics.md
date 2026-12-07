@@ -1,0 +1,239 @@
+# Research Analytics V1
+
+Implementato in locale il 7 dicembre 2026; non ancora in staging né in produzione.
+Proposta approvata: [research-analytics-proposal.md](research-analytics-proposal.md).
+Tassonomia degli eventi: [analytics.md](analytics.md). Privacy:
+[backend-privacy-by-design.md](backend-privacy-by-design.md), scheda «Research
+Analytics». Collaudo: [research-analytics-staging-plan.md](research-analytics-staging-plan.md).
+
+**Finalità:** valutare l'efficacia dell'esperienza digitale e produrre conoscenza
+sull'interesse del pubblico verso la storia e la memoria visiva di Milano. È un piccolo
+osservatorio permanente di *Le luci in Duomo*, non un sistema di web analytics
+generico.
+
+**Principio:** ricchezza delle informazioni, povertà dell'infrastruttura.
+
+## 1. Come funziona
+
+```
+pagina (js/analytics.js, modalità "server")
+  eventi della tassonomia 1.0, validati nella pagina, tenuti in memoria
+  → alla 1ª e alla 2ª volta che la pagina viene nascosta o lasciata: sendBeacon
+POST /api/analytics/events      { v: "1.0", events: [...] }  (text/plain, ≤ 100 eventi)
+  → middleware comune: origine, host, MV_ENV, configurazione
+  → MV_FEATURES contiene research_analytics? altrimenti 503, nessuna query
+  → ogni evento rivalidato contro la tassonomia (taxonomy.js); i non validi scartati
+  → il lotto ridotto a righe (evento, chiave), sorgenti ridotte a valori ammessi
+  → UNA chiamata: research_analytics.record(ambiente, versione, righe)
+Hyperdrive dedicato → PostgreSQL, login mv_research_analytics_backend
+  → identità (session_user) → marcatore d'ambiente → interruttore
+  → upsert additivo nei contatori del giorno (Europe/Rome)
+  → 204, nessun corpo, nessun cookie
+```
+
+| Parte | File |
+|---|---|
+| Pagina | `js/analytics.js` (adapter `server`), `js/analytics-config.js` (modalità), `js/analytics-bindings.js` (invariato) |
+| Build | `scripts/build.py`: `MV_ANALYTICS_MODE=server` scrive la modalità; su Pages solo dal branch di staging |
+| Endpoint | `functions/api/analytics/events.js` → `backend/modules/research-analytics/routes.js` |
+| Tassonomia lato server | `backend/modules/research-analytics/taxonomy.js`: specchio di `EVENTS` della pagina, confrontato valore per valore da un test (RA1) |
+| Sorgenti | `backend/modules/research-analytics/sources.js`: categorie di referrer e valori UTM ammessi |
+| Database | migration `20261207090000_research_analytics_core.sql` |
+
+**Modalità della pagina:**
+- `auto`: `dev` in locale, `off` online.
+- `server`: solo se scritta dal build. Nessun parametro dell'indirizzo la accende; in
+  locale `?analytics=off` la spegne.
+- In `off` la pagina non ascolta nulla e non invia nulla.
+
+**Invii:**
+- Al massimo **2 per visita**: alla prima e alla seconda volta che la pagina viene
+  nascosta (`visibilitychange`) o lasciata (`pagehide`). Prima di ogni invio i tempi per
+  sezione in corso vengono chiusi (`analytics:flush`).
+- Ogni invio porta solo gli eventi nuovi. Dopo il secondo, gli eventi si scartano.
+- Nessun nuovo tentativo, nessuna coda, nulla salvato nel browser.
+- Durante la lettura non parte nessuna richiesta.
+
+## 2. Il modello dei dati
+
+```
+research_analytics.settings      marcatore d'ambiente, interruttore, max_keys_per_day (3000)
+research_analytics.daily_counts  day · v · name · key → n, seconds
+research_analytics.export        vista per l'esportazione (solo owner)
+```
+
+- **`day`:** il giorno a Roma, ora legale compresa, deciso dal database.
+- **`v`:** la versione della tassonomia.
+- **`key`:** le proprietà dell'evento, ordinate, nella forma `nome=valore` separate da
+  `;`. Due eccezioni:
+  - **`page_view`** si conta una volta intero (chiave vuota) e una volta per ciascuna
+    proprietà presa da sola, senza incroci: `path`, `device`, `reduced_motion`,
+    `referrer`, ogni `utm_*` presente;
+  - **`section_time`** ha come chiave `section=<id>`; `seconds` somma `active_s`.
+    `visible_s` e `bucket` non si conservano.
+- **Referrer:** si conserva solo la categoria (`google`, `instagram`, `linkedin`,
+  `wikipedia`, …), `none` senza referrer, `other` per il resto.
+- **UTM:** solo i valori elencati in `sources.js`, il resto è `other`. Per una nuova
+  campagna si aggiunge il valore e si rilascia.
+- **Limite di chiavi per giorno:** quando il giorno ha già 3.000 righe, una chiave mai
+  vista quel giorno finisce in `overflow`. Protegge lo spazio da eventi inventati con
+  valori sempre nuovi. È un limite approssimato di proposito: alcuni lotti concorrenti
+  possono superarlo di poche righe.
+- **Spazio:** con traffico normale, qualche centinaio di righe al giorno.
+
+**Non esistono:**
+- eventi grezzi;
+- righe per visita;
+- orari;
+- identificativi;
+- IP o user agent;
+- un flag `synthetic`: lo staging ha un database proprio e dopo il collaudo si svuota;
+- idempotenza: un lotto ripetuto conta due volte;
+- processi periodici o retention.
+
+## 3. Copertura della tassonomia 1.0 (verifica del 7 dicembre)
+
+La tassonomia resta invariata: tutti i 24 eventi esistenti sono mantenuti.
+
+| Obiettivo | Eventi | Copertura |
+|---|---|---|
+| Visite, provenienza, UTM, desktop/mobile | `page_view` (`referrer_host` → categoria, `utm_*` → valori ammessi, `device`) | completa |
+| Sezioni raggiunte, tempo attivo | `section_view`, `section_time.active_s` | completa |
+| Navigazione e condivisioni | `nav_click`, `outbound_click`, `notice_open`, `share` | completa; la condivisione esiste solo dopo il voto (`context: poll`), come nella pagina |
+| Selezione intenzionale degli anni | `year_select` | completa |
+| Insegne e catalogo | `sign_inspect` (`timeline`, `catalog`, `treemap`) | completa: il catalogo non ha filtri o ricerche da misurare |
+| Fotografie e video | `photo_open`, `video_play`, `video_progress`, `video_complete` | completa; il video degli MM non è ancora nella pagina |
+| Funnel del sondaggio | `section_view: sondaggio`, `poll_answer_select`, `poll_submit`, `poll_result` | completa (mai la risposta) |
+| Funnel dei contributi | `contrib_open`, `contrib_invalid`, `contrib_close`, `contrib_submit`, `contrib_result` | **lacune 1 e 2** |
+| Animazioni ridotte | `page_view.reduced_motion` | completa |
+
+**Lacune segnalate, da decidere prima di toccare la tassonomia:**
+
+1. **Bande di `contrib_submit.files` superate.** I valori `0`, `1`, `2-5`, `6-10` vengono
+   da prima del limite di 3 allegati: `2-5` vale oggi «2 o 3» e `6-10` non può più
+   comparire. Il dato resta corretto ma meno preciso. Proposta (1.1): `0`, `1`, `2`, `3`.
+2. **Nessun evento per i caricamenti degli allegati.** La tassonomia vede l'invio del
+   contributo, non i singoli file: né i caricamenti riusciti né quelli rifiutati (formato
+   non accettato, oltre 10 MB, oltre 3 file, rete). Se interessa sapere quanto i
+   caricamenti falliscono, si aggiunge un evento: `contrib_file`, con `outcome` (`ok`,
+   `unsupported`, `too_large`, `too_many`, `network`). Senza nomi di file e senza
+   dimensioni. Tassonomia 1.1.
+3. **Esiti a grana grossa.** Per sondaggio e contributi `poll_result.outcome` e
+   `contrib_result.outcome` riducono gli esiti a cinque valori: per esempio «limite
+   raggiunto» diventa `network`, «non ancora aperto» diventa `disabled`. Per gli
+   obiettivi basta; segnalato solo per completezza.
+
+## 4. Le analisi e l'esportazione
+
+**Esportazione CSV** dall'editor SQL di Supabase, con «Download CSV» sul risultato:
+
+```sql
+set role mv_research_analytics_owner;
+select * from research_analytics.export where day between '2027-01-01' and '2027-01-31';
+reset role;
+```
+
+Colonne: `day`, `taxonomy_version`, `event`, `key`, `count`, `active_seconds`.
+
+**Le metriche principali, come rapporti di somme sul periodo scelto:**
+
+| Metrica | Calcolo |
+|---|---|
+| Visite rilevate | `count` di `page_view` con chiave vuota |
+| Composizione delle visite | `page_view` per `device=…`, `referrer=…`, `utm_…=…`, `reduced_motion=…` / visite |
+| Raggiungimento di una sezione | `section_view` `section=x` / visite |
+| Tempo attivo medio per sezione | `active_seconds` di `section_time` `section=x` / `section_view` `section=x` |
+| Funnel del sondaggio | visite → `section_view` `section=sondaggio` → `poll_answer_select` → `poll_submit` → `poll_result` `outcome=ok` |
+| Funnel dei contributi | `contrib_open` `path=p` → `contrib_submit` `path=p;…` → `contrib_result` `outcome=ok;path=p` |
+| Esplorazione | `year_select` per anno, `sign_inspect` per insegna e vista, `photo_open` per foto |
+| Errori | `error` per `code;kind;origin` |
+
+**Soglie:**
+- nelle viste condivise fuori dal gruppo di lavoro, nessun valore sotto **10**
+  osservazioni, da rivalutare nell'audit;
+- nella consultazione amministrativa privata nessuna soglia, salvo esigenze di privacy.
+
+## 5. Qualità dei dati: come leggerli
+
+- **Visite rilevate, non visitatori unici.** Una visita è un caricamento della pagina
+  con JavaScript attivo e modalità `server`. Chi torna, chi ricarica e chi apre due
+  schede conta più volte. Nessuna misura di «persone» è possibile, per scelta.
+- **Eventi, interazioni, conteggi deduplicati:**
+  - **una volta per visita:** `section_view`, `year_select` (per anno), `sign_inspect`
+    (per insegna e vista), `photo_open` (per foto), `video_*` (per video e trigger),
+    `poll_answer_select`, `contrib_open` (per percorso), `contrib_invalid` (per campo),
+    `error` (per combinazione, massimo 5). Il loro `count` è quindi un numero di visite;
+  - **ogni volta:** `nav_click`, `outbound_click`, `notice_open`, `contrib_close`,
+    `poll_submit`, `poll_result`, `contrib_submit`, `contrib_result`, `share`. Il loro
+    `count` è un numero di interazioni;
+  - **a pezzi:** `section_time` arriva in più pezzi per visita, uno a ogni uscita o pagina
+    nascosta. Il `count` conta i pezzi, non le visite. Il tempo medio si calcola sulle
+    visite che hanno raggiunto la sezione (§ 4).
+- **Tempo attivo.** I secondi in cui la sezione è sotto la metà della finestra, con la
+  pagina visibile e un gesto (scroll, puntatore, tasto, tocco) negli ultimi 60 secondi,
+  180 con una foto aperta o un video avviato dal lettore. Dettagli:
+  [analytics.md](analytics.md). È una stima dell'attenzione, non del tempo di lettura.
+- **Limiti di `sendBeacon`, soprattutto sul telefono:**
+  - una scheda chiusa dal sistema senza preavviso, un crash o una rete assente fanno
+    perdere l'invio;
+  - su iOS l'evento di uscita non è sempre garantito; l'invio a `visibilitychange`
+    (cambio di app o di scheda) è il più affidabile;
+  - una visita lunga con molti cambi di scheda esaurisce i 2 invii: ciò che succede dopo
+    non viene registrato;
+  - gli ultimi passi di una visita (tempo nelle ultime sezioni, completamenti) sono
+    quindi leggermente sottostimati, più su mobile che su desktop.
+- **Perdite, duplicazioni, falsificazioni:**
+  - un lotto perso non si recupera;
+  - un lotto ripetuto dalla rete conta due volte (raro);
+  - chiunque può inviare lotti validi inventati. La validazione, il limite di chiavi e
+    il limite di 100 eventi per lotto contengono il danno ma non lo impediscono. Un
+    giorno anomalo si riconosce, per esempio molti `section_time` senza `page_view`.
+    I bot che eseguono JavaScript sono contati come visite.
+- **Funnel aggregati.** I passi di un funnel sono conteggi indipendenti dello stesso
+  giorno, non percorsi di visite collegate. Gli eventi «una volta per visita» rendono il
+  funnel coerente in media, ma:
+  - una visita a cavallo della mezzanotte può contare un passo in un giorno e il
+    successivo nel giorno dopo;
+  - gli invii persi tolgono soprattutto i passi finali;
+  - un'interazione ripetuta (due invii del voto dopo un errore) conta due volte in
+    `poll_submit`.
+
+  Su periodi di una settimana o più gli effetti diventano trascurabili.
+- **Versioni:** ogni riga porta `taxonomy_version`; non si sommano versioni diverse
+  senza verificarne la compatibilità.
+
+## 6. Operazioni
+
+| Operazione | Come | Effetto |
+|---|---|---|
+| Interruttore del database | `scripts/remote/migrate.sh <target> --enable\|--disable --module research_analytics` | `record()` risponde `suspended`, nessuna scrittura. **Non** ferma richieste né query |
+| Funzionalità del Worker | `research_analytics` dentro o fuori `MV_FEATURES` (`wrangler.toml`, poi rilascio) | fuori: 503 immediato, **nessuna query Hyperdrive**; le richieste arrivano ancora |
+| Modalità della pagina | `MV_ANALYTICS_MODE=server` al build, oppure assente (rilascio) | assente: la pagina non invia più nulla. È il vero freno sulle richieste |
+| Rollback di Pages | dashboard → deployment precedente senza analytics → «Rollback» | immediato, senza build |
+| Esportazione | vista `export` (§ 4) | sola lettura |
+| Svuotare lo staging | `set role mv_research_analytics_owner; delete from research_analytics.daily_counts; reset role;` | solo in staging, dopo il collaudo |
+
+**Quote condivise e priorità.**
+- Le quote Free sono condivise con Participation e Contributions: Workers e Pages
+  Functions hanno 100.000 richieste al giorno, Hyperdrive 100.000 query al giorno.
+- Ogni visita con analytics consuma al massimo 2 richieste e 2 query.
+- Research Analytics è il modulo sacrificabile. In caso di traffico eccezionale si
+  spegne per primo, nell'ordine: modalità della pagina (oppure rollback), poi
+  `MV_FEATURES`.
+- La procedura e il controllo delle quote sono nella checklist pre-lancio (B15).
+
+**Prestazioni.**
+- Nessuna richiesta durante la lettura.
+- `sendBeacon` non blocca l'uscita dalla pagina.
+- La coda in memoria resta piccola: in una visita normale, poche decine di eventi.
+- Nessuno script di terze parti.
+
+## 7. Test
+
+| Livello | File | Cosa verifica |
+|---|---|---|
+| Unitari | `tests/backend/research-analytics.test.js` (RA1–RA11) | tassonomia identica a quella della pagina; eventi non validi scartati; riduzione in righe; `page_view` senza incroci; sorgenti; chiavi compatibili col database; rotta: 204, `text/plain`, rifiuti, interruttori, log senza dati |
+| Build | `tests/backend/build-mode.test.js` | `MV_ANALYTICS_MODE` solo `server`, su Pages solo da `duomo-2026`, versione degli asset distinta |
+| Database locale | `tests/local/research-analytics-db.test.js` (A1–A7) | ruoli e privilegi; identità prima di tutto; marcatore e interruttore; somme e giorno di Roma; lotti malformati senza effetti; 120 lotti concorrenti su 6 connessioni con totali esatti; limite di chiavi |
+| Wrangler locale | `tests/local/research-analytics-wrangler.test.js` (WA1–WA2) | due invii di una visita → contatori; nient'altro nel database; interruttore spento → 503 |
+| Browser | `tests/browser/analytics.browser.test.mjs` (BA1–BA2) | pagina vera in modalità `server`: nulla durante la lettura, al massimo 2 invii, `text/plain`, contatori nel database, nessun cookie o storage, nessuna richiesta esterna, nessun errore; uscita dalla pagina; `?analytics=off` |

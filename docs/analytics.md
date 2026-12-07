@@ -1,9 +1,13 @@
 # Analytics — livello indipendente dal provider
 
 Un'interfaccia unica per misurare come viene letto *Le luci in Duomo*, senza alcun servizio
-esterno. Oggi c'è solo un **adapter di sviluppo** (console e pannello di debug); domani si
-collega Umami o Plausible scrivendo un adapter, senza toccare la pagina né le
-visualizzazioni.
+esterno. Ci sono due adapter:
+- l'**adapter di sviluppo**, con console e pannello di debug;
+- l'adapter **`server`** di Research Analytics V1, che invia gli eventi della visita al
+  nostro backend. Lì diventano contatori giornalieri:
+  [research-analytics.md](research-analytics.md).
+
+Questo documento descrive la tassonomia, che vale per entrambi.
 
 ## File
 
@@ -23,11 +27,16 @@ sono due attributi di dati: `data-analytics-section` sulle sezioni di `articolo.
 `window.ANALYTICS_CONFIG.mode` in `js/analytics-config.js`:
 
 - `"auto"` (predefinita): `dev` in locale, `off` su ogni pagina pubblicata. Una pagina
-  pubblicata, anche per sbaglio, non misura niente.
+  pubblicata non misura niente, a meno che il build non abbia scritto `server`.
 - `"dev"`: **solo in locale**. Eventi validati, scritti in console
   (`console.debug("[analytics]", …)`) e tenuti in memoria in `window.LuciAnalytics.log`
   (ultimi 500). Su una pagina pubblicata viene ignorato e diventa `off`.
 - `"off"`: nessun ascolto, nessuna registrazione.
+- `"server"`: Research Analytics V1. La pagina invia gli eventi della visita a
+  `/api/analytics/events` con `sendBeacon`, al massimo due volte, quando viene nascosta
+  o lasciata. La scrive in `js/analytics-config.js` solo il build
+  (`MV_ANALYTICS_MODE=server`); nessun indirizzo la accende.
+  [research-analytics.md](research-analytics.md).
 
 **Locale o pubblicato** (`js/environment.js`). Sono locali una pagina `file://`,
 `localhost` e `*.localhost`, `127.0.0.1`, `[::1]` e gli indirizzi di rete privata
@@ -356,6 +365,9 @@ descritte nell'informativa privacy, sezione «Statistiche di visita».
   errore.
 
 ## Collegare un provider
+
+**Non previsto.** Research Analytics usa l'adapter `server` e il nostro backend. Questa
+sezione resta come riferimento storico.
 
 L'adapter è un oggetto con `send({ name, props })`. Per collegare un servizio:
 

@@ -5,8 +5,11 @@ verificati in locale su Supabase reale e nel runtime Cloudflare.**
 
 - **Endpoint:** `/api/health`; `/api/participation/{poll,vote,results}` (spenti online:
   rispondono `disabled`). Contratto: [backend-poll-api.md](backend-poll-api.md).
-- **Moduli:** Participation (sondaggio) **implementato e verificato in locale**, spento
-  online; Contributions e Research Analytics non implementati e spenti.
+- **Moduli** (stato al 7 dicembre 2026):
+  - Participation e Contributions: collaudati in staging, spenti;
+  - Research Analytics V1: implementato in locale
+    ([research-analytics.md](research-analytics.md)), spento online, nessuna risorsa
+    remota.
 - **Database remoto:** nessuno collegato; nessuna migration remota; nessuna
   configurazione Hyperdrive remota.
 - **Autenticazione backend → database:** direzione E approvata (ruoli PostgreSQL dedicati,
@@ -183,9 +186,8 @@ Participation oggi, Contributions e Research Analytics quando nasceranno:
 - invariati per tutti: owner NOLOGIN, `search_path` vuoto, privilegi minimi, una
   migration incrementale per ogni cambiamento.
 
-Oggi `contributions.ping()` e `research_analytics.ping()` non hanno ancora il controllo:
-quei moduli non hanno binding né funzionalità attive. Lo riceveranno con la loro prima
-migration applicativa.
+`contributions.ping()` ha il controllo dalla migration 8,
+`research_analytics.ping()` dalla migration `20261207090000_research_analytics_core`.
 
 **Limiti e contatori: atomici (principio per tutti i moduli).** Un limite si applica
 nella stessa istruzione che consuma la risorsa (upsert condizionato sotto il limite); se

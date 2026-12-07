@@ -38,7 +38,7 @@ tecnico e normativo** dell'intero sistema; ciò che segue ne è il materiale di 
 | Cookie impostati dal sito | **nessuno** online. In locale, con il sondaggio attivo, solo `mv_poll` dopo un voto (scheda sotto). Nessun `document.cookie` nel codice |
 | `localStorage`, `sessionStorage`, IndexedDB, Cache API, service worker | **nessuno** (ricerca nel codice pubblicato) |
 | Richieste del browser a terze parti | **nessuna**: font, D3 e asset sono serviti da `milanovisibile`/Pages. Gli host esterni nel codice sono solo link cliccabili (LinkedIn, Instagram, Garante privacy, crediti) e namespace (`w3.org`) |
-| Identificativi temporanei o persistenti | **nessuno**. Gli analytics in modalità `dev` tengono un registro **in memoria**, solo in locale; online sono spenti |
+| Identificativi temporanei o persistenti | **nessuno**. Gli analytics in modalità `dev` tengono un registro **in memoria**, solo in locale. Online sono spenti, salvo la modalità `server` di Research Analytics, che non usa identificativi (scheda sotto) |
 | Cookie di infrastruttura | **Cloudflare Access** sulle anteprime imposta `CF_AppSession` già alla prima richiesta (osservato il 3 dicembre 2026, `Secure; HttpOnly`, un giorno) e `CF_Authorization` dopo l'accesso **solo sulle anteprime protette**, per l'accesso dell'autore: non riguarda i lettori del sito pubblicato. Cloudflare può impostare cookie tecnici di sicurezza (es. `__cf_bm` del bot management) **solo se** tali funzioni vengono attivate su una zona: oggi nessuna zona Cloudflare per il dominio |
 | Da verificare all'audit | le intestazioni reali delle risposte di produzione (nessun `Set-Cookie`), il comportamento di Cloudflare Web Analytics se attivato, Turnstile se adottato |
 
@@ -90,21 +90,54 @@ l'informativa definitiva restano all'audit pre-lancio.
 
 Dettagli: [backend-poll-api.md](backend-poll-api.md), [backend-poll-proposal.md](backend-poll-proposal.md).
 
-### Research Analytics — da compilare prima dell'implementazione
+### Research Analytics (V1, 7 dicembre 2026) — implementato in locale, spento online
 
-Direzione attuale ([analytics.md](analytics.md)): **nessun cookie, nessun `localStorage`,
-nessun identificativo di visitatore o di sessione**, deduplicazioni solo per la visita in
-corso in memoria, eventi di una tassonomia chiusa con valori a bande.
+Scheda tecnica, da validare all'audit. Disegno e operazioni:
+[research-analytics.md](research-analytics.md). Il testo legale non cambia
+(`informative/privacy.html` resta in bozza).
 
-Da decidere e documentare prima di accenderlo:
-- se gli eventi individuali (anche anonimi) servono davvero, o se bastano **contatori
-  aggregati per giorno** calcolati dal backend (alternativa preferita per l'esenzione);
-- l'esenzione per gli analytics (Linee guida del Garante 2021: finalità solo statistiche,
-  dati aggregati, nessun incrocio, nessuna profilazione; per strumenti di terzi, anche
-  minimizzazione dell'IP e nessun arricchimento): va verificata sul disegno finale;
-- Cloudflare Web Analytics, se proposto: senza cookie per dichiarazione del fornitore,
-  ma con uno script di terza parte (`static.cloudflareinsights.com`) e un beacon: richiede
-  una scheda propria.
+**Cosa tratta la nostra applicazione:**
+
+| Voce | Situazione |
+|---|---|
+| Cookie | **nessuno**: la rotta risponde senza `Set-Cookie` (test RA7, WA1, BA1) |
+| Memorizzazione locale | **nessuna**: niente `localStorage`, `sessionStorage` o IndexedDB. Gli eventi della visita restano in memoria nella pagina aperta fino all'invio, poi spariscono. Nessun registro degli eventi fuori dalla modalità di sviluppo |
+| Identificativi | **nessuno**, nemmeno temporaneo o di visita: le deduplicazioni «una volta per visita» sono insiemi in memoria nella pagina |
+| Dati letti dal browser | quelli della tassonomia 1.0: sezioni, anni, insegne, foto, video, clic di navigazione, esiti a codici chiusi; larghezza della finestra ridotta a `phone` / `tablet` / `desktop`; `prefers-reduced-motion`; dominio di provenienza; i cinque `utm_*` ripuliti. Mai testo libero, risposte al sondaggio, contenuti o recapiti dei contributi, posizione dello scroll, movimenti, messaggi d'errore |
+| Dati trasmessi | browser → backend, al massimo 2 volte per visita (`sendBeacon`): `{ v, events }`. Backend → database: righe (evento, chiave, conteggio, secondi) |
+| Riduzione lato server | il dominio di provenienza diventa una categoria (`google`, `instagram`, …, `other`, `none`); gli `utm_*` restano solo se sono tra i valori ammessi, altrimenti `other`. Un evento fuori tassonomia si scarta |
+| Dati conservati | **solo contatori per giorno** (fuso di Roma): giorno, versione, evento, chiave, conteggio, somma dei secondi attivi. Nessun evento grezzo, nessuna riga per visita, nessun orario, nessun identificativo |
+| Mai conservati | identificativi di visitatori, IP, user agent, fingerprint, cookie, cronologie individuali, orari esatti, risposte al sondaggio, contenuti dei contributi, recapiti |
+| Collegamenti | **nessuno** con voti o contributi individuali: schema, ruolo e connessione propri. La risposta al sondaggio non entra mai negli eventi |
+| Ricostruzione di comportamenti individuali | no: un contatore somma tutte le visite del giorno. Con pochissime visite un conteggio giornaliero può riguardare una sola persona: per questo nelle viste condivise vale la soglia di 10 |
+| Conservazione | gli aggregati effettivamente anonimi a lungo termine, subordinatamente all'audit. Nessun processo di cancellazione necessario |
+| Log | una riga per richiesta: percorso, metodo, stato, durata, codice. Mai eventi, proprietà, sorgenti, IP o user agent (test RA11) |
+| Ambienti | il marcatore d'ambiente del database tiene separati sviluppo, staging e produzione; lo staging si svuota dopo il collaudo |
+| Terze parti | nessuna oltre all'infrastruttura già in uso; nessuno script esterno nella pagina |
+
+**Cosa tratta l'infrastruttura (Cloudflare), indipendentemente dal nostro codice:**
+- per trasportare ogni richiesta, comprese le due di analytics, Cloudflare riceve
+  l'indirizzo IP, lo user agent e le intestazioni HTTP;
+- li tratta come fornitore, secondo le proprie condizioni: protezione, instradamento,
+  eventuali metriche aggregate del proprio pannello;
+- il nostro Worker non li legge, non li registra e non li conserva;
+- i Real-time logs mostrano solo le righe che scriviamo noi, e solo mentre qualcuno li
+  guarda;
+- intestazioni `NEL` / `Report-To`: già annotate nell'audit (B6);
+- Hyperdrive e Supabase vedono la connessione del Worker, non il browser.
+
+L'informativa dovrà distinguere i dati raccolti dall'applicazione (questa scheda) dai
+metadati trattati dal fornitore.
+
+**Esenzione dal consenso (da verificare all'audit, B6):**
+- **Il disegno:** nessuna informazione archiviata sul dispositivo; solo statistiche
+  aggregate; nessun incrocio, nessuna profilazione, nessuna terza parte nuova.
+- **Il punto da valutare:** l'invio di informazioni lette dal browser (larghezza della
+  finestra, preferenza di movimento, provenienza, eventi). Va valutato rispetto all'art.
+  122 del Codice privacy e all'art. 5(3) ePrivacy, come li interpretano le linee guida
+  EDPB 2/2023 sull'ambito tecnico, e rispetto alle linee guida del Garante del 2021
+  sugli strumenti statistici.
+- L'obiettivo resta banner-free by design, subordinatamente all'audit.
 
 ### Contributions (V1, 4 dicembre 2026)
 
