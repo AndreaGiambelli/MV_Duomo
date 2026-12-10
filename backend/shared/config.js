@@ -159,23 +159,6 @@ export function bindingShape(binding, module) {
   return { user: userShape, host: hostShape };
 }
 
-// Diagnostics, for a host that fits no category above ("other"): its
-// structure in closed tokens, never its name. Temporary (staging test of
-// December 2026): to be removed once the remote form is known.
-export function hostForm(binding) {
-  const host = binding && typeof binding.host === "string" ? binding.host.toLowerCase() : "";
-  const labels = host ? host.split(".") : [];
-  const yes = (v) => (v ? "y" : "n");
-  return [
-    `labels=${labels.length >= 4 ? "4+" : labels.length}`,
-    `local=${yes(/\.local$/.test(host))}`,
-    `internal=${yes(/\.internal$/.test(host))}`,
-    `hyperdrive=${yes(host.includes("hyperdrive"))}`,
-    `hex32=${yes(/^[0-9a-f]{32}$/.test(labels[0] || ""))}`,
-    `ip240=${yes(binding && typeof binding.ip === "string" && /^(24[0-9]|25[0-5])\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(binding.ip))}`,
-  ].join(";");
-}
-
 // The user a binding connects as: the module's role, or, through Supabase's
 // session pooler (Supavisor), "<role>.<project ref>" (20 lowercase letters)
 export function bindingRole(user) {

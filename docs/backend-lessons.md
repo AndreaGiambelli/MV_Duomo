@@ -124,9 +124,15 @@ rifiutati con `binding_not_hyperdrive`, prima di raggiungere il database (`ms: 0
   d'identità. Quello autorevole resta nel database: `session_user`, marcatore, privilegi,
   interruttore.
 - Quando un controllo rifiuta un valore sconosciuto, la diagnostica descrive la sua
-  **struttura** a categorie chiuse (`hostForm`), mai il valore.
+  **struttura** a categorie chiuse, mai il valore. Qui: `hostForm`, temporanea.
+  - Forma osservata il 10 dicembre: tre etichette, la prima di 32 esadecimali, senza
+    `.local`, `.internal` né la parola `hyperdrive`.
+  - Il campo `ip` non era nell'intervallo 240.0.0.0/4 indicato dai tipi.
+  - Tolta dopo il collaudo: un dettaglio non garantito non serve nemmeno da conservare.
+- Collaudo dopo la correzione (deployment `27c669cd`): i tre moduli arrivano al database
+  e ricevono `suspended`; l'URL con hash resta rifiutato.
 
-Riferimenti: `backend/shared/config.js` (`isHyperdriveBinding`, `hostForm`), test in
+Riferimenti: `backend/shared/config.js` (`isHyperdriveBinding`), test in
 `tests/backend/config.test.js`. Verifica sul runtime locale vero (workerd, Wrangler
 4.170): il binding ha `connect()` sul prototipo e il campo `ip` in 240.0.0.0/4.
 

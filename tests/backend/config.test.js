@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loadConfig, featureEnabled, FEATURES, MODULE_DATABASE, CONFIG_CODES, bindingShape, hostForm, SHAPES } from "../../backend/shared/config.js";
+import { loadConfig, featureEnabled, FEATURES, MODULE_DATABASE, CONFIG_CODES, bindingShape, SHAPES } from "../../backend/shared/config.js";
 
 // a Hyperdrive binding as the runtime hands it to the Function: the fields
 // of the official interface and connect(). Locally the host is
@@ -246,21 +246,4 @@ test("every code loadConfig reports is in CONFIG_CODES", () => {
   for (const env of cases) for (const code of loadConfig(env, { host: "x.example" }).problems) seen.add(code);
   for (const code of seen) assert.ok(CONFIG_CODES.includes(code), code);
   assert.ok(seen.size >= 12);
-});
-
-test("hostForm (temporary diagnostics): closed tokens only, never a label of the host", () => {
-  const FORM = /^labels=(0|1|2|3|4\+);local=[yn];internal=[yn];hyperdrive=[yn];hex32=[yn];ip240=[yn]$/;
-  for (const [host, ip, expected] of [
-    [HD_HOST, "240.0.0.7", "labels=3;local=y;internal=n;hyperdrive=y;hex32=y;ip240=y"],
-    ["secretlabel.hdrv.cloudflare.internal", "10.0.0.1", "labels=4+;local=n;internal=y;hyperdrive=n;hex32=n;ip240=n"],
-    ["h-7f3a", undefined, "labels=1;local=n;internal=n;hyperdrive=n;hex32=n;ip240=n"],
-    ["", undefined, "labels=0;local=n;internal=n;hyperdrive=n;hex32=n;ip240=n"],
-  ]) {
-    const form = hostForm({ host, ip });
-    assert.match(form, FORM);
-    assert.equal(form, expected, host);
-    // (the token names themselves aside: "local", "internal", "hyperdrive")
-    for (const label of host.split(".").filter((l) => l.length > 2 && !["local", "internal", "hyperdrive"].includes(l))) assert.ok(!form.includes(label), label);
-  }
-  assert.match(hostForm(null), FORM);
 });

@@ -6,8 +6,7 @@
 
 // sqlstate: PostgreSQL's five-character error code (e.g. 42501), no data
 // userShape / hostShape: closed categories (config.js SHAPES), never values
-// hostForm: closed tokens (config.js hostForm), never the host's name
-const ALLOWED = new Set(["requestId", "route", "method", "status", "ms", "code", "feature", "sqlstate", "userShape", "hostShape", "hostForm"]);
+const ALLOWED = new Set(["requestId", "route", "method", "status", "ms", "code", "feature", "sqlstate", "userShape", "hostShape"]);
 
 // /api/... paths are ours; anything else in them (ids, typos, probes) is
 // reduced to a safe shape before it is logged

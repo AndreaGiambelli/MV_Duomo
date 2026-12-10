@@ -549,18 +549,3 @@ test("binding_shape: logged on staging and on an invalid configuration, not on a
   assert.equal(shapes().length, 1);
   assert.match(shapes()[0], /"userShape":"platform_role"/);
 });
-
-test("binding_shape with a host of no known form: hostForm in closed tokens, the host's name never logged", async (t) => {
-  const lines = [];
-  t.mock.method(console, "log", (l) => lines.push(l));
-  t.mock.method(console, "error", (l) => lines.push(l));
-  const proxy = hyperdriveBinding({ connectionString: "postgresql://a1b2c3d4e5f6:dev-proxy-PROXYVALUE@qzx7.hdrvnew.example:5432/postgres", host: "qzx7.hdrvnew.example", ip: "240.1.2.3", user: "a1b2c3d4e5f6", password: "dev-proxy-PROXYVALUE", database: "postgres" });
-  const db = fakeDb({ marker: "staging", enabled: false });
-  const r = await api("/api/participation/poll", { env: { ...STAGING, HYPERDRIVE_PARTICIPATION: proxy }, url: ALIAS, db });
-  assert.equal(r.status, 503);
-  assert.equal(db.calls.length, 1, "valid: the database was asked, and refused (suspended)");
-  const shape = JSON.parse(lines.find((l) => l.includes('"event":"binding_shape"')));
-  assert.equal(shape.hostShape, "other");
-  assert.equal(shape.hostForm, "labels=3;local=n;internal=n;hyperdrive=n;hex32=n;ip240=y");
-  for (const value of ["qzx7", "hdrvnew", "240.1.2.3", "a1b2c3d4e5f6", "PROXYVALUE", "postgresql"]) assert.ok(!lines.join("\n").includes(value), value);
-});
