@@ -13,7 +13,7 @@
 // Static pages are not affected: Pages runs functions only for /api/*.
 
 import { ApiError, API_HEADERS, checkOrigin, errorResponse } from "../../backend/shared/http.js";
-import { loadConfig, problemCodes, bindingShape, MODULE_DATABASE } from "../../backend/shared/config.js";
+import { loadConfig, problemCodes, bindingShape, hostForm, MODULE_DATABASE } from "../../backend/shared/config.js";
 import { log, routeLabel } from "../../backend/shared/log.js";
 
 export async function onRequest(context) {
@@ -37,7 +37,10 @@ export async function onRequest(context) {
       for (const [feature, { binding }] of Object.entries(MODULE_DATABASE)) {
         if (context.env[binding] === undefined || context.env[binding] === null) continue;
         const shape = bindingShape(context.env[binding], feature);
-        log("info", "binding_shape", { requestId, feature, userShape: shape.user, hostShape: shape.host });
+        const fields = { requestId, feature, userShape: shape.user, hostShape: shape.host };
+        // temporary: the structure of a host that fits no category (closed tokens, never the name)
+        if (shape.host === "other") fields.hostForm = hostForm(context.env[binding]);
+        log("info", "binding_shape", fields);
       }
     }
     context.data.config = config;

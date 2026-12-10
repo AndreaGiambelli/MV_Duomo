@@ -11,9 +11,10 @@ import { onRequest as middleware } from "../../functions/api/_middleware.js";
 import { handleAnalytics, fold, MAX_EVENTS } from "../../backend/modules/research-analytics/routes.js";
 import { EVENTS, OPTIONAL, TAXONOMY_VERSION, cleanEvent } from "../../backend/modules/research-analytics/taxonomy.js";
 import { referrerLabel, utmValue, REFERRER_LABELS } from "../../backend/modules/research-analytics/sources.js";
+import { hyperdriveBinding } from "./helpers.js";
 
 const HOST = "a24f1290166c052848e2e0f8fb7f5746.hyperdrive.local";
-const BINDING = { connectionString: `postgresql://mv_research_analytics_backend:dev-pw@${HOST}:5432/postgres`, host: HOST, user: "mv_research_analytics_backend", database: "postgres" };
+const BINDING = hyperdriveBinding({ connectionString: `postgresql://mv_research_analytics_backend:dev-pw@${HOST}:5432/postgres`, host: HOST, user: "mv_research_analytics_backend", database: "postgres" });
 const PAGE_FILE = new URL("../../js/analytics.js", import.meta.url);
 
 // the page's js/analytics.js, run as a published page (mode off: nothing listens)

@@ -26,3 +26,18 @@ export async function callApi(path, { method = "GET", headers = {}, body, env = 
   }
   return { response, status: response.status, headers: response.headers, text, json };
 }
+
+// A Hyperdrive binding as the runtime hands it to a Function: the fields of
+// the official interface and a connect() method (on the prototype in
+// workerd; own here, so that { ...binding } keeps it). The method is never
+// called by the code under test: the database is a stand-in.
+export function hyperdriveBinding(fields) {
+  return {
+    password: "dev-pw",
+    port: 5432,
+    connect() {
+      throw new Error("test: no socket");
+    },
+    ...fields,
+  };
+}

@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loadConfig, featureEnabled, FEATURES, MODULE_DATABASE, CONFIG_CODES, bindingShape, SHAPES } from "../../backend/shared/config.js";
+import { loadConfig, featureEnabled, FEATURES, MODULE_DATABASE, CONFIG_CODES, bindingShape, hostForm, SHAPES } from "../../backend/shared/config.js";
 
-// a Hyperdrive binding as the runtime hands it to the Function (locally and
-// remotely alike: <32 hex>.hyperdrive.local:5432)
+// a Hyperdrive binding as the runtime hands it to the Function: the fields
+// of the official interface and connect(). Locally the host is
+// <32 hex>.hyperdrive.local (verified); remotely its form is not documented
+// and changed in December 2026.
 const HD_HOST = "a24f1290166c052848e2e0f8fb7f5746.hyperdrive.local";
 const binding = (module, { host = HD_HOST, user = MODULE_DATABASE[module].role } = {}) => ({
   connectionString: `postgresql://${user}:dev-password-never-real@${host}:5432/postgres?sslmode=disable`,
@@ -12,6 +14,9 @@ const binding = (module, { host = HD_HOST, user = MODULE_DATABASE[module].role }
   user,
   password: "dev-password-never-real",
   database: "postgres",
+  connect() {
+    throw new Error("test: no socket");
+  },
 });
 const allBindings = (opts) =>
   Object.fromEntries(Object.entries(MODULE_DATABASE).map(([module, { binding: name }]) => [name, binding(module, opts)]));
@@ -46,23 +51,52 @@ test("development, staging and production: each feature with its own Hyperdrive 
   }
 });
 
-test("only a real Hyperdrive binding: not a plain connection object or a direct host", () => {
-  const refused = ["127.0.0.1", "localhost", "db.abcdefghijklmnopqrst.supabase.co", "aws-0-eu-central-1.pooler.supabase.com", "A24F1290166C052848E2E0F8FB7F5746.hyperdrive.local", "a24f1290166c052848e2e0f8fb7f5746.hyperdrive.local.evil.example", "hyperdrive.local", ".hyperdrive.local"];
-  // development: Wrangler's exact local form; staging and production: any
-  // Hyperdrive endpoint (the remote form beyond the suffix is not documented)
-  for (const [env, extra, host] of [
-    ...refused.map((h) => ["development", {}, h]),
-    ["development", {}, "x.hyperdrive.local"],
-    ...refused.map((h) => ["production", {}, h]),
-    ...refused.map((h) => ["staging", STAGING_HOST, h]),
-  ]) {
-    const c = loadConfig({ MV_ENV: env, MV_FEATURES: "participation", HYPERDRIVE_PARTICIPATION: binding("participation", { host }), ...extra }, { host: STAGING_HOST.MV_STAGING_HOST });
-    assert.ok(c.problems.includes("participation_binding_not_hyperdrive"), `${env} ${host}`);
+test("development: only Wrangler's exact local binding (the real values: role and <32 hex>.hyperdrive.local)", () => {
+  const refused = ["127.0.0.1", "localhost", "db.abcdefghijklmnopqrst.supabase.co", "aws-0-eu-central-1.pooler.supabase.com", "A24F1290166C052848E2E0F8FB7F5746.hyperdrive.local", "a24f1290166c052848e2e0f8fb7f5746.hyperdrive.local.evil.example", "hyperdrive.local", ".hyperdrive.local", "x.hyperdrive.local"];
+  for (const host of refused) {
+    const c = loadConfig({ MV_ENV: "development", MV_FEATURES: "participation", HYPERDRIVE_PARTICIPATION: binding("participation", { host }) });
+    assert.ok(c.problems.includes("participation_binding_not_hyperdrive"), host);
     assert.ok(allOff(c), host);
   }
-  for (const host of ["x.hyperdrive.local", "0123abcd-ef.hyperdrive.local", HD_HOST]) {
-    const c = loadConfig({ MV_ENV: "production", MV_FEATURES: "participation", HYPERDRIVE_PARTICIPATION: binding("participation", { host }) });
-    assert.equal(c.valid, true, host);
+  assert.equal(loadConfig({ MV_ENV: "development", MV_FEATURES: "participation", HYPERDRIVE_PARTICIPATION: binding("participation") }).valid, true);
+});
+
+test("staging and production: a Hyperdrive binding by its interface (connect() and its fields), whatever the host's name", () => {
+  const cfg = (env, b) =>
+    loadConfig({ MV_ENV: env, MV_FEATURES: "participation", HYPERDRIVE_PARTICIPATION: b, ...(env === "staging" ? STAGING_HOST : {}) }, { host: STAGING_HOST.MV_STAGING_HOST });
+  for (const env of ["staging", "production"]) {
+    // the name is not documented: the form seen until December 2026, and others
+    for (const host of [HD_HOST, "0123abcd-ef.hyperdrive.local", "a1b2c3d4e5f60718.hdrv-internal.example", "h-7f3a"]) {
+      assert.equal(cfg(env, binding("participation", { host, user: "opaque-proxy-user" })).valid, true, `${env} ${host}`);
+    }
+    // a plain object from the configuration (no function possible), or incomplete
+    const plain = JSON.parse(JSON.stringify(binding("participation", { user: "opaque-proxy-user" })));
+    const without = (key) => {
+      const b = binding("participation", { user: "opaque-proxy-user" });
+      delete b[key];
+      return b;
+    };
+    for (const [what, b] of [
+      ["plain object, no connect()", plain],
+      ["connect not a function", { ...binding("participation"), connect: "x" }],
+      ["empty host", binding("participation", { host: "" })],
+      ["no password", without("password")],
+      ["empty password", { ...binding("participation"), password: "" }],
+      ["no port", without("port")],
+      ["port as text", { ...binding("participation"), port: "5432" }],
+      ["empty connection string", { ...binding("participation"), connectionString: "" }],
+      ["direct Supabase host", binding("participation", { host: "db.abcdefghijklmnopqrst.supabase.co" })],
+      ["Supabase pooler host", binding("participation", { host: "aws-0-eu-central-1.pooler.supabase.com" })],
+      ["localhost", binding("participation", { host: "localhost" })],
+    ]) {
+      const c = cfg(env, b);
+      assert.ok(c.problems.includes("participation_binding_not_hyperdrive") || c.problems.includes("participation_binding_invalid"), `${env}: ${what}`);
+      assert.ok(allOff(c), what);
+    }
+    // a recognisable wrong role is still refused, whatever the binding
+    for (const user of ["postgres", "mv_contributions_backend", "mv_participation_owner"]) {
+      assert.ok(cfg(env, binding("participation", { user })).problems.includes("participation_binding_wrong_role"), `${env} ${user}`);
+    }
   }
 });
 
@@ -212,4 +246,21 @@ test("every code loadConfig reports is in CONFIG_CODES", () => {
   for (const env of cases) for (const code of loadConfig(env, { host: "x.example" }).problems) seen.add(code);
   for (const code of seen) assert.ok(CONFIG_CODES.includes(code), code);
   assert.ok(seen.size >= 12);
+});
+
+test("hostForm (temporary diagnostics): closed tokens only, never a label of the host", () => {
+  const FORM = /^labels=(0|1|2|3|4\+);local=[yn];internal=[yn];hyperdrive=[yn];hex32=[yn];ip240=[yn]$/;
+  for (const [host, ip, expected] of [
+    [HD_HOST, "240.0.0.7", "labels=3;local=y;internal=n;hyperdrive=y;hex32=y;ip240=y"],
+    ["secretlabel.hdrv.cloudflare.internal", "10.0.0.1", "labels=4+;local=n;internal=y;hyperdrive=n;hex32=n;ip240=n"],
+    ["h-7f3a", undefined, "labels=1;local=n;internal=n;hyperdrive=n;hex32=n;ip240=n"],
+    ["", undefined, "labels=0;local=n;internal=n;hyperdrive=n;hex32=n;ip240=n"],
+  ]) {
+    const form = hostForm({ host, ip });
+    assert.match(form, FORM);
+    assert.equal(form, expected, host);
+    // (the token names themselves aside: "local", "internal", "hyperdrive")
+    for (const label of host.split(".").filter((l) => l.length > 2 && !["local", "internal", "hyperdrive"].includes(l))) assert.ok(!form.includes(label), label);
+  }
+  assert.match(hostForm(null), FORM);
 });

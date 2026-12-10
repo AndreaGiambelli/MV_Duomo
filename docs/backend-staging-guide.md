@@ -652,9 +652,12 @@ remoto: la forma dell'host del binding e tutto ciò che riguarda il proxy.
      (ruolo esatto del modulo, host `<32 hex>.hyperdrive.local`);
    - staging e production: un utente opaco è accettato. È rifiutato solo un ruolo
      riconoscibile come sbagliato: un altro `mv_*`, un owner, un ruolo di piattaforma
-     come `postgres`, `service_role` o `anon`. L'host deve essere comunque un endpoint
-     Hyperdrive (`*.hyperdrive.local`), così un oggetto che punta direttamente a un
-     database resta rifiutato;
+     come `postgres`, `service_role` o `anon`. Il binding deve avere l'interfaccia
+     ufficiale di Hyperdrive (`connect()` e i campi): un oggetto della configurazione
+     non può contenere funzioni, quindi resta rifiutato. Un host riconoscibile come
+     database diretto (Supabase, `localhost`) è rifiutato. **Dal 10 dicembre** il nome
+     dell'host non è più una condizione: il suffisso `*.hyperdrive.local`, richiesto
+     fino ad allora, è cambiato ([backend-lessons.md](backend-lessons.md) § 3);
    - diagnostica di forma `binding_shape`, a categorie chiuse (`userShape`: `module_role`,
      `module_role_pooler`, `other_module_role`, `platform_role`, `empty`, `opaque`;
      `hostShape`: `hyperdrive_local_32hex`, `hyperdrive_local_other`, `supabase_direct`,
@@ -750,10 +753,10 @@ aperti solo per la durata del test. Una GET per URL, nessuna scrittura.
 **Non verificato in questo test:** `pg_stat_activity` / `pg_stat_ssl` durante le
 richieste (facoltativo; § 13.4 lo ripete con il sondaggio attivo).
 
-**Possibile irrigidimento, da decidere:** visto che l'host remoto ha la stessa forma del
-locale, il controllo in staging e production potrebbe tornare a `<32 hex>.hyperdrive.local`
-invece di `*.hyperdrive.local`. È una piccola modifica del codice, non necessaria per la
-fase 2.
+**Possibile irrigidimento (4 dicembre), superato:** l'idea era richiedere in remoto
+proprio la forma `<32 hex>.hyperdrive.local`. Il 10 dicembre la forma remota è cambiata,
+senza annuncio. Il controllo usa ora l'interfaccia ufficiale del binding, non il nome
+([backend-lessons.md](backend-lessons.md) § 3).
 
 ### 12.9 Limiti effettivi delle difese
 

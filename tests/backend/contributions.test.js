@@ -11,9 +11,10 @@ import { onRequest as middleware } from "../../functions/api/_middleware.js";
 import { handleContributions, MAX_FILE_BYTES, objectKey } from "../../backend/modules/contributions/routes.js";
 import { detectFormat } from "../../backend/modules/contributions/format.js";
 import { loadConfig } from "../../backend/shared/config.js";
+import { hyperdriveBinding } from "./helpers.js";
 
 const HOST = "a24f1290166c052848e2e0f8fb7f5746.hyperdrive.local";
-const BINDING = { connectionString: `postgresql://mv_contributions_backend:dev-pw@${HOST}:5432/postgres`, host: HOST, user: "mv_contributions_backend", database: "postgres" };
+const BINDING = hyperdriveBinding({ connectionString: `postgresql://mv_contributions_backend:dev-pw@${HOST}:5432/postgres`, host: HOST, user: "mv_contributions_backend", database: "postgres" });
 
 // ------------------------------------------------------------ fixtures
 const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, ...randomBytes(200)]);

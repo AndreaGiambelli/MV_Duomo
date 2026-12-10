@@ -43,9 +43,17 @@
 //                  <32 hex>.hyperdrive.local host;
 //   staging, production -- the user is Hyperdrive's own (the first remote
 //                  test found one that is not the module's role): only a
-//                  recognisable OTHER role is refused; the host must be a
-//                  Hyperdrive one (*.hyperdrive.local), so that a plain
-//                  object pointing at a database is still refused.
+//                  recognisable OTHER role is refused. The binding must be
+//                  a Hyperdrive binding as its official interface defines
+//                  it: a connect() method and its fields (a plain object
+//                  from the configuration, which can't hold a function, is
+//                  refused). The host's NAME is not checked: Cloudflare
+//                  documents it only as "a randomly generated hostname"; the
+//                  *.hyperdrive.local form observed until 6 December 2026
+//                  changed by 10 December (docs/backend-lessons.md § 3).
+//                  A host recognisable as a direct database (Supabase,
+//                  localhost) is still refused. This is a configuration
+//                  check, not proof of identity.
 // The identity of the login is checked by PostgreSQL itself, in every
 // application function (session_user, migration
 // 20261204150000_participation_identity): the authoritative check.
@@ -102,10 +110,11 @@ export const DATABASE_POLICY = Object.freeze({ development: "hyperdrive", previe
 
 // settings of the previous Data API adapter: refused if still around
 const LEGACY = ["SUPABASE_URL", "SUPABASE_KEY"];
-// the host Wrangler hands to the Worker locally (verified)
+// the host Wrangler hands to the Worker locally (verified, Wrangler 4.170):
+// required in development only, where the binding's values are the real ones
 const HYPERDRIVE_HOST = /^[0-9a-f]{32}\.hyperdrive\.local$/;
-// any Hyperdrive endpoint: what staging and production require (the remote
-// form beyond the suffix is not documented; bindingShape() reports it)
+// the names Hyperdrive hosts had remotely until December 2026: a log
+// category only (bindingShape), never a condition
 const HYPERDRIVE_ANY = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.hyperdrive\.local$/;
 // roles of the platform: never a module's binding
 const PLATFORM_ROLES = /^(postgres|supabase_[a-z_]+|authenticator|anon|authenticated|service_role|pgbouncer|dashboard_user)(\.[a-z]{20})?$/;
@@ -150,6 +159,23 @@ export function bindingShape(binding, module) {
   return { user: userShape, host: hostShape };
 }
 
+// Diagnostics, for a host that fits no category above ("other"): its
+// structure in closed tokens, never its name. Temporary (staging test of
+// December 2026): to be removed once the remote form is known.
+export function hostForm(binding) {
+  const host = binding && typeof binding.host === "string" ? binding.host.toLowerCase() : "";
+  const labels = host ? host.split(".") : [];
+  const yes = (v) => (v ? "y" : "n");
+  return [
+    `labels=${labels.length >= 4 ? "4+" : labels.length}`,
+    `local=${yes(/\.local$/.test(host))}`,
+    `internal=${yes(/\.internal$/.test(host))}`,
+    `hyperdrive=${yes(host.includes("hyperdrive"))}`,
+    `hex32=${yes(/^[0-9a-f]{32}$/.test(labels[0] || ""))}`,
+    `ip240=${yes(binding && typeof binding.ip === "string" && /^(24[0-9]|25[0-5])\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(binding.ip))}`,
+  ].join(";");
+}
+
 // The user a binding connects as: the module's role, or, through Supabase's
 // session pooler (Supavisor), "<role>.<project ref>" (20 lowercase letters)
 export function bindingRole(user) {
@@ -165,6 +191,21 @@ function isBinding(b) {
     typeof b.host === "string" &&
     typeof b.user === "string" &&
     typeof b.database === "string"
+  );
+}
+
+// a Hyperdrive binding as the runtime gives it (official interface: a
+// connect() method, the connection fields): what staging and production
+// require. Verified on workerd locally: connect() is on the prototype.
+function isHyperdriveBinding(b) {
+  return (
+    typeof b.connect === "function" &&
+    b.connectionString.length > 0 &&
+    b.host.length > 0 &&
+    b.user.length > 0 &&
+    typeof b.password === "string" &&
+    b.password.length > 0 &&
+    Number.isInteger(b.port)
   );
 }
 
@@ -222,7 +263,10 @@ export function loadConfig(env = {}, { host } = {}) {
       problems.push(`${feature}_binding_wrong_role`);
       continue;
     }
-    if (!(local ? HYPERDRIVE_HOST : HYPERDRIVE_ANY).test(binding.host)) {
+    // remotely: the interface, and never a host recognisable as a direct
+    // database (no fallback to a direct connection); any other name passes
+    const direct = ["supabase_direct", "supabase_pooler", "localhost"].includes(shape.host);
+    if (local ? !HYPERDRIVE_HOST.test(binding.host) : !isHyperdriveBinding(binding) || direct) {
       problems.push(`${feature}_binding_not_hyperdrive`);
       continue;
     }

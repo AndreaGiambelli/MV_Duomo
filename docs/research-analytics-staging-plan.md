@@ -6,7 +6,7 @@
 |---|---|
 | R1–R4 | **fatti** (utente): 10 migration applicate, nessuna in sospeso; i tre moduli `staging (disabled)`; password di `mv_research_analytics_backend` impostata; Hyperdrive `mv-staging-research-analytics`, id `0cad4c495af343ce9df16363b6e67a62` (verify-full con `mv-supabase-staging-ca`, caching off, limite d'origine 5) |
 | § 2 configurazione | commit di `[env.preview]` in `wrangler.toml`: terzo binding, `MV_FEATURES` con `research_analytics`, `MV_ANALYTICS_MODE = "server"`; `[env.production]` invariato |
-| § 3.1 connettività a interruttore spento | da fare |
+| § 3.1 connettività a interruttore spento | **non superata** il 10 dicembre (deployment `21a91d26`): `config_invalid` con `*_binding_not_hyperdrive` per tutti e tre i moduli, `hostShape: other`, nessuna query. Causa: il formato non documentato dell'host Hyperdrive è cambiato (non più `*.hyperdrive.local`); il nostro codice era invariato. Correzione locale: il controllo usa l'interfaccia ufficiale del binding (`connect()` e i campi), con la diagnostica temporanea `hostForm`. Da ripetere dopo il push |
 
 7 dicembre 2026, aggiornato alla **tassonomia 1.1** (23 eventi, `contrib_file`). Riusa le
 procedure già collaudate con Participation e Contributions:

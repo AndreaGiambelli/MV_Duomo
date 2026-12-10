@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { callApi } from "./helpers.js";
+import { callApi, hyperdriveBinding } from "./helpers.js";
 
 const SECURITY = {
   "cache-control": "no-store",
@@ -21,7 +21,7 @@ test("GET /api/health: ok, and nothing else", async () => {
 
 test("/api/health says the same whatever the configuration", async () => {
   const host = "a24f1290166c052848e2e0f8fb7f5746.hyperdrive.local";
-  const binding = { connectionString: `postgresql://mv_participation_backend:dev-pw@${host}:5432/postgres`, host, user: "mv_participation_backend", database: "postgres" };
+  const binding = hyperdriveBinding({ connectionString: `postgresql://mv_participation_backend:dev-pw@${host}:5432/postgres`, host, user: "mv_participation_backend", database: "postgres" });
   const configured = await callApi("/api/health", { env: { MV_ENV: "development", MV_FEATURES: "participation", HYPERDRIVE_PARTICIPATION: binding } });
   const broken = await callApi("/api/health", { env: { MV_ENV: "nonsense", HYPERDRIVE_PARTICIPATION: { ...binding, user: "postgres" } } });
   const empty = await callApi("/api/health");

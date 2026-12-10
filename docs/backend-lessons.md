@@ -17,9 +17,11 @@ Cloudflare non descrive questi campi.
 
 - Le proprietà del binding non sono identità. Nel Worker si verificano in modo stretto
   solo in development, dove sono reali; in staging e produzione si rifiutano solo valori
-  riconoscibili come sbagliati (un altro `mv_*`, un owner, un ruolo di piattaforma) e un
-  host che non è `*.hyperdrive.local`. Non si dipende dalla forma a 32 esadecimali
-  osservata.
+  riconoscibili come sbagliati (un altro `mv_*`, un owner, un ruolo di piattaforma, un
+  host Supabase diretto o `localhost`) e si richiede un binding con l'interfaccia
+  ufficiale (`connect()` e i campi). Non si dipende dalla forma dell'host: anche il
+  suffisso `*.hyperdrive.local`, richiesto fino al 10 dicembre, è cambiato
+  (§ 3, «Nessun dettaglio non garantito dal provider»).
 - Ogni entry point applicativo del modulo, `ping` compreso, controlla **per primo**
   `session_user = '<ruolo backend del modulo>'`:
   - il ruolo è scritto nel codice SQL, mai passato dal chiamante;
@@ -95,6 +97,38 @@ primo PDF. Regola:
   (`pageerror`), non solo per un esito sbagliato.
 
 Test aggiunto: B10.
+
+### Nessun dettaglio non garantito dal provider come invariante di sicurezza
+
+Collaudo di Research Analytics, 10 dicembre: tutti e tre i binding Hyperdrive sono stati
+rifiutati con `binding_not_hyperdrive`, prima di raggiungere il database (`ms: 0`).
+
+- Il controllo dello staging richiedeva un host `*.hyperdrive.local`. Era la forma
+  **osservata** fino al 6 dicembre (`<32 hex>.hyperdrive.local`).
+- Cloudflare la descrive soltanto come «a randomly generated hostname», e tra il 6 e il
+  10 dicembre è cambiata.
+- Il nostro codice era identico a quello del deployment che funzionava; il changelog non
+  annunciava nulla.
+
+**Regole.**
+
+- Un controllo di sicurezza si appoggia solo su ciò che il provider **documenta**:
+  l'interfaccia ufficiale (qui: il metodo `connect()` e i campi del binding), non la
+  forma dei valori generati (nomi di host, utenti, lunghezze).
+- Un dettaglio osservato ma non documentato serve solo come **categoria nei log**, mai
+  come condizione per accettare o rifiutare.
+- Un valore **riconoscibile come sbagliato** si rifiuta comunque: un ruolo di un altro
+  modulo, un host Supabase diretto, `localhost`. È un elenco di casi noti, non una
+  forma richiesta.
+- Il controllo nel Worker resta un controllo di configurazione, non una prova
+  d'identità. Quello autorevole resta nel database: `session_user`, marcatore, privilegi,
+  interruttore.
+- Quando un controllo rifiuta un valore sconosciuto, la diagnostica descrive la sua
+  **struttura** a categorie chiuse (`hostForm`), mai il valore.
+
+Riferimenti: `backend/shared/config.js` (`isHyperdriveBinding`, `hostForm`), test in
+`tests/backend/config.test.js`. Verifica sul runtime locale vero (workerd, Wrangler
+4.170): il binding ha `connect()` sul prototipo e il campo `ip` in 240.0.0.0/4.
 
 ## 4. Isolamento dello staging
 
