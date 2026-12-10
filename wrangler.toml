@@ -94,15 +94,25 @@ id = "efc349d680624a40a7ea451c03789e20"
 binding = "HYPERDRIVE_CONTRIBUTIONS"
 id = "6be44a48638c41ed865f11bd4f5a6ebb"
 
+# Research Analytics on staging: its own Hyperdrive
+# (mv-staging-research-analytics, verify-full, caching off, origin limit 5
+# under the role's 6). Off until its switch in the database is turned on.
+[[env.preview.hyperdrive]]
+binding = "HYPERDRIVE_RESEARCH_ANALYTICS"
+id = "0cad4c495af343ce9df16363b6e67a62"
+
 [[env.preview.kv_namespaces]]
 binding = "CONTRIBUTIONS_FILES"
 id = "abaa2388e2b3481b848d4a6e06484e28"
 
 [env.preview.vars]
 MV_ENV = "staging"
-MV_FEATURES = "participation,contributions"
+MV_FEATURES = "participation,contributions,research_analytics"
 MV_STAGING_HOST = "duomo-2026.mv-duomo.pages.dev"
 MV_POLL_MODE = "live"
+# read by the build (scripts/build.py): the page sends its analytics events
+# (daily counters only, docs/research-analytics.md); refused outside duomo-2026
+MV_ANALYTICS_MODE = "server"
 
 # Production: no binding until the remote Hyperdrive configurations exist
 # and are approved (docs/backend-hyperdrive-setup.md); then their ids go

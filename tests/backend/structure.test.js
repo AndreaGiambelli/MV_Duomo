@@ -110,26 +110,28 @@ test("the static build contains no backend file and still passes its checks", ()
   }
 });
 
-test("wrangler.toml: one date, nodejs_compat; Preview = staging (Participation only), Production without database", () => {
+test("wrangler.toml: one date, nodejs_compat; Preview = staging (the three modules), Production without database", () => {
   const toml = readFileSync(join(ROOT, "wrangler.toml"), "utf8");
   const code = toml.replace(/#[^\n]*/g, "");
   assert.match(code, /^compatibility_date = "2026-12-01"$/m);
   assert.match(code, /^pages_build_output_dir = "dist"$/m);
   assert.match(code, /^compatibility_flags = \["nodejs_compat"\]$/m);
-  // Preview = staging: Participation's and Contributions' Hyperdrive, Contributions' KV
-  // namespace, nothing of Research Analytics, no local connection string
+  // Preview = staging: the three modules' Hyperdrive, Contributions' KV
+  // namespace, no local connection string
   const preview = code.slice(code.indexOf("[env.preview]"), code.indexOf("[env.production]"));
-  assert.equal((preview.match(/\[\[env\.preview\.hyperdrive\]\]/g) || []).length, 2);
+  assert.equal((preview.match(/\[\[env\.preview\.hyperdrive\]\]/g) || []).length, 3);
   assert.match(preview, /\[\[env\.preview\.hyperdrive\]\]\s*\nbinding = "HYPERDRIVE_PARTICIPATION"\s*\nid = "efc349d680624a40a7ea451c03789e20"/);
   assert.match(preview, /\[\[env\.preview\.hyperdrive\]\]\s*\nbinding = "HYPERDRIVE_CONTRIBUTIONS"\s*\nid = "6be44a48638c41ed865f11bd4f5a6ebb"/);
+  assert.match(preview, /\[\[env\.preview\.hyperdrive\]\]\s*\nbinding = "HYPERDRIVE_RESEARCH_ANALYTICS"\s*\nid = "0cad4c495af343ce9df16363b6e67a62"/);
   assert.equal((preview.match(/\[\[env\.preview\.kv_namespaces\]\]/g) || []).length, 1);
   assert.match(preview, /\[\[env\.preview\.kv_namespaces\]\]\s*\nbinding = "CONTRIBUTIONS_FILES"\s*\nid = "abaa2388e2b3481b848d4a6e06484e28"/);
-  assert.ok(!/localConnectionString|HYPERDRIVE_RESEARCH_ANALYTICS|r2_buckets/.test(preview));
+  assert.ok(!/localConnectionString|r2_buckets/.test(preview));
   // the staging ids appear only in Preview
-  for (const id of ["efc349d680624a40a7ea451c03789e20", "6be44a48638c41ed865f11bd4f5a6ebb", "abaa2388e2b3481b848d4a6e06484e28"]) assert.equal(code.split(id).length - 1, 1, id);
-  assert.match(preview, /\[env\.preview\.vars\]\s*\nMV_ENV = "staging"\s*\nMV_FEATURES = "participation,contributions"\s*\nMV_STAGING_HOST = "duomo-2026\.mv-duomo\.pages\.dev"\s*\nMV_POLL_MODE = "live"\s*$/);
+  for (const id of ["efc349d680624a40a7ea451c03789e20", "6be44a48638c41ed865f11bd4f5a6ebb", "0cad4c495af343ce9df16363b6e67a62", "abaa2388e2b3481b848d4a6e06484e28"]) assert.equal(code.split(id).length - 1, 1, id);
+  assert.match(preview, /\[env\.preview\.vars\]\s*\nMV_ENV = "staging"\s*\nMV_FEATURES = "participation,contributions,research_analytics"\s*\nMV_STAGING_HOST = "duomo-2026\.mv-duomo\.pages\.dev"\s*\nMV_POLL_MODE = "live"\s*\nMV_ANALYTICS_MODE = "server"\s*$/);
   // the live page: only in Preview (staging), never at the top level or in Production
   assert.equal((code.match(/MV_POLL_MODE/g) || []).length, 1);
+  assert.equal((code.match(/MV_ANALYTICS_MODE/g) || []).length, 1);
   // Production: no binding, no feature, its own MV_ENV
   const production = code.slice(code.indexOf("[env.production]"));
   assert.match(production, /^\[env\.production\]\s*\nhyperdrive = \[\]\s*\nkv_namespaces = \[\]/);
