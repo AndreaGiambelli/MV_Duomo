@@ -53,6 +53,12 @@ after(async () => {
   if (status) sql(`delete from participation.polls where id = '${POLL}';`, { allowError: true });
   if (demoSite) rmSync(demoSite, { recursive: true, force: true });
   cleanup();
+  // dist/ back as committed (default modes), whatever happened above: a live
+  // dist/ left behind would fail render/check-modes.mjs
+  if (status) {
+    const restored = spawnSync("python3", ["scripts/build.py"], { cwd: ROOT, encoding: "utf8", env: { ...process.env, MV_POLL_MODE: "", MV_ANALYTICS_MODE: "" } });
+    assert.equal(restored.status, 0, restored.stderr);
+  }
 });
 
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 };
