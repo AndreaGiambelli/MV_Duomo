@@ -67,3 +67,29 @@ Non significa tracciare automaticamente ogni nuova interazione. Ogni nuovo dato 
 rispondere a una domanda concreta di ricerca o di valutazione dell'esperienza; se la
 domanda non c'è, il dato non si raccoglie. Spesso la risposta corretta è «nessun nuovo
 evento»: va detto esplicitamente, insieme all'esito della verifica dei punti 1 e 2.
+
+### Che cosa guardare nei cambi d'interfaccia (esperienza immersiva mobile compresa)
+
+Ciò che il collaudo in staging dell'11 dicembre 2026 ha confermato, e che un cambio di
+interfaccia può alterare senza errori visibili:
+- **Sezioni.** `section_view` e `section_time` dipendono dagli elementi
+  `data-analytics-section` e dalla loro posizione nella finestra. Una vista che
+  sostituisce lo scorrimento, per esempio a schermo intero o guidata dal giroscopio, deve
+  continuare a produrli oppure va decisa esplicitamente un'alternativa.
+- **Tempo attivo.** Si ferma dopo 60 secondi senza scroll, puntatore, tasti o tocchi. Il
+  movimento del telefono non è un gesto: un'esperienza guidata dall'orientamento
+  sottostimerebbe il tempo. Va valutato e proposto, non cambiato in silenzio.
+- **`device`** è una classe di larghezza letta al caricamento (`phone` sotto 720 px,
+  `tablet` sotto 1100 px), non il tipo di dispositivo. Ruotare il telefono non la cambia.
+- **Invii e visite.** Al massimo 2 invii per caricamento. Un nuovo caricamento è una
+  visita nuova: un'esperienza su pagina separata conta un'altra `page_view`, e anche un
+  ripristino della scheda da parte del browser.
+- **Provenienze.** Le classificazioni di referrer e UTM stanno solo in
+  `backend/modules/research-analytics/sources.js`. L'ampliamento per il lancio è B16
+  nella [checklist](docs/participation-prelaunch-checklist.md).
+
+**Verifica.** I test automatici (§ 7 di `docs/research-analytics.md`) non bastano per
+l'invio reale su telefono. Il browser integrato dell'app non nasconde davvero la pagina e
+ha una larghezza da `tablet`. Una modifica che tocca la navigazione su mobile va provata
+anche su un telefono reale, come nel § 3.4 del
+[piano di staging](docs/research-analytics-staging-plan.md).

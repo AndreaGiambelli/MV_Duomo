@@ -1,17 +1,15 @@
 # Backend — architettura
 
-Stato al 2 dicembre 2026: **adapter PostgreSQL via Hyperdrive, ruoli dedicati per modulo,
+Stato al 2 dicembre 2026, moduli e database aggiornati all'11 dicembre: **adapter PostgreSQL via Hyperdrive, ruoli dedicati per modulo,
 verificati in locale su Supabase reale e nel runtime Cloudflare.**
 
 - **Endpoint:** `/api/health`; `/api/participation/{poll,vote,results}` (spenti online:
   rispondono `disabled`). Contratto: [backend-poll-api.md](backend-poll-api.md).
-- **Moduli** (stato al 7 dicembre 2026):
-  - Participation e Contributions: collaudati in staging, spenti;
-  - Research Analytics V1: implementato in locale
-    ([research-analytics.md](research-analytics.md)), spento online, nessuna risorsa
-    remota.
-- **Database remoto:** nessuno collegato; nessuna migration remota; nessuna
-  configurazione Hyperdrive remota.
+- **Moduli** (stato all'11 dicembre 2026): Participation, Contributions e Research
+  Analytics V1 ([research-analytics.md](research-analytics.md)) collaudati in staging,
+  tutti e tre spenti.
+- **Database remoto:** solo staging (`mv-duomo-staging`), 10 migration, tre Hyperdrive
+  (uno per modulo); production non configurata.
 - **Autenticazione backend → database:** direzione E approvata (ruoli PostgreSQL dedicati,
   Hyperdrive, nessuno schema applicativo esposto dal Data API).
 - **Privacy:** requisito «banner-free by design»

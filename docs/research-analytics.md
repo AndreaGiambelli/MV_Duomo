@@ -1,7 +1,8 @@
 # Research Analytics V1
 
 Implementato in locale il 7 dicembre 2026; collaudato in staging il 10 e l'11 dicembre,
-poi dati di prova cancellati e modulo spento; non ancora in produzione.
+poi dati di prova cancellati e modulo spento ([piano](research-analytics-staging-plan.md)
+§ 7); non ancora in produzione.
 Proposta approvata: [research-analytics-proposal.md](research-analytics-proposal.md).
 Tassonomia degli eventi: [analytics.md](analytics.md). Privacy:
 [backend-privacy-by-design.md](backend-privacy-by-design.md), scheda «Research

@@ -90,7 +90,7 @@ l'informativa definitiva restano all'audit pre-lancio.
 
 Dettagli: [backend-poll-api.md](backend-poll-api.md), [backend-poll-proposal.md](backend-poll-proposal.md).
 
-### Research Analytics (V1, 7 dicembre 2026) — implementato in locale, spento online
+### Research Analytics (V1, 7 dicembre 2026) — collaudato in staging l'11 dicembre, spento
 
 Scheda tecnica, da validare all'audit. Disegno e operazioni:
 [research-analytics.md](research-analytics.md). Il testo legale non cambia

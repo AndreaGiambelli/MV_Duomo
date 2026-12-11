@@ -1,6 +1,11 @@
 # Research Analytics: piano di staging
 
-## Stato (11 dicembre 2026)
+## Stato (11 dicembre 2026): collaudo chiuso
+
+**Collaudo di Research Analytics in staging superato e chiuso l'11 dicembre 2026**
+(deployment `f7a81aa2`). Contatori di prova cancellati; tutti e tre i moduli spenti
+(`staging false`); limite di chiavi 3000. Riepilogo, limiti e punti aperti nel § 7.
+
 
 | Passo | Stato |
 |---|---|
@@ -337,3 +342,46 @@ database è separato dalla produzione e il marcatore lo garantisce.
 2. Il commit di configurazione (§ 2) in locale, poi il push.
 3. § 3.1, poi l'accensione (3.2) e §§ 3.3–3.8.
 4. Pulizia e `--disable`.
+
+## 7. Chiusura del collaudo (11 dicembre 2026)
+
+**Pulizia (§ 4), dettaglio:** transazione protetta dell'utente, con controlli su marcatore
+`staging` spento, 34 righe, 7 visite, `max_keys_per_day` 3000, `total_n` 79,
+`total_s` 205 e unico giorno 2026-12-11; poi cancellazione. Verifica finale:
+`staging false | staging false | staging false 3000 | 0`.
+
+**Verificato in staging:**
+- catena Worker → Hyperdrive → login del ruolo → marcatore (§ 3.1);
+- visita da desktop e da iPhone reale: al massimo 2 invii, nulla durante la lettura,
+  `sendBeacon` su iOS sia all'uscita dall'app sia alla chiusura della scheda;
+- nessun cookie né storage, nessuna richiesta verso altri domini;
+- eventi dei contributi della tassonomia 1.1 (`contrib_file`, bande `0`–`3`);
+- rifiuti 400/405/413/415 senza scritture; eventi non validi scartati; valori sconosciuti
+  ridotti a `other`, nessun valore arbitrario conservato;
+- corrispondenza esatta fra eventi validi e contatori; nessuna duplicazione;
+- limite di chiavi con `overflow`; le chiavi già viste continuano a contare;
+- kill switch con una pagina già aperta: 503 e contatori invariati;
+- consumi: 30 richieste e 19 query in sei ore di prove.
+
+**Limiti e verifiche non fatte:**
+- il browser integrato non nasconde davvero la pagina: un nascondimento è stato simulato
+  (§ 3.3); quello reale è stato provato sull'iPhone;
+- nel § 3.7 i Real-time logs non erano aperti: il codice `suspended` non è stato visto per
+  quei due invii;
+- `device` è una classe di larghezza: il browser integrato (722 px) è stato contato
+  `tablet`;
+- nessun test di carico; le quote sono state lette su una finestra di 6 ore;
+- un solo iPhone e un solo browser desktop; Android non provato.
+
+**Stato lasciato:**
+- tutti e tre i moduli `staging false`; `daily_counts` vuota; limite 3000;
+- configurazione Preview invariata: `MV_FEATURES` con `research_analytics`,
+  `MV_ANALYTICS_MODE = "server"`, tre binding Hyperdrive. Le pagine di staging inviano,
+  il database rifiuta (503) finché il modulo è spento;
+- production intatta.
+
+**Aperto per il lancio:**
+- B16: provenienze ampliate e proprietà facoltative non valide;
+- B15: protezione delle quote;
+- i requisiti trasversali della [checklist](participation-prelaunch-checklist.md).
+
