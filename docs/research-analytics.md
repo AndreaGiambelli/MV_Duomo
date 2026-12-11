@@ -1,6 +1,7 @@
 # Research Analytics V1
 
-Implementato in locale il 7 dicembre 2026; non ancora in staging né in produzione.
+Implementato in locale il 7 dicembre 2026; collaudato in staging il 10 e l'11 dicembre,
+poi dati di prova cancellati e modulo spento; non ancora in produzione.
 Proposta approvata: [research-analytics-proposal.md](research-analytics-proposal.md).
 Tassonomia degli eventi: [analytics.md](analytics.md). Privacy:
 [backend-privacy-by-design.md](backend-privacy-by-design.md), scheda «Research
@@ -76,6 +77,11 @@ research_analytics.export        vista per l'esportazione (solo owner)
     `visible_s` e `bucket` non si conservano.
 - **Referrer:** si conserva solo la categoria (`google`, `instagram`, `linkedin`,
   `wikipedia`, …), `none` senza referrer, `other` per il resto.
+  **`none` significa provenienza sconosciuta o assente, non necessariamente traffico
+  diretto.** Include un indirizzo digitato o un segnalibro, ma anche i link aperti da
+  app che non inviano referrer (WhatsApp, Telegram, molte app di posta, i browser
+  interni dei social), le pagine con politiche che lo tolgono e il passaggio da un'altra
+  pagina dello stesso host. Per distinguere quel traffico servono i link con UTM.
 - **UTM:** solo i valori elencati in `sources.js`, il resto è `other`. Per una nuova
   campagna si aggiunge il valore e si rilascia.
 - **Limite di chiavi per giorno:** quando il giorno ha già 3.000 righe, una chiave mai
@@ -202,6 +208,12 @@ Colonne: `day`, `taxonomy_version`, `event`, `key`, `count`, `active_seconds`.
     non viene registrato;
   - gli ultimi passi di una visita (tempo nelle ultime sezioni, completamenti) sono
     quindi leggermente sottostimati, più su mobile che su desktop.
+- **`device` è una classe di larghezza, non un tipo di dispositivo.** Si decide solo da
+  `innerWidth` al caricamento: `phone` sotto 720 px, `tablet` sotto 1100 px, altrimenti
+  `desktop`. Un computer con la finestra stretta o affiancata conta come `tablet` o
+  `phone`; un tablet in orizzontale come `desktop`. Nel collaudo di staging (§ 3.3 del
+  [piano](research-analytics-staging-plan.md)) il browser integrato, largo 722 px, è
+  stato contato `tablet`. Va letto come «visite da schermo stretto, medio, largo».
 - **Perdite, duplicazioni, falsificazioni:**
   - un lotto perso non si recupera;
   - un lotto ripetuto dalla rete conta due volte (raro);
