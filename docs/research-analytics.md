@@ -14,6 +14,14 @@ generico.
 
 **Principio:** ricchezza delle informazioni, povertà dell'infrastruttura.
 
+**Componente trasversale.** Research Analytics va considerata in ogni modifica
+funzionale, frontend o UX, su tutti i branch, compresi `lab-facciata` e la futura
+esperienza immersiva mobile: impatto sugli eventi esistenti, non regressione con i test,
+eventuali nuove domande di ricerca, estensioni della tassonomia proposte prima di
+implementarle, principi di privacy invariati, frontend, backend, test e documentazione
+allineati. Non vuol dire tracciare ogni nuova interazione: ogni dato risponde a una
+domanda concreta. La regola completa è nel [CLAUDE.md](../CLAUDE.md) del repository.
+
 ## 1. Come funziona
 
 ```
