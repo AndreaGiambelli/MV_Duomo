@@ -1,12 +1,10 @@
 # Operazioni amministrative manuali
 
-**Bozza dell'11 dicembre 2026, da provare in staging prima dell'uso.**
-- Le query SQL sono state eseguite sul database locale: tutte valide.
-- La cancellazione in tre tempi è stata provata su un contributo sintetico locale, senza
-  KV.
+**11 dicembre 2026: provate in staging**, su dati sintetici, tutte le procedure tranne
+gli orfani (§ 11.2). Esito e punti ancora aperti nel § 14.
+- Le query SQL sono state eseguite anche sul database locale: tutte valide.
 - I controlli d'ambiente fermano ogni scrittura con l'ambiente sbagliato o senza
-  marcatore.
-- Wrangler, KV e i CSV dell'editor si provano in staging.
+  marcatore (verificato in locale).
 
 Fino alla dashboard, che è rimandata a dopo il lancio
 ([admin-dashboard-proposal.md](admin-dashboard-proposal.md)), queste sono le procedure
@@ -20,8 +18,7 @@ Ogni procedura indica:
 - il risultato atteso;
 - le precauzioni, se modifica qualcosa.
 
-Le parti segnate **«da provare»** non sono ancora state eseguite davvero; si chiudono con
-la prova in staging.
+Le parti segnate **«da provare»** non sono ancora state verificate in un ambiente reale.
 
 ---
 
@@ -181,10 +178,11 @@ esatta che il file scaricato deve avere.
 **Prerequisiti:** Wrangler (§ 0.3); l'immagine cifrata montata; dal § 2.3 l'id del file
 (`ID_FILE`), il `content_type` e `byte_size`.
 
-*Da provare in staging:*
-- se la dashboard KV permette di scaricare un valore binario, come alternativa;
-- che Wrangler scriva il file senza aggiungere altro;
-- che una chiave inesistente dia errore.
+*Provato in staging l'11 dicembre:* Wrangler scrive il file intatto; dimensione esatta e
+file leggibili, JPG e PDF. *Da provare:*
+- la dashboard KV come alternativa per i file binari;
+- il comportamento con una chiave inesistente. La verifica della dimensione resta
+  comunque la garanzia.
 
 Estensione secondo il `content_type`:
 
@@ -280,7 +278,8 @@ tutte=1; for k in $(tr -d '[]" \n' < /Volumes/MV-amministrazione/kv-da-cancellar
   minuto; se persiste, ripeti la cancellazione.
 - Con `NON RILASCIARE` **non andare avanti**.
 
-*Da provare in staging:* l'uscita di `kv key list` per una chiave assente (`[]`).
+*Provato in staging l'11 dicembre:* cancellazione e verifica delle due chiavi, poi
+rilascio della stessa `LISTA`.
 
 **5.4 Rilascio, solo dopo `TUTTE CANCELLATE`, con la stessa `LISTA`**, incollata in
 **due** punti:
@@ -431,7 +430,8 @@ Se un file ha meno righe:
 - l'esportazione è stata tagliata e **non va considerata completa**;
 - riesportala a blocchi, per esempio aggiungendo `where received_on < '…'` e poi
   `>= '…'`;
-- *da provare in staging*, con più righe di quante l'editor ne mostri.
+- *da provare* con più righe di quante l'editor ne mostri. In staging le esportazioni
+  avevano poche righe.
 
 **Che cosa non c'è, per scelta:**
 - le chiavi dei singoli voti, perché i voti si salvano già aggregati per giorno. Un
@@ -449,7 +449,7 @@ Se un file ha meno righe:
 ## 10. Esportazione degli allegati (KV)
 
 **Ambiente:** produzione. **Modifica:** no. **Frequenza:** insieme al § 9, nella stessa
-cartella. **Da provare in staging.**
+cartella. *Provato in staging l'11 dicembre:* 2 allegati su 2, dimensioni esatte.
 
 **10.1 L'elenco degli allegati collegati a un contributo**, con estensione e dimensione:
 ```sql
@@ -569,3 +569,56 @@ Per esempio:
   - In produzione `migrate.sh` funzionerà dopo B9: oggi rifiuta `production` di
     proposito.
 - **Dubbi:** non improvvisare cancellazioni. Fai prima un'esportazione (§§ 9–10).
+
+---
+
+## 14. Collaudo in staging (11 dicembre 2026)
+
+Deployment `12ca49a8` (push `d8ff3ca..a02d62b`); Research Analytics e Contributions accesi
+solo per la prova, Participation spento; tutti dati sintetici.
+
+**Osservato direttamente** (dal browser integrato e da GitHub/Cloudflare):
+- deployment riuscito; Access attivo: 302 senza sessione su pagina e API;
+- pagina in modalità `server`, tassonomia 1.1, con la regola B16 nel codice servito;
+- connettività a moduli spenti: 503 in 169–211 ms per tutti e tre (08:15 UTC);
+- beacon automatici della pagina di prova disattivati prima della prova, così i
+  contatori contengono solo gli invii voluti;
+- lotto B16 di 5 `page_view` → 204 (08:20:15 UTC);
+- contributo sintetico dal modulo vero della pagina, «materiale», caricamento con una JPG
+  reale (6.479 byte) e un PDF minimo (193 byte), recapiti di prova: i due caricamenti →
+  200 e l'invio → 200 (08:20:36 UTC).
+
+**Confermato dall'utente** (editor SQL, Terminale, Real-time logs):
+- controllo dell'ambiente (§ 0.4) prima e dopo l'accensione; Real-time logs aperti;
+- B16: 16 righe di contatori, esattamente quelle attese:
+  - `gmail`, `corriere`, `google`, `outlook`, `none`;
+  - l'alias `chatgpt`, `launch`, `utm_medium=other`;
+  - nessun valore non valido conservato;
+- § 1: stato, conteggi ed esportazione del sondaggio;
+- § 2: elenco, dettaglio e metadati del contributo (2 file, 193 e 6.479 byte);
+- § 3 e § 10: scaricamento singolo e multiplo con Wrangler, `scaricati: 2, errori: 0`,
+  file leggibili;
+- §§ 4.1, 6.1, 6.3, 4.2: «esaminato», ricerca per e-mail, rettifica e azzeramento dei
+  recapiti;
+- § 7: vista `export` con le 16 righe;
+- § 9: esportazioni CSV;
+- § 5: cancellazione protetta del contributo; verifica delle due chiavi in KV; rilascio
+  della stessa `LISTA` (`{34f2208e…,3a8dc5ac…}`);
+- § 11.1: retention del sondaggio, `results_unchanged: true`;
+- spegnimento dei tre moduli;
+- pulizia protetta: 3 righe di `contributions.usage` e 16 contatori, risultato `0 | 0`.
+
+**Scostamenti accettati per la prova:** con soli dati sintetici, i file sono stati
+salvati in `~/Downloads/MV-test-staging` invece che nell'immagine cifrata, e l'elenco del
+§ 10 è stato scritto a mano invece che con `pbpaste`. In produzione valgono §§ 0.5 e 10.1.
+
+**Non provato in staging, ancora aperto:**
+- **orfani (§ 11.2):** un file diventa orfano solo dopo almeno un giorno, e la data non
+  è stata forzata. Verificato in locale; resta da provare in staging;
+- **ripristino da un'esportazione:** requisito pre-lancio (B7);
+- limite di righe dell'editor con esportazioni grandi; nome esatto del pulsante CSV;
+- dashboard KV come alternativa a Wrangler.
+
+**Chiusura (confermata dall'utente):** `wrangler logout` eseguito; materiali temporanei
+di collaudo, compresa `~/Downloads/MV-test-staging`, rimossi.
+
