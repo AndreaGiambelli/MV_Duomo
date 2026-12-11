@@ -101,6 +101,16 @@
     },
     { key: "flicker", label: "Sfarfallio", type: "choice", def: "on", choices: [["on", "Sì"], ["off", "No"]] },
     {
+      key: "flickerTech", label: "Tecnica dello sfarfallio", type: "choice", def: "css",
+      choices: [["css", "CSS (riferimento)"], ["js", "JavaScript a scatti"]],
+      hint: "CSS: l'animazione dell'articolo, ricalcolata a ogni frame su tutte le 342 parti. JavaScript: stessi tempi, cali e sfasamenti, ma l'opacità si scrive solo durante i cali, quando cambia.",
+    },
+    {
+      key: "flickerVisible", label: "Solo insegne accese e visibili", type: "choice", def: "off",
+      choices: [["off", "No"], ["on", "Sì"]],
+      hint: "Ferma lo sfarfallio delle insegne spente in quell'anno o fuori dall'inquadratura.",
+    },
+    {
       key: "resolution", label: "Risoluzione di disegno", type: "choice", def: "0.5",
       choices: [["1", "100%"], ["0.75", "75%"], ["0.5", "50%"]],
       hint: "Disegna la facciata a una risoluzione minore e la ingrandisce: meno pixel da ridisegnare, immagine meno nitida. Misura quanto pesa la scala.",
@@ -636,6 +646,7 @@
       lastTransform = transform;
     }
     shown = { x, y, psi };
+    updateFlicker(now, x, y, scale);
 
     requestAnimationFrame(frame);
   }
@@ -669,6 +680,8 @@
         (glow.units ? `  ·  ${glow.units.length} unità` : "  (in preparazione)") +
         `  ·  filtri nella pagina ${document.querySelectorAll("filter").length}` +
         (halos.manifest ? `  ·  aloni ${halos.manifest.halos.length}` : ""),
+      `sfarfallio: ${params.flicker === "off" ? "spento" : params.flickerTech === "js" ? "JavaScript a scatti" : "CSS"}` +
+        (params.flicker === "on" ? `${params.flickerVisible === "on" ? " · solo visibili" : ""}  ·  attive ${flick.active}/${flick.units ? flick.units.length : 0}  ·  scritture/s ${flick.writesShown.toFixed(0)}` : ""),
       `sensore: ${gyro.state}` + (gyro.listening && gyro.samples ? `  ${gyro.hz.toFixed(0)} Hz` : ""),
     ];
     if (gyro.listening && gyro.raw) {
@@ -754,9 +767,143 @@
     const body = document.body;
     const flickerWas = body.classList.contains("flicker-off");
     body.classList.toggle("flicker-off", params.flicker === "off");
+    body.classList.toggle("flicker-js", params.flicker === "on" && params.flickerTech === "js");
     body.classList.toggle("bg-photo", params.background === "photo");
     body.classList.toggle("bg-none", params.background === "none");
     if (flickerWas !== (params.flicker === "off")) syncHaloFlicker();
+    resetFlicker();
+  }
+
+  /// The flicker: the article's CSS, or written by hand ///
+
+  // The article flickers every glow unit with a CSS animation (style.css,
+  // neon-flicker: 9 s, opacity 1 for 92% of the cycle, two dips of ~360 ms
+  // to 0.6 and 0.45), each sign shifted by its own --flicker-delay. On an
+  // element inside an SVG, WebKit can't hand that opacity to the GPU: every
+  // change repaints the SVG, and the running animation restyles all 342
+  // units on every frame, dips or not. Measured on an iPhone at the
+  // immersive scale: 18-37 fps with it, 58-60 without.
+  //
+  // "js" keeps the same curve, the same dips and the same phase of every
+  // unit (read from its CSS animation before stopping it), but writes the
+  // unit's opacity itself, only when the value moves by a step (FLICKER_STEP),
+  // so nothing happens during the 92% at 1. "Solo accese e visibili" leaves
+  // out the units of signs not lit in the year or outside the frame: with
+  // CSS their animation is paused, with JS they're skipped.
+  const FLICKER_MS = 9000;
+  const FLICKER_STEP = 0.02;
+  const flick = { units: null, writes: 0, writesShown: 0, active: 0, since: performance.now() };
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+  function prepareFlicker() {
+    const root = map.querySelector("svg");
+    const rootInv = root.getScreenCTM().inverse();
+    const now = document.timeline.currentTime;
+    // A unit that is also its sign's year owner (a sign nested in another,
+    // e.g. Hermes' "ristorante" and "varieta") gets the year's opacity from
+    // js/duomoLights.js on the same element: writing the flicker there would
+    // overwrite it. Those keep the CSS animation (marked here, see
+    // lab/facciata.css), exactly as in the reference.
+    const ownsYear = (el) => {
+      if (!el.hasAttribute("data-logo")) return false;
+      const up = el.parentElement.closest("[data-logo]");
+      return !up || up.dataset.logo !== el.dataset.logo;
+    };
+    glow.units.forEach((el) => ownsYear(el) && el.setAttribute("data-flicker-css", ""));
+    flick.units = glow.units.filter((el) => !ownsYear(el)).map((el) => {
+      const css = el.getAnimations().find((a) => a.animationName === "neon-flicker");
+      const timing = css ? css.effect.getTiming() : { delay: 0 };
+      // the unit's box in facade units, and room for its glow
+      const b = el.getBBox();
+      const M = rootInv.multiply(el.getScreenCTM());
+      const xs = [b.x, b.x + b.width].flatMap((x) => [b.y, b.y + b.height].map((y) => M.a * x + M.c * y + M.e));
+      const ys = [b.x, b.x + b.width].flatMap((x) => [b.y, b.y + b.height].map((y) => M.b * x + M.d * y + M.f));
+      const groups = [];
+      for (let g = el.closest("[data-logo]"); g && g.id !== "Logos"; g = g.parentElement.closest("[data-logo]")) groups.push(g);
+      return {
+        el,
+        groups,
+        // the CSS animation's own clock: its start, and its (negative) delay
+        start: css && css.startTime !== null ? css.startTime : now,
+        delay: +timing.delay || 0,
+        x0: Math.min(...xs) - 30,
+        x1: Math.max(...xs) + 30,
+        y0: Math.min(...ys) - 30,
+        y1: Math.max(...ys) + 30,
+        value: 1,
+        paused: false,
+      };
+    });
+  }
+
+  // back to the CSS animation's own state: no inline opacity, none paused
+  function resetFlicker() {
+    if (!flick.units) return;
+    const js = params.flicker === "on" && params.flickerTech === "js";
+    flick.units.forEach((u) => {
+      if (!js && u.value !== 1) {
+        u.el.style.removeProperty("opacity");
+        u.value = 1;
+        flick.writes++;
+      }
+      if (u.paused && (params.flickerVisible === "off" || js || params.flicker === "off")) {
+        u.el.style.removeProperty("animation-play-state");
+        u.paused = false;
+        flick.writes++;
+      }
+    });
+  }
+
+  function updateFlicker(now, x, y, scale) {
+    if (!flick.units) return;
+    if (now - flick.since >= 1000) {
+      flick.writesShown = (flick.writes * 1000) / (now - flick.since);
+      flick.writes = 0;
+      flick.since = now;
+    }
+    // reduced motion: no flicker, as style.css does for the CSS one
+    if (params.flicker === "off" || reducedMotion.matches) {
+      flick.active = 0;
+      return;
+    }
+    const js = params.flickerTech === "js";
+    const onlyVisible = params.flickerVisible === "on";
+    // the frame, in facade units (wider in variant C, whose edges turn away)
+    const widen = variant === "C" ? 1.6 : 1;
+    const halfW = (vw / 2 / scale) * widen;
+    const top = y - (params.vpos * vh) / scale;
+    const bottom = y + ((1 - params.vpos) * vh) / scale;
+    let active = 0;
+    flick.units.forEach((u) => {
+      const shown =
+        !onlyVisible ||
+        (u.groups.every((g) => g.style.opacity !== "0") && u.x1 > x - halfW && u.x0 < x + halfW && u.y1 > top && u.y0 < bottom);
+      if (!js) {
+        // CSS: the animation runs or waits
+        if (shown === u.paused) {
+          u.paused = !shown;
+          if (u.paused) u.el.style.setProperty("animation-play-state", "paused");
+          else u.el.style.removeProperty("animation-play-state");
+          flick.writes++;
+        }
+        if (shown) active++;
+        return;
+      }
+      let value = 1;
+      if (shown) {
+        active++;
+        const t = (((now - u.start - u.delay) % FLICKER_MS) + FLICKER_MS) % FLICKER_MS;
+        value = Math.round(flickerAt(t / FLICKER_MS) / FLICKER_STEP) * FLICKER_STEP;
+        if (value > 1 - FLICKER_STEP / 2) value = 1;
+      }
+      if (value !== u.value) {
+        u.value = value;
+        if (value === 1) u.el.style.removeProperty("opacity");
+        else u.el.style.opacity = value.toFixed(2);
+        flick.writes++;
+      }
+    });
+    flick.active = active;
   }
 
   /// The glow: six ways to compare ///
@@ -886,6 +1033,9 @@
 
   function unitFlicker(rec) {
     if (params.flicker === "off") return 1;
+    // written by hand: the unit's own opacity is the flicker
+    if (params.flickerTech === "js" && !rec.unit.hasAttribute("data-flicker-css"))
+      return rec.unit.style.opacity === "" ? 1 : +rec.unit.style.opacity;
     if (!rec.css || rec.css.playState === "idle") {
       rec.css = rec.unit.getAnimations().find((a) => a.animationName === "neon-flicker") || null;
       if (!rec.css) return 1;
@@ -957,7 +1107,7 @@
     params[key] = value;
     if (key === "height" && whole) setWhole(false);
     if (key === "year") showYear();
-    if (key === "flicker" || key === "background") applyLook();
+    if (key === "flicker" || key === "background" || key === "flickerTech" || key === "flickerVisible") applyLook();
     if (key === "glow") applyGlow();
     if (key === "smoothing" || key === "response") {
       // the filters start again from the current value, no jump
@@ -1092,6 +1242,7 @@
         const ready = units.length && Array.from(units).every((u) => u.style.getPropertyValue("filter"));
         if (!ready && tries < 30) return setTimeout(() => waitForArticleGlow(tries + 1), 100);
         prepareGlow();
+        prepareFlicker();
         applyGlow();
       }, 50)
     );

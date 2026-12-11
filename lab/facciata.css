@@ -81,7 +81,9 @@ body {
 }
 
 body.flicker-off #Logos .glow-unit,
-body.flicker-off #Logos .flicker-unit {
+body.flicker-off #Logos .flicker-unit,
+/* the flicker written by lab/facciata.js instead (flickerTech "js") */
+body.flicker-js #Logos .glow-unit:not([data-flicker-css]) {
   animation: none;
 }
 
