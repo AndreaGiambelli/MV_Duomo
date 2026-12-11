@@ -106,7 +106,7 @@
       hint: "CSS: l'animazione dell'articolo, ricalcolata a ogni frame su tutte le 342 parti. JavaScript: stessi tempi, cali e sfasamenti, ma l'opacità si scrive solo durante i cali, quando cambia.",
     },
     {
-      key: "flickerVisible", label: "Solo insegne accese e visibili", type: "choice", def: "off",
+      key: "flickerVisible", label: "Solo insegne accese e visibili", type: "choice", def: "on",
       choices: [["off", "No"], ["on", "Sì"]],
       hint: "Ferma lo sfarfallio delle insegne spente in quell'anno o fuori dall'inquadratura.",
     },

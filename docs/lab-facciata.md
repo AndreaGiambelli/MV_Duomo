@@ -3,7 +3,8 @@
 Il laboratorio P0 dell'esperienza immersiva: una pagina isolata dall'articolo
 (`lab-facciata.html`, `lab/`) che mostra la facciata vera a grande scala sotto una camera,
 per provare sul telefono scala, giroscopio, prospettiva, bagliore e prestazioni. Branch
-`lab-facciata`, mai unito all'articolo. Aggiornato l'11 dicembre 2026.
+`lab-facciata`, mai unito all'articolo. Aggiornato l'11 dicembre 2026: **P0 concluso**
+(sezione «Conclusione di P0»).
 
 **Anteprima su iPhone** (protetta da Cloudflare Access, non indicizzabile):
 https://lab-facciata.mv-duomo.pages.dev/le-luci-in-duomo/lab-facciata
@@ -37,7 +38,9 @@ https://lab-facciata.mv-duomo.pages.dev/le-luci-in-duomo/lab-facciata
 | Inerzia / elasticità | 700 ms / 50% | preferiti |
 | Bagliore | precalcolato pieno | l'unico usabile a questa scala; più bello del leggero |
 | Risoluzione di disegno | 50% | non si nota; dimezza i pixel da ridisegnare |
-| Sfarfallio | CSS (riferimento) | da confrontare con la versione JavaScript (sotto) |
+| Sfondo | video | il più veloce dei tre sfondi misurati |
+| Sfarfallio | attivo, tecnica CSS | quella dell'articolo: la più semplice, e con l'opzione sotto arriva a 58–60 FPS |
+| Solo insegne accese e visibili | sì | il fattore decisivo per le prestazioni (sotto) |
 
 ## Bagliore
 
@@ -100,18 +103,54 @@ Variante B, anno 1975, salvo dove indicato.
 - **Variante C:** 60 FPS stabili con video e sfarfallio spento. La prospettiva resta nel
   laboratorio; la sua valutazione progettuale è sospesa.
 
-**Da misurare:** CSS e JavaScript a scatti, con e senza «solo accese e visibili»,
-con lo sfondo video. Obiettivo: 50–60 FPS ragionevolmente stabili senza perdita
-percettibile di qualità.
+**Tecnica dello sfarfallio** (11 dicembre 2026, precalcolato pieno, risoluzione 50%,
+sfondo video):
+
+| Tecnica | Tutte le insegne | Solo accese e visibili |
+|---|---|---|
+| CSS | 18–43 | 58–60 |
+| JavaScript a scatti | 14–43 | 60 |
+
+- Il fattore decisivo è limitare lo sfarfallio alle insegne accese e visibili, non la
+  tecnica: con tutte le insegne CSS e JavaScript si equivalgono.
+- Superato anche il test qualitativo di esplorazione e cambio d'anno.
+
+## Decisione
+
+**CSS + solo insegne accese e visibili**, per la semplicità: la tecnica è quella
+dell'articolo, l'ottimizzazione si limita a mettere in pausa l'animazione delle insegne
+spente o fuori dall'inquadratura. JavaScript a scatti dà un risultato equivalente (60 FPS)
+ma aggiunge un meccanismo da mantenere; resta nel pannello come alternativa sperimentale,
+come la variante C e le altre modalità del bagliore.
+
+## Conclusione di P0
+
+L'esperimento rispondeva a una domanda: la facciata a grande scala sul telefono dà presenza
+ed è sostenibile? Sì, su iPhone, con questa configurazione:
+
+- variante B (dito e giroscopio, finestra reale ×1), facciata all'80% dell'altezza;
+- bagliore precalcolato pieno, al raggio dell'articolo, in un unico canvas;
+- risoluzione di disegno al 50%;
+- sfondo video;
+- sfarfallio CSS solo sulle insegne accese e visibili;
+
+per 58–60 FPS con esplorazione e cambio d'anno fluidi. Il bagliore SVG dell'articolo,
+corretto per l'articolo, non è adatto a questa scala (circa 2 FPS): l'esperienza immersiva
+dovrà usare il precalcolato.
+
+Non fa parte di P0 e non è iniziato: P1 (la passeggiata con la camera nell'articolo).
 
 ## Problemi aperti
 
 - Sottile bordo scuro attorno alle lettere degli aloni precalcolati (generati a 2 pixel per
   unità della facciata).
-- Le due parti in CSS e, più in generale, lo stesso schema nell'articolo: l'animazione CSS
-  dello sfarfallio prevale sull'opacità dell'anno scritta sullo stesso elemento. Da
-  verificare nell'articolo se `ristorante` e `varieta` compaiono anche negli anni in cui
-  sono spente.
+- **`ristorante` e `varieta`.** Possibile problema anche nell'articolo: l'animazione CSS
+  dello sfarfallio prevale sull'opacità dell'anno scritta sullo stesso elemento, quindi
+  potrebbero comparire anche negli anni in cui sono spente. Da verificare.
+- **Altri dispositivi.** Tutte le misure sono di un solo iPhone: da verificare su iPhone
+  meno recenti e su Android.
+- **Prospettiva (variante C).** Raggiunge 60 FPS con video e sfarfallio spento; resta nel
+  laboratorio, la valutazione progettuale è sospesa.
 - Il ridisegno della facciata resta il costo di fondo; la soluzione strutturale (un livello
   per insegna) cambierebbe il renderer condiviso ed è rimandata.
 
