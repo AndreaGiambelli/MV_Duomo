@@ -99,7 +99,9 @@ research_analytics.export        vista per l'esportazione (solo owner)
   campagna si aggiunge il valore e si rilascia. Alcuni valori che le piattaforme
   aggiungono da sole hanno un alias fisso (`utm_source=chatgpt.com` → `chatgpt`): nel
   database arriva solo l'etichetta.
-- **Classificazioni ampliate l'11 dicembre 2026 (B16), tassonomia sempre 1.1:** 21
+- **Classificazioni ampliate con B16, tassonomia sempre 1.1** (implementazione locale
+  l'11 dicembre 2026; in vigore dal **rilascio effettivo**, la cui data si registra in B16
+  nella checklist): 21
   etichette di referrer nuove (testate, riviste, istituzioni milanesi, posta, assistenti,
   aggregatori); `utm_source` +19 valori, `utm_medium` +6, `utm_campaign` `launch`.
   **I contatori già registrati non vengono riclassificati:** una riga `other` di prima

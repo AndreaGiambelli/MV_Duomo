@@ -78,8 +78,9 @@ Ogni evento deve stare in `EVENTS` con le sue proprietà, tutte obbligatorie sal
   Meglio niente che un dato sbagliato.
 - **Proprietà facoltativa non valida** (`page_view.referrer_host` e i `utm_*`): viene
   tolta, e l'evento è inviato senza. Per esempio una visita con un referrer anomalo resta
-  una visita, con `referrer=none`. Il server applica la stessa regola (B16, 11 dicembre
-  2026); prima si perdeva l'intera `page_view`.
+  una visita, con `referrer=none`. Il server applica la stessa regola (B16: implementata in
+  locale l'11 dicembre 2026, in vigore dal rilascio effettivo); prima si perdeva l'intera
+  `page_view`.
 - **Evento sconosciuto:** viene scartato.
 
 In modalità `dev` ogni scarto è segnalato con un `console.warn`.
