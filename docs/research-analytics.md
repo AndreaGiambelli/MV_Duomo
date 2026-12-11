@@ -84,15 +84,30 @@ research_analytics.export        vista per l'esportazione (solo owner)
     `referrer`, ogni `utm_*` presente;
   - **`section_time`** ha come chiave `section=<id>`; `seconds` somma `active_s`.
     `visible_s` e `bucket` non si conservano.
-- **Referrer:** si conserva solo la categoria (`google`, `instagram`, `linkedin`,
-  `wikipedia`, …), `none` senza referrer, `other` per il resto.
+- **Referrer:** si conserva solo la categoria (`google`, `instagram`, `corriere`,
+  `gmail`, …), `none` senza referrer, `other` per il resto. Un host vale per il suo
+  dominio e i sottodomini, e vince la **prima** regola dell'elenco: le etichette
+  specifiche (`gmail`, `google_news`, `gemini`) stanno prima di `google`, e un test (RA5b)
+  impedisce che un dominio sia catturato da un'etichetta precedente. Elenco completo in
+  `sources.js`.
   **`none` significa provenienza sconosciuta o assente, non necessariamente traffico
   diretto.** Include un indirizzo digitato o un segnalibro, ma anche i link aperti da
   app che non inviano referrer (WhatsApp, Telegram, molte app di posta, i browser
   interni dei social), le pagine con politiche che lo tolgono e il passaggio da un'altra
   pagina dello stesso host. Per distinguere quel traffico servono i link con UTM.
 - **UTM:** solo i valori elencati in `sources.js`, il resto è `other`. Per una nuova
-  campagna si aggiunge il valore e si rilascia.
+  campagna si aggiunge il valore e si rilascia. Alcuni valori che le piattaforme
+  aggiungono da sole hanno un alias fisso (`utm_source=chatgpt.com` → `chatgpt`): nel
+  database arriva solo l'etichetta.
+- **Classificazioni ampliate l'11 dicembre 2026 (B16), tassonomia sempre 1.1:** 21
+  etichette di referrer nuove (testate, riviste, istituzioni milanesi, posta, assistenti,
+  aggregatori); `utm_source` +19 valori, `utm_medium` +6, `utm_campaign` `launch`.
+  **I contatori già registrati non vengono riclassificati:** una riga `other` di prima
+  resta `other`. Un confronto fra periodi a cavallo del rilascio deve tenerne conto.
+  Eventi e proprietà non cambiano, quindi la versione resta 1.1.
+- **Proprietà facoltativa non valida** (`referrer_host`, `utm_*`): pagina e server la
+  tolgono e contano l'evento (prima si perdeva l'intera `page_view`). Il valore non
+  valido non viene mai conservato.
 - **Limite di chiavi per giorno:** quando il giorno ha già 3.000 righe, una chiave mai
   vista quel giorno finisce in `overflow`. Protegge lo spazio da eventi inventati con
   valori sempre nuovi.
@@ -279,8 +294,8 @@ Colonne: `day`, `taxonomy_version`, `event`, `key`, `count`, `active_seconds`.
 
 | Livello | File | Cosa verifica |
 |---|---|---|
-| Unitari | `tests/backend/research-analytics.test.js` (RA1–RA11, RA2b) | tassonomia 1.1 identica a quella della pagina, 23 eventi, `contrib_file` e bande 0–3; eventi non validi scartati; riduzione in righe; `page_view` senza incroci; sorgenti; chiavi compatibili col database; rotta: 204, `text/plain`, rifiuti, interruttori, log senza dati |
+| Unitari | `tests/backend/research-analytics.test.js` (RA1–RA11, RA2b, RA2c, RA5b) | tassonomia 1.1 identica a quella della pagina, 23 eventi, `contrib_file` e bande 0–3; eventi non validi scartati, proprietà facoltative non valide tolte; ordine delle regole dei referrer, elenchi UTM e alias; riduzione in righe; `page_view` senza incroci; sorgenti; chiavi compatibili col database; rotta: 204, `text/plain`, rifiuti, interruttori, log senza dati |
 | Build | `tests/backend/build-mode.test.js` | `MV_ANALYTICS_MODE` solo `server`, su Pages solo da `duomo-2026`, versione degli asset distinta |
 | Database locale | `tests/local/research-analytics-db.test.js` (A1–A8) | ruoli e privilegi; identità prima di tutto; marcatore e interruttore; somme e giorno di Roma; lotti malformati senza effetti; 120 lotti concorrenti su 6 connessioni con totali esatti; limite di chiavi, anche sotto concorrenza (superamento limitato, nessun conteggio perso) |
 | Wrangler locale | `tests/local/research-analytics-wrangler.test.js` (WA1–WA2) | due invii di una visita → contatori; nient'altro nel database; interruttore spento → 503 |
-| Browser | `tests/browser/analytics.browser.test.mjs` (BA1–BA2); `poll.browser.test.mjs` B9–B11 per `contrib_file` e `files` | pagina vera in modalità `server`: nulla durante la lettura, al massimo 2 invii, nessun evento ricontato, `text/plain`, contatori nel database, nessun cookie o storage, nessuna richiesta esterna, nessun errore; uscita dalla pagina; `?analytics=off` |
+| Browser | `tests/browser/analytics.browser.test.mjs` (BA1–BA3; BA3: pagina e server insieme su B16); `poll.browser.test.mjs` B9–B11 per `contrib_file` e `files` | pagina vera in modalità `server`: nulla durante la lettura, al massimo 2 invii, nessun evento ricontato, `text/plain`, contatori nel database, nessun cookie o storage, nessuna richiesta esterna, nessun errore; uscita dalla pagina; `?analytics=off` |

@@ -74,8 +74,12 @@ Ogni evento deve stare in `EVENTS` con le sue proprietà, tutte obbligatorie sal
 `page_view.referrer_host` e i parametri `utm_*`.
 
 - **Proprietà sconosciuta:** viene tolta.
-- **Evento con un valore mancante o non valido:** non viene inviato affatto. Meglio niente
-  che un dato sbagliato.
+- **Evento con un valore obbligatorio mancante o non valido:** non viene inviato affatto.
+  Meglio niente che un dato sbagliato.
+- **Proprietà facoltativa non valida** (`page_view.referrer_host` e i `utm_*`): viene
+  tolta, e l'evento è inviato senza. Per esempio una visita con un referrer anomalo resta
+  una visita, con `referrer=none`. Il server applica la stessa regola (B16, 11 dicembre
+  2026); prima si perdeva l'intera `page_view`.
 - **Evento sconosciuto:** viene scartato.
 
 In modalità `dev` ogni scarto è segnalato con un `console.warn`.

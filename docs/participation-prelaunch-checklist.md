@@ -29,9 +29,9 @@ obbligatori»): nessun requisito di quell'elenco è stato tolto.
 | B13 | **Contributions: notifica email amministrativa** a ogni contributo salvato (requisito della V1 pubblica, deciso il 4 dicembre) | proposta Contributions § 8 | da fare in preparazione al lancio | dominio con DNS su Cloudflare (decisione condivisa con B4); Email Service; Worker `mv-notify` con binding email, raggiungibile solo tramite service binding; un solo destinatario verificato, fuori dal repository; testo fisso senza dati personali; nessuna coda né nuovo tentativo; il salvataggio non dipende dalla notifica. **Collaudo:** una email per un contributo nuovo, nessuna per un nuovo tentativo con la stessa `submission`, salvataggio riuscito con la notifica che fallisce, testo senza dati personali |
 | B14 | **Contributions dal telefono, con file veri:** una **vera fotografia HEIC scattata con iPhone**, caricata da Safari su iPhone (anche con «Formato più compatibile» disattivato), poi una foto JPG da Chrome su Android e un PDF | collaudo Contributions, 6 dicembre | da fare in staging | l'HEIC del collaudo era sintetico: intestazione reale, non una foto. Verificare: tipo dichiarato dal telefono (anche vuoto), riconoscimento `image/heic` dal contenuto, dimensione esatta in PostgreSQL e in KV, file intatto byte per byte (impronta calcolata prima e dopo), foto sopra i 3–4 MB, barra di avanzamento, rete mobile; poi la pulizia in due tempi |
 | B15 | **Protezione delle quote condivise** (Workers / Pages Functions 100.000 richieste al giorno, Hyperdrive 100.000 query al giorno, per tutti i moduli insieme) | Research Analytics, 7 dicembre | da preparare prima di accendere Research Analytics in produzione | Research Analytics è il modulo sacrificabile. Il solo kill switch SQL non ferma né le richieste né le query. **Procedura semplice:** (1) prima del lancio, un deployment di riserva identico ma senza `MV_ANALYTICS_MODE`, da usare con il **Rollback** di Pages: vale subito per le pagine caricate da quel momento, mentre le pagine già aperte possono ancora fare i loro 2 invii finché restano aperte; (2) nei primi 14 giorni e nei giorni di picco (stampa, social), controllo quotidiano di richieste e query nel pannello Cloudflare; (3) **oltre il 60%** di una quota a metà giornata: rollback al deployment senza analytics, poi `research_analytics` fuori da `MV_FEATURES` al rilascio successivo, perché gli invii delle pagine ancora aperte ricevano 503 senza consumare query; (4) nota nel registro. Il calo delle richieste è quindi graduale, non istantaneo: per questo la soglia è prudente. Stima: al massimo 2 richieste e 2 query per visita con analytics. **Riferimento dallo staging (11 dicembre, finestra di 6 ore, non un test di carico):** 30 richieste delle Functions, 19 query Hyperdrive di Research Analytics, 0 errori, connessioni al massimo 5 (il limite d'origine), nessun client in attesa: [piano di staging](research-analytics-staging-plan.md) § 3.8 |
-| B16 | **Research Analytics: provenienze ampliate per la diffusione pubblica** (elenchi UTM e referrer, `chatgpt.com` → `chatgpt`) e **una proprietà facoltativa non valida non fa perdere la `page_view`** | Research Analytics, collaudo dell'11 dicembre (decisione dell'utente) | **registrato** (collaudo concluso l'11 dicembre); da fare prima del lancio | dettaglio sotto. Architettura invariata: solo gli elenchi di `sources.js` e la regola delle proprietà facoltative; nessun valore arbitrario conservato, nessuna nuova dimensione, nessun servizio esterno. I contatori già registrati restano come classificati allora |
+| B16 | **Research Analytics: provenienze ampliate per la diffusione pubblica** (elenchi UTM e referrer, `chatgpt.com` → `chatgpt`) e **una proprietà facoltativa non valida non fa perdere la `page_view`** | Research Analytics, collaudo dell'11 dicembre (decisione dell'utente) | **fatto in locale** l'11 dicembre (commit B16), da pubblicare; da verificare in staging insieme alle procedure manuali | dettaglio sotto. Architettura invariata: solo gli elenchi di `sources.js` e la regola delle proprietà facoltative; nessun valore arbitrario conservato, nessuna nuova dimensione, nessun servizio esterno. I contatori già registrati restano come classificati allora |
 
-### B16 in dettaglio (proposta dell'11 dicembre, non ancora implementata)
+### B16 in dettaglio (proposta dell'11 dicembre, implementata in locale lo stesso giorno)
 
 **UTM**, in `backend/modules/research-analytics/sources.js`. Un valore fuori elenco resta `other`.
 
@@ -107,6 +107,21 @@ pagina/server (RA1) resta allineato.
 **Rilascio:** con B16 la tassonomia non cambia versione: gli eventi e le proprietà
 sono gli stessi, cambia solo la classificazione sul server e un caso di scarto.
 
+### Decisioni pre-lancio (utente, 11 dicembre 2026)
+
+| Tema | Decisione |
+|---|---|
+| Dashboard amministrativa | **dopo il lancio**; prima, procedure manuali documentate e provate ([proposta](admin-dashboard-proposal.md)) |
+| Dominio | orientamento favorevole al **DNS su Cloudflare**, con la registrazione di `milanovisibile.com` che resta su Aruba. Migrazione DNS e configurazione di produzione **rimandate** a quando il sito sarà vicino alla versione definitiva |
+| B4, rate limiting al bordo | **prima del lancio** (richiede il DNS su Cloudflare) |
+| B3, Turnstile | **non all'inizio**; da rivalutare in caso di abusi |
+| B13, notifica e-mail dei contributi | **dopo il lancio** |
+| Moduli al lancio | **tutti e tre**: Participation, Contributions, Research Analytics |
+| B16 | **prima del lancio** |
+| B7 e B8, backup e retention | **manuali** all'inizio, con procedure documentate |
+| Durate di conservazione | da definire nella revisione dell'informativa (B6); nessuna decisione definitiva ora |
+| Data di lancio e apertura del sondaggio | nessuna per ora |
+
 ## 2. Facoltativi
 
 | # | Proposta | Note |
@@ -138,7 +153,11 @@ Tutti i requisiti di questa checklist restano validi.
    in staging superato e chiuso l'11 dicembre**
    ([research-analytics-staging-plan.md](research-analytics-staging-plan.md) § 7). Prima
    del lancio: B16 e B15.
-4. **Dashboard amministrativa.**
+4. **Dashboard amministrativa: rimandata a dopo il lancio** (11 dicembre). Proposta
+   approvata come riferimento futuro, implementazione non autorizzata
+   ([admin-dashboard-proposal.md](admin-dashboard-proposal.md)). Prima del lancio bastano
+   procedure manuali documentate e provate per: risultati del sondaggio, contributi e
+   allegati, cancellazioni e richieste privacy, esportazione dei contatori.
 5. **Hardening trasversale dei tre moduli:** Turnstile (B3), rate limiting al bordo (B4),
    privacy e audit (B6), backup (B7), retention automatica (B8), monitoraggio (B11).
 6. **Configurazione e collaudo di produzione** (B9, B10, B12).

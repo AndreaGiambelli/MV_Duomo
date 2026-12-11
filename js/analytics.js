@@ -276,7 +276,15 @@
         if (OPTIONAL.has(`${name}.${key}`)) continue;
         return adapter.warn(`${name} senza «${key}»: evento scartato`);
       }
-      if (!check(value)) return adapter.warn(`valore non valido per ${name}.${key}: evento scartato`, value);
+      if (!check(value)) {
+        // an optional property with an invalid value is left out, the event
+        // still counts; a required one drops the event (as on the server)
+        if (OPTIONAL.has(`${name}.${key}`)) {
+          adapter.warn(`valore non valido per ${name}.${key}: proprietà omessa`, value);
+          continue;
+        }
+        return adapter.warn(`valore non valido per ${name}.${key}: evento scartato`, value);
+      }
       clean[key] = value;
     }
     const event = { name, props: clean, v: TAXONOMY_VERSION, t: (performance.now() - startedAt) / 1000 };

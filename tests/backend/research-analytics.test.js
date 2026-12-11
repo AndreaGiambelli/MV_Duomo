@@ -10,7 +10,7 @@ import vm from "node:vm";
 import { onRequest as middleware } from "../../functions/api/_middleware.js";
 import { handleAnalytics, fold, MAX_EVENTS } from "../../backend/modules/research-analytics/routes.js";
 import { EVENTS, OPTIONAL, TAXONOMY_VERSION, cleanEvent } from "../../backend/modules/research-analytics/taxonomy.js";
-import { referrerLabel, utmValue, REFERRER_LABELS } from "../../backend/modules/research-analytics/sources.js";
+import { referrerLabel, utmValue, REFERRER_LABELS, REFERRER_RULES, UTM_ALLOWED, UTM_ALIASES } from "../../backend/modules/research-analytics/sources.js";
 import { hyperdriveBinding } from "./helpers.js";
 
 const HOST = "a24f1290166c052848e2e0f8fb7f5746.hyperdrive.local";
@@ -71,12 +71,32 @@ test("RA2. an event the page would not send is dropped: unknown name or property
     { name: "contrib_file", props: { outcome: "ok", name: "foto.jpg" } },
     { name: "contrib_file", props: { outcome: "rejected" } },
     { name: "contrib_file", props: {} },
-    { name: "page_view", props: { path: "/", device: "phone", reduced_motion: false, utm_source: "mario@rossi.it" } },
+    { name: "page_view", props: { path: "/Le Luci", device: "phone", reduced_motion: false } }, // a required property invalid
     { name: "page_view", props: { path: "/", device: "phone", reduced_motion: false, email: "x" } },
     { name: "section_view", props: [] },
   ]) {
     assert.equal(cleanEvent(bad), null, JSON.stringify(bad));
   }
+});
+
+test("RA2c. an optional property with an invalid value is left out: the event still counts, the value is never kept", () => {
+  const base = { path: "/le-luci-in-duomo/", device: "phone", reduced_motion: false };
+  for (const [key, value] of [
+    ["referrer_host", "[::1]"], ["referrer_host", "x".repeat(81)], ["referrer_host", 42],
+    ["utm_source", "mario@rossi.it"], ["utm_medium", "Social Media"], ["utm_campaign", "x".repeat(41)], ["utm_term", true],
+  ]) {
+    const clean = cleanEvent({ name: "page_view", props: { ...base, [key]: value } });
+    assert.deepEqual(clean, { name: "page_view", props: base }, `${key}=${String(value).slice(0, 20)}`);
+  }
+  // the valid optional properties stay; the invalid one alone goes
+  assert.deepEqual(cleanEvent({ name: "page_view", props: { ...base, referrer_host: "l.instagram.com", utm_source: "a@b.it", utm_medium: "social" } }).props, { ...base, referrer_host: "l.instagram.com", utm_medium: "social" });
+  // counted as a visit, with referrer=none and no utm row
+  const keys = fold([cleanEvent({ name: "page_view", props: { ...base, referrer_host: "[::1]", utm_source: "a@b.it" } })]).map((r) => r.key).sort();
+  assert.deepEqual(keys, ["", "device=phone", "path=/le-luci-in-duomo/", "reduced_motion=false", "referrer=none"]);
+  // required properties and unknown properties still drop the whole event
+  assert.equal(cleanEvent({ name: "page_view", props: { ...base, device: "watch" } }), null);
+  assert.equal(cleanEvent({ name: "page_view", props: { ...base, email: "x" } }), null);
+  assert.equal(cleanEvent({ name: "section_time", props: { section: "poesia", active_s: 90000, visible_s: 1, bucket: "0-10s" } }), null);
 });
 
 // ------------------------------------------------------------ folding
@@ -149,6 +169,55 @@ test("RA5. referrers: known sites by label (subdomains included), everything els
   assert.equal(utmValue("utm_source", "newsletter"), "newsletter");
   assert.equal(utmValue("utm_source", "mario.rossi"), "other");
   assert.equal(utmValue("utm_campaign", "anything"), "other");
+});
+
+test("RA5b. B16 sources: specific labels before generic ones (order enforced), the new labels, the UTM lists and the chatgpt.com alias", () => {
+  // no domain can be caught by an earlier label (equal, or one of its subdomains)
+  for (let i = 0; i < REFERRER_RULES.length; i++) {
+    for (let j = i + 1; j < REFERRER_RULES.length; j++) {
+      for (const later of REFERRER_RULES[j][1]) {
+        for (const earlier of REFERRER_RULES[i][1]) {
+          assert.ok(later !== earlier && !later.endsWith("." + earlier), `${REFERRER_RULES[j][0]} (${later}) is caught by ${REFERRER_RULES[i][0]} (${earlier})`);
+        }
+      }
+    }
+  }
+  const labels = REFERRER_RULES.map(([label]) => label);
+  assert.equal(new Set(labels).size, labels.length, "each label once");
+  for (const label of labels) assert.match(label, /^[a-z0-9_]{1,30}$/);
+  for (const [host, label] of [
+    ["mail.google.com", "gmail"], ["news.google.com", "google_news"], ["gemini.google.com", "gemini"], ["www.google.com", "google"],
+    ["copilot.microsoft.com", "copilot"], ["copilot.cloud.microsoft", "copilot"], ["www.bing.com", "bing"], ["search.brave.com", "brave"], ["brave.com", "other"],
+    ["outlook.live.com", "outlook"], ["nam12.safelinks.protection.outlook.com", "outlook"], ["outlook.office.com", "outlook"],
+    ["milanovisibile.substack.com", "substack"], ["flipboard.com", "flipboard"], ["flip.it", "flipboard"],
+    ["www.corriere.it", "corriere"], ["milano.corriere.it", "corriere"], ["milano.repubblica.it", "repubblica"], ["www.ilpost.it", "ilpost"],
+    ["www.ilsole24ore.com", "sole24ore"], ["www.ansa.it", "ansa"], ["www.domusweb.it", "domus"], ["www.abitare.it", "abitare"],
+    ["www.artribune.com", "artribune"], ["zero.eu", "zero"], ["blog.urbanfile.org", "urbanfile"], ["www.yesmilano.it", "yesmilano"],
+    ["www.comune.milano.it", "comune_milano"], ["www.polimi.it", "polimi"], ["www.milanovisibile.com", "milanovisibile"],
+    ["corriere.it.evil.example", "other"], ["notcorriere.it", "other"],
+  ]) {
+    assert.equal(referrerLabel(host), label, host);
+  }
+  assert.deepEqual([...UTM_ALLOWED.utm_source].sort(), [
+    "newsletter", "email", "instagram", "facebook", "linkedin", "x", "threads", "bluesky", "whatsapp", "telegram", "qr", "milanovisibile",
+    "chatgpt", "perplexity", "claude", "gemini", "copilot", "google", "bing", "reddit", "youtube", "tiktok", "pinterest", "mastodon", "substack",
+    "stampa", "corriere", "repubblica", "ilpost", "event", "partner",
+  ].sort());
+  assert.deepEqual([...UTM_ALLOWED.utm_medium].sort(), ["social", "email", "newsletter", "qr", "print", "referral", "organic", "ai", "press", "event", "messaging", "cpc"].sort());
+  assert.deepEqual([...UTM_ALLOWED.utm_campaign], ["launch"]);
+  assert.deepEqual([...UTM_ALLOWED.utm_content], []);
+  assert.deepEqual([...UTM_ALLOWED.utm_term], []);
+  // the alias: only its label is kept
+  assert.equal(utmValue("utm_source", "chatgpt.com"), "chatgpt");
+  assert.equal(utmValue("utm_source", "chatgpt"), "chatgpt");
+  assert.equal(utmValue("utm_medium", "chatgpt.com"), "other", "aliases belong to their parameter");
+  for (const odd of ["__proto__", "constructor", "toString", "hasOwnProperty"]) assert.equal(utmValue("utm_source", odd), "other", odd);
+  for (const [key, map] of Object.entries(UTM_ALIASES)) for (const label of Object.values(map)) assert.ok(UTM_ALLOWED[key].includes(label));
+  // every value the lists allow fits the database's key pattern
+  for (const [key, values] of Object.entries(UTM_ALLOWED)) for (const v of values) assert.match(`${key}=${v}`, /^[a-z0-9_=;./+-]{1,200}$/);
+  // folded: chatgpt.com from the link becomes utm_source=chatgpt; launch is its own value
+  const keys = fold([cleanEvent({ name: "page_view", props: { path: "/", device: "phone", reduced_motion: false, utm_source: "chatgpt.com", utm_campaign: "launch", utm_medium: "ai" } })]).map((r) => r.key);
+  assert.ok(keys.includes("utm_source=chatgpt") && keys.includes("utm_campaign=launch") && keys.includes("utm_medium=ai"), keys.join(","));
 });
 
 test("RA6. every key the server can build fits the database's pattern", () => {

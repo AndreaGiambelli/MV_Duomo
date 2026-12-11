@@ -68,8 +68,11 @@ export const OPTIONAL = Object.freeze(new Set([
 
 // One event as the page would send it: the clean props, or null when the
 // page itself would not have sent it (unknown event, unknown property,
-// missing or invalid value). Stricter than the page in one way only: an
-// unknown property drops the whole event (the page never sends one).
+// missing or invalid required value). An optional property (OPTIONAL) with
+// an invalid value is left out, as if absent: the event still counts, the
+// value is never kept (a page_view with an odd referrer is still a visit).
+// Stricter than the page in one way only: an unknown property drops the
+// whole event (the page never sends one).
 export function cleanEvent(event) {
   if (!event || typeof event !== "object" || Array.isArray(event)) return null;
   const schema = Object.hasOwn(EVENTS, event.name) ? EVENTS[event.name] : null;
@@ -84,7 +87,10 @@ export function cleanEvent(event) {
       if (OPTIONAL.has(`${event.name}.${key}`)) continue;
       return null;
     }
-    if (!check(value)) return null;
+    if (!check(value)) {
+      if (OPTIONAL.has(`${event.name}.${key}`)) continue;
+      return null;
+    }
     clean[key] = value;
   }
   return { name: event.name, props: clean };

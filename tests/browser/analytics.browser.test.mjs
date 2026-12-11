@@ -168,3 +168,34 @@ test("BA2. leaving the page sends once; ?analytics=off (local only) sends nothin
   await off.context.close();
   clear();
 });
+
+test("BA3. B16, page and server together: an invalid optional property is left out by the page and the visit still counts; chatgpt.com counts as chatgpt", { skip, timeout: 120000 }, async () => {
+  clear();
+  const { context, page, errors, beacons } = await open("?utm_source=chatgpt.com&utm_campaign=launch");
+  try {
+    // a page_view as a page with an odd referrer would make it (an IPv6 host
+    // fails the host check): the page drops the property, not the event
+    const pathname = await page.evaluate(() => {
+      window.LuciAnalytics.track("page_view", { path: location.pathname, device: "phone", reduced_motion: false, referrer_host: "[::1]", utm_source: "a@b.it" });
+      return location.pathname;
+    });
+    await hide(page);
+    await page.waitForTimeout(800);
+    assert.equal(beacons.length, 1);
+    const views = beacons[0].body.events.filter((e) => e.name === "page_view").map((e) => e.props);
+    assert.equal(views.length, 2, JSON.stringify(views));
+    assert.equal(views[0].utm_source, "chatgpt.com", "the page sends the cleaned tag; the server labels it");
+    assert.deepEqual(views[1], { path: pathname, device: "phone", reduced_motion: false }, "invalid optional properties left out, nothing else");
+
+    const c = counters();
+    assert.match(c, /(^| )page_view\|\|2( |$)/, c);
+    assert.match(c, /page_view\|utm_source=chatgpt\|1/);
+    assert.match(c, /page_view\|utm_campaign=launch\|1/);
+    assert.match(c, /page_view\|device=phone\|1/);
+    assert.ok(!/@|::1|chatgpt\.com/.test(c), "no invalid value kept");
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+    clear();
+  }
+});
